@@ -362,9 +362,9 @@ pub fn format_login_response_for_renderer(account: &Value) -> Value {
 }
 
 fn microsoft_profile_changed(previous: &Value, updated: &Value) -> bool {
-    let str_field = |val: &Value, key: &str| -> &str {
+    fn str_field<'a>(val: &'a Value, key: &str) -> &'a str {
         val.get(key).and_then(|v| v.as_str()).unwrap_or("")
-    };
+    }
     str_field(previous, "name") != str_field(updated, "name")
         || str_field(previous, "uuid") != str_field(updated, "uuid")
         || str_field(previous, "skinUrl") != str_field(updated, "skinUrl")
