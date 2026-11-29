@@ -1160,6 +1160,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ? (msName || currentConfig.username || 'Hráč')
                 : (currentConfig.offlineUsername || currentConfig.username || 'Hráč');
             updateUserUI(name, currentConfig.authType || 'offline', currentConfig.customSkinPath);
+            if (isMs) {
+                syncMicrosoftProfileInBackground();
+            }
 
             // System Hardware & RAM detection (up to 80% of system RAM)
             try {
@@ -8957,6 +8960,53 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    function applyMicrosoftProfileToRenderer(res) {
+        if (!res || !res.success || !res.profile || !res.profile.name) return false;
+        const prevName = currentConfig.microsoftAccount?.name || currentConfig.username || '';
+        const prevSkin = currentConfig.microsoftAccount?.skinUrl || '';
+        const newName = res.profile.name;
+        const newSkin = res.profile.skinUrl || prevSkin;
+
+        currentConfig.username = newName;
+        currentConfig.authType = 'microsoft';
+        currentConfig.microsoftAccount = {
+            ...(currentConfig.microsoftAccount || {}),
+            ...(res.auth || {}),
+            name: newName,
+            username: newName,
+            skinUrl: newSkin,
+            skins: res.profile.skins || currentConfig.microsoftAccount?.skins || [],
+            capes: res.profile.capes || currentConfig.microsoftAccount?.capes || []
+        };
+        if (res.profile.skinVariant) {
+            currentConfig.customSkinVariant = res.profile.skinVariant.toLowerCase() === 'slim' ? 'slim' : 'classic';
+        }
+        if ((prevName !== newName || prevSkin !== newSkin) && window._clearSkinTextureCache) {
+            window._clearSkinTextureCache();
+        }
+        updateUserUI(newName, 'microsoft', newSkin);
+        return prevName !== newName;
+    }
+
+    function syncMicrosoftProfileInBackground() {
+        if (!window.api || typeof window.api.refreshMicrosoftProfile !== 'function') return;
+        window.api.refreshMicrosoftProfile()
+            .then((res) => {
+                if (res && res.success && res.profile) {
+                    applyMicrosoftProfileToRenderer(res);
+                }
+            })
+            .catch(() => { });
+    }
+
+    if (window.api && typeof window.api.onAuthProfileUpdated === 'function') {
+        window.api.onAuthProfileUpdated((res) => {
+            if (applyMicrosoftProfileToRenderer(res)) {
+                appendLog(`[AUTH] Mojang profil aktualizován na: ${res.profile.name}`);
+            }
+        });
+    }
+
     // Microsoft Account Interactive Login
     if (window.api && window.api.onAuthStatus) {
         window.api.onAuthStatus((statusText) => {
@@ -8976,22 +9026,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         try {
             const res = await window.api.loginMicrosoft();
-            if (res && res.success) {
-                currentConfig.username = res.profile.name;
-                currentConfig.authType = 'microsoft';
-                currentConfig.microsoftAccount = {
-                    ...res.auth,
-                    name: res.profile.name,
-                    username: res.profile.name,
-                    skinUrl: res.profile.skinUrl,
-                    skins: res.profile.skins || [],
-                    capes: res.profile.capes || []
-                };
-                if (res.profile.skinVariant) {
-                    currentConfig.customSkinVariant = res.profile.skinVariant.toLowerCase() === 'slim' ? 'slim' : 'classic';
-                }
-                if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                updateUserUI(res.profile.name, 'microsoft', res.profile.skinUrl);
+            if (res && res.success && res.profile) {
+                applyMicrosoftProfileToRenderer(res);
                 appendLog(`[AUTH] Microsoft účet přihlášen: ${res.profile.name}`);
                 showToast(`Microsoft účet přihlášen: ${res.profile.name}`, 'success');
             } else {
@@ -9022,6 +9058,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     username: msName
                 });
                 updateUserUI(msName, 'microsoft', msAcc.skinUrl);
+                syncMicrosoftProfileInBackground();
                 appendLog(`[AUTH] Přepnuto zpět na Microsoft účet: ${msName}`);
                 showToast(`Aktivován Microsoft účet: ${msName}`, 'success');
                 return;

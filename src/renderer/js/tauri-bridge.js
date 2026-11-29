@@ -71,6 +71,8 @@
     // Authentication
     loginOffline: (username) => invoke('login_offline', { username }),
     loginMicrosoft: () => invoke('login_microsoft'),
+    refreshMicrosoftProfile: () => invoke('refresh_microsoft_profile'),
+    onAuthProfileUpdated: (callback) => on('auth-profile-updated', callback),
 
     // Launch & Process
     launchGame: (profileId, serverIp) => invoke('launch_game', { profileId, serverIp: serverIp ?? null }),

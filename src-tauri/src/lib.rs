@@ -64,6 +64,24 @@ async fn login_microsoft(app: AppHandle) -> Value {
     }
 }
 
+#[tauri::command]
+async fn refresh_microsoft_profile() -> Value {
+    let cfg = crate::config::load_config();
+    let is_ms = cfg
+        .get("authType")
+        .or_else(|| cfg.get("accountType"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("microsoft"))
+        .unwrap_or(false);
+    if !is_ms {
+        return json!({ "success": false, "skipped": true });
+    }
+    match crate::auth::refresh_microsoft_session(false).await {
+        Ok(account) => crate::auth::format_login_response_for_renderer(&account),
+        Err(e) => json!({ "success": false, "error": e }),
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. Launch & Process Management Commands
 // ─────────────────────────────────────────────────────────────────────────────
@@ -299,8 +317,23 @@ async fn launch_game(
             .unwrap_or("offline");
 
         let auth_session = if auth_type.eq_ignore_ascii_case("microsoft") {
+            let prev_ms_name = cfg
+                .get("microsoftAccount")
+                .and_then(|m| m.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let ms_account = match crate::auth::refresh_microsoft_session(false).await {
-                Ok(refreshed) => refreshed,
+                Ok(refreshed) => {
+                    let live_name = refreshed.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if !live_name.is_empty() && live_name != prev_ms_name {
+                        let _ = app_clone.emit(
+                            "auth-profile-updated",
+                            crate::auth::format_login_response_for_renderer(&refreshed),
+                        );
+                    }
+                    refreshed
+                }
                 Err(e) => {
                     eprintln!("[LAUNCHER] Varování při obnově Microsoft session: {}", e);
                     cfg.get("microsoftAccount").cloned().unwrap_or(Value::Null)
@@ -1465,6 +1498,7 @@ pub fn run() {
             ping_server,
             login_offline,
             login_microsoft,
+            refresh_microsoft_profile,
             launch_game,
             kill_game,
             cancel_launch,
