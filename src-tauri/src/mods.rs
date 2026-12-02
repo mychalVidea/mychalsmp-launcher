@@ -19,6 +19,15 @@ fn resolve_bundled_asset_bytes(
     rel_subpath: &str,
     embedded: &'static [u8],
 ) -> Vec<u8> {
+    // V release buildu vždy upřednostníme přímo přibalené bajty v binárce (include_bytes!),
+    // aby Windows NSIS i Linux instalace nikdy nepoužily starou nebo chybějící externí kopii.
+    #[cfg(not(debug_assertions))]
+    {
+        if embedded.len() >= 128 && embedded.starts_with(b"PK\x03\x04") {
+            return embedded.to_vec();
+        }
+    }
+
     let mut base_candidates = Vec::new();
     if let Some(a) = app {
         if let Ok(res_dir) = a.path().resource_dir() {
@@ -30,10 +39,14 @@ fn resolve_bundled_asset_bytes(
         if let Some(exe_dir) = exe.parent() {
             base_candidates.push(exe_dir.to_path_buf());
             base_candidates.push(exe_dir.join("resources"));
+            base_candidates.push(exe_dir.join("_up_"));
         }
     }
     for base in base_candidates {
-        let candidate = base.join("assets").join(rel_subpath);
+        let mut candidate = base.join("assets");
+        for part in rel_subpath.split('/') {
+            candidate.push(part);
+        }
         if candidate.is_file() {
             if let Ok(bytes) = fs::read(&candidate) {
                 if bytes.len() >= 128 && bytes.starts_with(b"PK\x03\x04") {
@@ -43,8 +56,8 @@ fn resolve_bundled_asset_bytes(
         }
     }
 
-    // Pro smpclient.jar: pokud uživatel nebo build skript aktualizoval ~/.mychalsmp/mods/smpclient.jar,
-    // použijeme přednostně tuto aktuální verzi namísto starších vložených bajtů v binárce.
+    // V dev buildu umožníme lokální override přes ~/.mychalsmp/mods/smpclient.jar
+    #[cfg(debug_assertions)]
     if rel_subpath == "mods/smpclient.jar" {
         let local_mod = crate::config::get_default_game_dir().join("mods").join("smpclient.jar");
         if local_mod.is_file() {
@@ -68,14 +81,34 @@ fn write_jar_bytes_if_changed(target: &Path, expected_bytes: &[u8]) -> Result<bo
         fs::create_dir_all(parent).map_err(|e| format!("Nelze vytvořit složku {}: {}", parent.display(), e))?;
     }
     let tmp_path = target.with_extension("jar.tmp");
-    fs::write(&tmp_path, expected_bytes)
-        .map_err(|e| format!("Nelze zapsat {}: {}", target.display(), e))?;
-    if resilient_rename(&tmp_path, target).is_err() {
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if let Err(e) = fs::write(&tmp_path, expected_bytes) {
+            last_err = format!("Nelze zapsat {}: {}", tmp_path.display(), e);
+            continue;
+        }
+        // Na Windows fs::rename selhává, pokud cílový soubor existuje nebo ho drží Defender — zkusíme smazat a přejmenovat, případně přímý zápis.
+        #[cfg(target_os = "windows")]
+        {
+            if target.exists() {
+                let _ = resilient_remove_file(target);
+            }
+        }
+        if resilient_rename(&tmp_path, target).is_ok() {
+            return Ok(true);
+        }
         let _ = fs::remove_file(&tmp_path);
-        fs::write(target, expected_bytes)
-            .map_err(|e| format!("Nelze aktualizovat {}: {}", target.display(), e))?;
+        match fs::write(target, expected_bytes) {
+            Ok(_) => return Ok(true),
+            Err(e) => {
+                last_err = format!("Nelze aktualizovat {}: {}", target.display(), e);
+            }
+        }
     }
-    Ok(true)
+    Err(last_err)
 }
 
 fn cleanup_legacy_selfnametag_in_dir(mods_dir: &Path) {
@@ -143,6 +176,54 @@ pub fn ensure_smpclient_vanilla_brand_jar(
         BUNDLED_VANILLA_BRAND_JAR,
     );
     ensure_vanilla_brand_jar_in_base(base_dir, &jar_bytes)
+}
+
+/// Synchronizuje základní smpclient.jar do všech nakonfigurovaných Fabric/Quilt profilů a smpclient-brand.jar do base_dir.
+/// Spouští se při startu launcheru na pozadí, aby byl smpclient.jar vždy připravený i na Windows ještě před spuštěním hry.
+pub fn sync_core_smpclient_mods_all_profiles(app: Option<&AppHandle>) {
+    let cfg = load_config();
+    let base_dir = cfg
+        .get("gameDir")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(crate::config::get_default_game_dir);
+    if let Err(e) = ensure_smpclient_vanilla_brand_jar(app, &base_dir) {
+        eprintln!("[MODS] Startup sync smpclient-brand.jar selhal: {}", e);
+    }
+
+    if let Some(profiles) = cfg.get("profiles").and_then(|v| v.as_array()) {
+        for profile in profiles {
+            if crate::config::is_coming_soon_profile(profile) {
+                continue;
+            }
+            let loader = profile
+                .get("loader")
+                .and_then(|v| v.as_str())
+                .unwrap_or("fabric");
+            if !loader.eq_ignore_ascii_case("fabric") && !loader.eq_ignore_ascii_case("quilt") {
+                continue;
+            }
+            let is_external_modpack = profile
+                .get("modpackProjectId")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let mc_ver = profile
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if is_external_modpack && !mc_ver.starts_with("26.") {
+                continue;
+            }
+            if let Some(pid) = profile.get("id").and_then(|v| v.as_str()) {
+                let prof_dir = resolve_profile_dir(&cfg, Some(pid));
+                if let Err(e) = ensure_core_smpclient_mods(app, &prof_dir, loader) {
+                    eprintln!("[MODS] Startup sync smpclient.jar pro profil '{}' selhal: {}", pid, e);
+                }
+            }
+        }
+    }
 }
 
 fn is_core_selfnametag_mod(path: &Path, filename: &str) -> bool {

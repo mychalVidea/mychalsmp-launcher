@@ -134,7 +134,14 @@ fi
 
 [ -f "$BIN" ] && chmod +x "$BIN" 2>/dev/null || true
 
+MISSING_DEPS=0
 if [ -x "$BIN" ] && command -v ldd >/dev/null 2>&1 && ldd "$BIN" 2>/dev/null | grep -q "not found"; then
+    MISSING_DEPS=1
+fi
+if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -qE "lib(ayatana-)?appindicator3\.so"; then
+    MISSING_DEPS=1
+fi
+if [ "$MISSING_DEPS" -eq 1 ]; then
     INSTALL_CMD=""
     if command -v pacman >/dev/null 2>&1; then
         INSTALL_CMD="pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 libayatana-appindicator || pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3"

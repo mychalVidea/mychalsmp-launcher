@@ -300,10 +300,14 @@ async fn launch_game(
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
         if loader_type.eq_ignore_ascii_case("vanilla") {
-            let _ = crate::mods::ensure_smpclient_vanilla_brand_jar(Some(&app_clone), &base_dir);
+            if let Err(e) = crate::mods::ensure_smpclient_vanilla_brand_jar(Some(&app_clone), &base_dir) {
+                eprintln!("[MODS] Varování při instalaci smpclient-brand.jar: {}", e);
+            }
         } else {
             if !is_external_modpack || mc_ver_owned.starts_with("26.") {
-                let _ = crate::mods::ensure_core_smpclient_mods(Some(&app_clone), &prof_dir, loader_type);
+                if let Err(e) = crate::mods::ensure_core_smpclient_mods(Some(&app_clone), &prof_dir, loader_type) {
+                    eprintln!("[MODS] Varování při instalaci smpclient.jar do {}: {}", prof_dir.display(), e);
+                }
             }
             let _ = crate::mods::resolve_profile_mod_collisions(Some(&pid_clone));
             let _ = crate::launcher::resolve_mod_compatibility(&prof_dir.join("mods"));
@@ -1472,8 +1476,30 @@ fn delete_profile_pack(
 
 #[cfg(target_os = "linux")]
 fn is_tray_supported_on_linux() -> bool {
-    // Vždy nechat Tauri v2 pokusit se sestavit tray ikonu (Tauri si knihovny načítá dynamicky)
-    true
+    // libappindicator-sys při chybějící knihovně panikuje (a v release profilu s panic="abort" shodí celý launcher SIGABRT).
+    // Proto nejdřív bezpečně ověříme přes dlopen, zda je v systému libayatana-appindicator3 nebo libappindicator3.
+    const CANDIDATES: &[&[u8]] = &[
+        b"libayatana-appindicator3.so.1\0",
+        b"libappindicator3.so.1\0",
+        b"libayatana-appindicator3.so\0",
+        b"libappindicator3.so\0",
+    ];
+    for lib in CANDIDATES {
+        let handle = unsafe {
+            libc::dlopen(
+                lib.as_ptr() as *const libc::c_char,
+                libc::RTLD_LAZY | libc::RTLD_LOCAL,
+            )
+        };
+        if !handle.is_null() {
+            unsafe {
+                libc::dlclose(handle);
+            }
+            return true;
+        }
+    }
+    eprintln!("[Tray] libayatana-appindicator3 / libappindicator3 není v systému nainstalována — systémová ikona v liště bude přeskočena bez pádu aplikace.");
+    false
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1581,9 +1607,11 @@ pub fn run() {
         .setup(|app| {
             let cfg = crate::config::load_config();
             crate::services::set_launcher_discord_activity(Some(&cfg), true);
-            std::thread::spawn(|| {
+            let app_sync = app.handle().clone();
+            std::thread::spawn(move || {
                 let _ = crate::services::cleanup_obsolete_electron_files();
                 crate::services::repair_linux_launcher_wrapper();
+                crate::mods::sync_core_smpclient_mods_all_profiles(Some(&app_sync));
             });
 
             // Setup Native System Tray (SMPClient)
