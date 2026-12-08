@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://join.mychalsmp.xyz"><img src="https://img.shields.io/badge/Server-mychalsmp.xyz-0a67e5?style=flat-square" alt="Server mychalsmp.xyz"></a>
+  <a href="https://www.mychalsmp.net"><img src="https://img.shields.io/badge/Server-mychalsmp.net-0a67e5?style=flat-square" alt="Server mychalsmp.net"></a>
   <a href="#"><img src="https://img.shields.io/badge/Verze_launcheru-1.7.24-18181c?style=flat-square" alt="Verze 1.7.24"></a>
   <a href="#"><img src="https://img.shields.io/badge/Doporučený_Minecraft-26.3-21de00?style=flat-square" alt="Minecraft 26.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/Stack-Rust_%2B_Tauri_v2-0a67e5?style=flat-square" alt="Rust + Tauri v2"></a>
@@ -45,7 +45,7 @@ Podporované systémy:
 - **Microsoft & Offline účty (`auth.rs`, `vault.rs`):** Přihlašování přes Microsoft OAuth i lokální offline profily. Přístupové tokeny jsou uložené zašifrovaně pomocí **AES-256-GCM** a klíče odvozeného přes **PBKDF2-HMAC-SHA256** navázaného na identifikátor zařízení; frontend nikdy nečte surové tokeny.
 - **3D náhled a správa skinů (`skin.rs`):** Interaktivní 3D prohlížeč (`skinview3d`), přepínání modelu (`Classic` / `Slim`), nahrání vlastního PNG skinu na Mojang účet i pro offline profil (výběr souboru nebo Drag & Drop) a správa Mojang plášťů.
 - **Crash Analyzer & Auto-Opravy (`crash.rs`):** Rozbor logů `latest.log`, `crash-reports/*.txt` a `hs_err_pid*.log` — detekce OOM, neshody verzí Javy, chybějících závislostí, kolizí Mixinů, poškozeného client JARu nebo nekompatibilních nativních knihoven LWJGL s návaznou automatickou opravou.
-- **Live Server Tracker & Auto-Updater (`ping.rs`, `services.rs`):** Asynchronní TCP/SLP stav serverů `mychalsmp.xyz` a `pvp.mychalsmp.xyz`, 1-click připojení přes `--quickPlayMultiplayer` a aktualizace binárky přímo z GitHub Releases.
+- **Live Server Tracker & Auto-Updater (`ping.rs`, `services.rs`):** Asynchronní TCP/SLP stav serverů `mychalsmp.net` a `pvp.mychalsmp.net`, 1-click připojení přes `--quickPlayMultiplayer` a aktualizace binárky přímo z GitHub Releases.
 
 ---
 
@@ -98,7 +98,7 @@ mychalsmp-launcher/
 
 **Univerzální instalátor (Arch / CachyOS / Fedora / Ubuntu / Debian):**
 ```bash
-curl -sSfL https://join.mychalsmp.xyz/install.sh | bash
+curl -sSfL https://www.mychalsmp.net/install.sh | bash
 ```
 
 **Lokální skripty v repozitáři:**
@@ -144,6 +144,6 @@ npm run build:win
 
 ## Síť a kontakt
 
-- **IP adresa herního serveru:** `mychalsmp.xyz`
-- **Web:** [join.mychalsmp.xyz](https://join.mychalsmp.xyz)
+- **IP adresa herního serveru:** `mychalsmp.net`
+- **Web:** [www.mychalsmp.net](https://www.mychalsmp.net)
 - **Správa projektu:** `mychalVidea` ([admin@mychalsmp.xyz](mailto:admin@mychalsmp.xyz))

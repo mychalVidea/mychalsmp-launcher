@@ -26,7 +26,7 @@ pub fn default_servers() -> Value {
         {
             "id": "mychalsmp-main",
             "name": "MYCHAL SMP — Hlavní Server",
-            "ip": "mychalsmp.xyz",
+            "ip": "mychalsmp.net",
             "port": 25565,
             "badge": "DOPORUČENO • 26.3",
             "description": "Oficiální Survival SMP, ekonomika, eventy, hlasový chat a přátelská komunita.",
@@ -35,7 +35,7 @@ pub fn default_servers() -> Value {
         {
             "id": "mychalsmp-pvp",
             "name": "MYCHAL PvP — Arény & Duely",
-            "ip": "pvp.mychalsmp.xyz",
+            "ip": "pvp.mychalsmp.net",
             "port": 25565,
             "badge": "PVP PRACTICE",
             "description": "Dedikovaný tréninkový PvP server: Custom Kity, Duely 1v1, FFA arény a 0ms odezva.",
@@ -247,10 +247,34 @@ pub fn load_config() -> Value {
         if ms.is_object() {
             match unprotect_account_from_disk(&ms) {
                 Some(unprotected) => {
-                    base["microsoftAccount"] = unprotected;
+                    if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
+        for s in servers.iter_mut() {
+            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
+                if ip == "mychalsmp.xyz" {
+                    s["ip"] = json!("mychalsmp.net");
+                } else if ip == "pvp.mychalsmp.xyz" {
+                    s["ip"] = json!("pvp.mychalsmp.net");
+                }
+            }
+        }
+    }
+
+    base["microsoftAccount"] = unprotected;
                 }
                 None => {
-                    base["microsoftAccount"] = Value::Null;
+                    if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
+        for s in servers.iter_mut() {
+            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
+                if ip == "mychalsmp.xyz" {
+                    s["ip"] = json!("mychalsmp.net");
+                } else if ip == "pvp.mychalsmp.xyz" {
+                    s["ip"] = json!("pvp.mychalsmp.net");
+                }
+            }
+        }
+    }
+
+    base["microsoftAccount"] = Value::Null;
                 }
             }
         }
@@ -335,6 +359,18 @@ pub fn load_config() -> Value {
                 "badge": "ČISTÁ HRA",
                 "description": "Čistý nemodovaný Minecraft 26.1.2 přímo od Mojangu."
             }));
+        }
+    }
+
+    if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
+        for s in servers.iter_mut() {
+            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
+                if ip == "mychalsmp.xyz" {
+                    s["ip"] = json!("mychalsmp.net");
+                } else if ip == "pvp.mychalsmp.xyz" {
+                    s["ip"] = json!("pvp.mychalsmp.net");
+                }
+            }
         }
     }
 

@@ -2199,7 +2199,7 @@ pub fn set_discord_activity(details: &str, state: &str, start_time: Option<i64>)
         "state": state,
         "assets": {
             "large_image": "logo",
-            "large_text": "SMPClient • mychalsmp.xyz"
+            "large_text": "SMPClient • mychalsmp.net"
         }
     });
     if let Some(ts) = start_time {
@@ -2332,7 +2332,7 @@ async fn discord_rpc_worker(mut rx: mpsc::UnboundedReceiver<Option<Value>>) {
                 "timestamps": { "start": start_ts * 1000 },
                 "assets": {
                     "large_image": "logo",
-                    "large_text": "SMPClient • mychalsmp.xyz"
+                    "large_text": "SMPClient • mychalsmp.net"
                 }
             }));
         }

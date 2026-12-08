@@ -1,6 +1,6 @@
 {
   "name": "mychalsmp-launcher",
-  "version": "1.8.14",
+  "version": "1.8.15",
   "description": "Oficiální multiplatformní launcher pro síť MYCHAL SMP s optimalizovaným klientem pro Windows 11 a Linux",
   "scripts": {
     "start": "tauri dev",
@@ -13,7 +13,7 @@
     "build:all": "tauri build",
     "release": "bash release.sh"
   },
-  "homepage": "https://mychalsmp.xyz",
+  "homepage": "https://www.mychalsmp.net",
   "author": "mychalVidea <admin@mychalsmp.xyz>",
   "license": "MIT",
   "devDependencies": {

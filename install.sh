@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # MYCHAL SMP Launcher - Univerzální 1-click instalátor pro Linux
-# Oficiální web: https://mychalsmp.xyz
+# Oficiální web: https://www.mychalsmp.net
 # ==============================================================================
 
 set -e
@@ -128,7 +128,7 @@ fi
 
 if [ ! -f "$BIN" ]; then
     if command -v curl >/dev/null 2>&1; then
-        NO_START=1 curl -fsSL https://join.mychalsmp.xyz/install.sh | NO_START=1 bash || true
+        NO_START=1 curl -fsSL https://www.mychalsmp.net/install.sh | NO_START=1 bash || true
     fi
 fi
 

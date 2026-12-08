@@ -290,7 +290,7 @@ pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
 fn modrinth_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent("MychalSMP-Launcher/1.4.6 (https://join.mychalsmp.xyz)")
+        .user_agent("MychalSMP-Launcher/1.4.6 (https://www.mychalsmp.net)")
         .build()
         .unwrap_or_default()
 }
@@ -2272,8 +2272,8 @@ fn build_default_servers_dat_nbt() -> Vec<u8> {
     buf.extend_from_slice(&2i32.to_be_bytes());
 
     let entries = [
-        ("MYCHAL SMP — Hlavní Server", "mychalsmp.xyz"),
-        ("MYCHAL PvP — Arény & Duely", "pvp.mychalsmp.xyz"),
+        ("MYCHAL SMP — Hlavní Server", "mychalsmp.net"),
+        ("MYCHAL PvP — Arény & Duely", "pvp.mychalsmp.net"),
     ];
 
     for (name, ip) in entries {

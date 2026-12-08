@@ -1271,7 +1271,7 @@ pub async fn apply_crash_fix(
             let url = auto_fix
                 .get("url")
                 .and_then(|v| v.as_str())
-                .unwrap_or("https://mychalsmp.xyz");
+                .unwrap_or("https://www.mychalsmp.net");
             let _ = open::that_detached(url);
             json!({ "success": true })
         }

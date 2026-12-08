@@ -213,7 +213,7 @@ async fn http_fallback_ping(host: &str) -> Result<Value, String> {
 
 pub async fn ping_minecraft_server(host: &str, port: u16) -> Value {
     let host = if host.trim().is_empty() {
-        "mychalsmp.xyz"
+        "mychalsmp.net"
     } else {
         host.trim()
     };
@@ -225,7 +225,7 @@ pub async fn ping_minecraft_server(host: &str, port: u16) -> Value {
     if let Ok(res) = http_fallback_ping(host).await {
         return res;
     }
-    if host == "mychalsmp.xyz" {
+    if host == "mychalsmp.net" || host == "mychalsmp.xyz" {
         if let Ok(res) = direct_slp_ping("130.61.89.37", 25565).await {
             return res;
         }

@@ -850,11 +850,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function updateNetworkStatus() {
         try {
-            const status = await window.api.pingServer('mychalsmp.xyz', 25565);
-            storeServerTelemetry({ ip: 'mychalsmp.xyz', port: 25565 }, status);
+            const status = await window.api.pingServer('mychalsmp.net', 25565);
+            storeServerTelemetry({ ip: 'mychalsmp.net', port: 25565 }, status);
             if (status && status.online) {
                 if (networkDot) networkDot.classList.remove('offline');
-                if (networkText) networkText.textContent = `mychalsmp.xyz • ${status.players.online} online`;
+                if (networkText) networkText.textContent = `mychalsmp.net • ${status.players.online} online`;
                 if (serverPlayersCount) serverPlayersCount.textContent = `${status.players.online} / ${status.players.max}`;
                 if (serverPingVal) serverPingVal.textContent = `${status.latency} ms`;
                 if (serverVersionVal) serverVersionVal.textContent = formatServerBannerVersion(status.version);
@@ -865,7 +865,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 renderServersFullTab();
             }
         } catch (err) {
-            storeServerTelemetry({ ip: 'mychalsmp.xyz', port: 25565 }, null);
+            storeServerTelemetry({ ip: 'mychalsmp.net', port: 25565 }, null);
             markOfflineStatus();
         }
     }
@@ -2010,8 +2010,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (lastB !== lastA) return lastB - lastA;
 
             // 4. Výchozí fallback: Oficiální síť nahoře
-            if (a.id === 'mychalsmp' || a.ip === 'mychalsmp.xyz') return -1;
-            if (b.id === 'mychalsmp' || b.ip === 'mychalsmp.xyz') return 1;
+            if (a.id === 'mychalsmp' || a.ip === 'mychalsmp.net' || a.ip === 'mychalsmp.xyz') return -1;
+            if (b.id === 'mychalsmp' || b.ip === 'mychalsmp.net' || b.ip === 'mychalsmp.xyz') return 1;
 
             return 0;
         });
@@ -2027,7 +2027,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const ip = (s.ip || '').toLowerCase();
             const sub = (s.subdomain || '').toLowerCase();
             const backup = (s.backupIp || '').toLowerCase();
-            const isMychal = (cleanTarget.includes('mychalsmp') || cleanTarget === '130.61.89.37') && (s.id === 'mychalsmp' || s.ip === 'mychalsmp.xyz');
+            const isMychal = (cleanTarget.includes('mychalsmp') || cleanTarget === '130.61.89.37') && (s.id === 'mychalsmp' || s.ip === 'mychalsmp.net' || s.ip === 'mychalsmp.xyz');
 
             if (ip === cleanTarget || sub === cleanTarget || backup === cleanTarget || isMychal) {
                 s.playCount = (Number(s.playCount) || 0) + 1;
@@ -2073,7 +2073,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const servers = getSortedServers();
 
         trackedServersList.innerHTML = servers.map(s => {
-            const isMychal = s.id === 'mychalsmp' || s.ip === 'mychalsmp.xyz';
+            const isMychal = s.id === 'mychalsmp' || s.ip === 'mychalsmp.net' || s.ip === 'mychalsmp.xyz';
             const iconSrc = isMychal ? 'assets/server-icon.png' : (s.icon || 'assets/server-icon.png');
             const offlineCross = (!isMychal && s.online === false)
                 ? '<span class="server-offline-cross-badge" title="Server neodpovídá / je offline"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></span>'
@@ -2140,8 +2140,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         fullList.innerHTML = servers.map(s => {
             const rawIp = String(s.ip || '').trim();
             const lowerIp = rawIp.toLowerCase();
-            const isMainMychal = s.id === 'mychalsmp' || lowerIp === 'mychalsmp.xyz';
-            const isOfficial = isMainMychal || lowerIp === 'pvp.mychalsmp.xyz';
+            const isMainMychal = s.id === 'mychalsmp' || lowerIp === 'mychalsmp.net' || lowerIp === 'mychalsmp.xyz';
+            const isOfficial = isMainMychal || lowerIp === 'pvp.mychalsmp.net' || lowerIp === 'pvp.mychalsmp.xyz';
             const isPinned = !!s.pinned;
             const port = Number(s.port) || 25565;
             const displayAddr = (port !== 25565 && !rawIp.includes(':')) ? `${rawIp}:${port}` : rawIp;
@@ -2674,8 +2674,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 openWardenModal();
                 return;
             }
-            recordServerJoin('mychalsmp.xyz');
-            startLaunch(targetProfileId, 'mychalsmp.xyz');
+            recordServerJoin('mychalsmp.net');
+            startLaunch(targetProfileId, 'mychalsmp.net');
         });
     }
 
@@ -4253,6 +4253,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // ── Kontrola nepovolených módů (Warden Probe) při připojení na MYCHAL SMP ──
         const isMychalServer = serverIp && (
+            serverIp.toLowerCase().includes('mychalsmp.net') ||
             serverIp.toLowerCase().includes('mychalsmp.xyz') ||
             serverIp.toLowerCase().includes('mychalsmp') ||
             serverIp === '130.61.89.37'
@@ -9703,7 +9704,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const ip = (s.ip || '').toLowerCase();
                     const sub = (s.subdomain || '').toLowerCase();
                     const backup = (s.backupIp || '').toLowerCase();
-                    const isM = (cleanSrv.includes('mychalsmp') || cleanSrv === '130.61.89.37') && (s.id === 'mychalsmp' || s.ip === 'mychalsmp.xyz');
+                    const isM = (cleanSrv.includes('mychalsmp') || cleanSrv === '130.61.89.37') && (s.id === 'mychalsmp' || s.ip === 'mychalsmp.net' || s.ip === 'mychalsmp.xyz');
                     return ip === cleanSrv || sub === cleanSrv || backup === cleanSrv || isM;
                 });
                 if (matchedSrv) {

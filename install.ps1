@@ -1,7 +1,7 @@
 # ==============================================================================
 # MYCHAL SMP - Univerzální 1-click instalátor launcheru pro Windows
-# Oficiální web: https://mychalsmp.xyz
-# Spuštění v PowerShellu: irm https://join.mychalsmp.xyz/install.ps1 | iex
+# Oficiální web: https://www.mychalsmp.net
+# Spuštění v PowerShellu: irm https://www.mychalsmp.net/install.ps1 | iex
 # ==============================================================================
 
 [CmdletBinding()]
@@ -81,7 +81,7 @@ try {
         Write-Host "✔ Instalační balíček byl úspěšně stažen (přes WebRequest)." -ForegroundColor Green
     } catch {
         Write-Host "❌ Chyba: Nepodařilo se stáhnout balíček: $_" -ForegroundColor Red
-        Write-Host "Zkus prosím stáhnout instalátor ručně z webu: https://mychalsmp.xyz" -ForegroundColor Yellow
+        Write-Host "Zkus prosím stáhnout instalátor ručně z webu: https://www.mychalsmp.net" -ForegroundColor Yellow
         return
     }
 }
@@ -104,7 +104,7 @@ try {
     Write-Host ""
     Write-Host "==================================================================" -ForegroundColor Green
     Write-Host "✅ Hotovo! Pokračuj v otevřeném okně instalátoru." -ForegroundColor Green
-    Write-Host "   Po dokončení se SMPClient spustí a připojí na mychalsmp.xyz" -ForegroundColor Gray
+    Write-Host "   Po dokončení se SMPClient spustí a připojí na mychalsmp.net" -ForegroundColor Gray
     Write-Host "==================================================================" -ForegroundColor Green
     Write-Host ""
 } catch {

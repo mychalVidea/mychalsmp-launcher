@@ -3226,7 +3226,7 @@ pub fn construct_launch_spec(
         let server_ip = config
             .get("serverIp")
             .and_then(|s| s.as_str())
-            .unwrap_or("mychalsmp.xyz:25565");
+            .unwrap_or("mychalsmp.net:25565");
         game_args.push("--quickPlayMultiplayer".to_string());
         game_args.push(server_ip.to_string());
     }
@@ -4298,20 +4298,20 @@ mod tests {
     #[test]
     fn test_parse_connecting_server_variants() {
         assert_eq!(
-            parse_connecting_server("[12:34:56] [Render thread/INFO]: Connecting to mychalsmp.xyz, 25565"),
-            Some(("mychalsmp.xyz".to_string(), 25565))
+            parse_connecting_server("[12:34:56] [Render thread/INFO]: Connecting to mychalsmp.net, 25565"),
+            Some(("mychalsmp.net".to_string(), 25565))
         );
         assert_eq!(
             parse_connecting_server(
-                "[12:34:56] [Render thread/INFO] (Minecraft): Connecting to mychalsmp.xyz., 25565"
+                "[12:34:56] [Render thread/INFO] (Minecraft): Connecting to mychalsmp.net., 25565"
             ),
-            Some(("mychalsmp.xyz".to_string(), 25565))
+            Some(("mychalsmp.net".to_string(), 25565))
         );
         assert_eq!(
             parse_connecting_server(
-                "[12:34:56] [Render thread/INFO]: Connecting to pvp.mychalsmp.xyz., 25566"
+                "[12:34:56] [Render thread/INFO]: Connecting to pvp.mychalsmp.net., 25566"
             ),
-            Some(("pvp.mychalsmp.xyz:25566".to_string(), 25566))
+            Some(("pvp.mychalsmp.net:25566".to_string(), 25566))
         );
         assert_eq!(
             parse_connecting_server("Connecting to ::1, 25570"),
@@ -4365,12 +4365,12 @@ mod tests {
         assert_eq!(tracker.mode, GamePresenceMode::MainMenu);
 
         assert!(tracker.on_log_line(
-            "[12:01:00] [Render thread/INFO]: Connecting to mychalsmp.xyz., 25565"
+            "[12:01:00] [Render thread/INFO]: Connecting to mychalsmp.net., 25565"
         ));
         assert_eq!(
             tracker.current_presence(),
             (
-                "Hraje na mychalsmp.xyz".to_string(),
+                "Hraje na mychalsmp.net".to_string(),
                 "Verze 26.3 (Fabric)".to_string()
             )
         );
@@ -4383,11 +4383,11 @@ mod tests {
 
         // Reconnect and explicit disconnect log
         assert!(tracker.on_log_line(
-            "[12:05:00] [Render thread/INFO]: Connecting to pvp.mychalsmp.xyz, 25566"
+            "[12:05:00] [Render thread/INFO]: Connecting to pvp.mychalsmp.net, 25566"
         ));
         assert_eq!(
             tracker.current_presence().0,
-            "Hraje na pvp.mychalsmp.xyz:25566"
+            "Hraje na pvp.mychalsmp.net:25566"
         );
         assert!(tracker.on_log_line(
             "[12:06:00] [Render thread/INFO]: Client disconnected with reason: Timed out"
