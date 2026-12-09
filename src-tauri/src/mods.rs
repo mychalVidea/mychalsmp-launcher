@@ -260,6 +260,9 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
 pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
     let mut list = vec![mc_version.to_string()];
     match mc_version {
+        v if v.starts_with("26.4.") => {
+            list.push("26.4".to_string());
+        }
         "26.3" => {
             list.push("26.2".to_string());
             list.push("26.1.2".to_string());
@@ -2485,6 +2488,15 @@ mod tests {
         assert_eq!(sanitize_relative_pack_path("overrides/../../etc/passwd"), None);
         assert_eq!(sanitize_relative_pack_path("/abs/path.jar"), None);
         assert_eq!(sanitize_relative_pack_path("C:\\Windows\\evil.dll"), None);
+    }
+
+    #[test]
+    fn test_get_version_candidates_isolates_26_4_and_maps_26_4_hotfixes() {
+        assert_eq!(get_version_candidates("26.4"), vec!["26.4".to_string()]);
+        assert_eq!(
+            get_version_candidates("26.4.1"),
+            vec!["26.4.1".to_string(), "26.4".to_string()]
+        );
     }
 }
 

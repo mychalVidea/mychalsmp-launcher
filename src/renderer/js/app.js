@@ -408,9 +408,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         userRequestedGameStop = true;
         setTimeout(() => { userRequestedGameStop = false; }, 6000);
     }
-    function isComingSoonVersion(ver) {
-        const v = String(ver || '').trim();
-        return v === '26.4' || v.startsWith('26.4.');
+    function isComingSoonVersion(_ver) {
+        return false;
     }
 
     function isComingSoonProfile(profile) {
@@ -422,12 +421,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         '26.1': 'assets/keyarts/26.1.jpg',
         '26.2': 'assets/keyarts/26.2.jpg',
         '26.3': 'assets/keyarts/26.3.jpg',
-        '26.4': 'assets/keyarts/26.4.webp',
+        '26.4': 'assets/keyarts/26.4.jpg',
         'card-1.21.11': 'assets/keyarts/card-1.21.11.jpg',
         'card-26.1': 'assets/keyarts/card-26.1.jpg',
         'card-26.2': 'assets/keyarts/card-26.2.jpg',
         'card-26.3': 'assets/keyarts/card-26.3.jpg',
-        'card-26.4': 'assets/keyarts/26.4.webp',
+        'card-26.4': 'assets/keyarts/card-26.4.jpg',
         'default': 'assets/keyarts/default.jpg'
     };
     const BUNDLED_CARD_KEYARTS = {
@@ -435,7 +434,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         '26.1': 'assets/keyarts/card-26.1.jpg',
         '26.2': 'assets/keyarts/card-26.2.jpg',
         '26.3': 'assets/keyarts/card-26.3.jpg',
-        '26.4': 'assets/keyarts/26.4.webp',
+        '26.4': 'assets/keyarts/card-26.4.jpg',
         'default': 'assets/keyarts/default.jpg'
     };
     let availableKeyartsMap = { ...BUNDLED_KEYARTS };
@@ -11911,7 +11910,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (upgradeTargetVersionSelect) {
-            upgradeTargetVersionSelect.value = profile.version === '26.3' ? '26.2' : '26.3';
+            upgradeTargetVersionSelect.value = profile.version === '26.3' ? '26.4' : '26.3';
         }
 
         if (upgradeProgressArea) upgradeProgressArea.style.display = 'none';

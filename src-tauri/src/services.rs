@@ -187,6 +187,7 @@ pub fn scan_launcher_cache() -> Value {
                 if entry.file_type().map(|f| f.is_dir()).unwrap_or(false) {
                     let vname = entry.file_name().to_string_lossy().to_string();
                     if !active_versions.contains(&vname)
+                        && !vname.contains("26.4")
                         && !vname.contains("26.3")
                         && !vname.contains("26.2")
                         && !vname.contains("26.1")
@@ -2961,7 +2962,8 @@ mod tests {
     fn test_format_version_label_and_idle_state() {
         assert_eq!(format_version_label("26.3", "fabric"), "Verze 26.3 (Fabric)");
         assert_eq!(format_version_label("26.3", "vanilla"), "Verze 26.3");
-        assert_eq!(format_version_label("26.4", "vanilla"), "Verze 26.4 (Coming Soon)");
+        assert_eq!(format_version_label("26.4", "fabric"), "Verze 26.4 (Fabric)");
+        assert_eq!(format_version_label("26.4", "vanilla"), "Verze 26.4");
         assert_eq!(format_version_label("1.21.11", ""), "Verze 1.21.11");
 
         let cfg = json!({

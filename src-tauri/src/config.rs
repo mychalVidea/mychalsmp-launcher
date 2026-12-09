@@ -44,9 +44,8 @@ pub fn default_servers() -> Value {
     ])
 }
 
-pub fn is_coming_soon_version(version: &str) -> bool {
-    let v = version.trim();
-    v == "26.4" || v.starts_with("26.4.")
+pub fn is_coming_soon_version(_version: &str) -> bool {
+    false
 }
 
 pub fn is_coming_soon_profile(profile: &Value) -> bool {
@@ -78,13 +77,13 @@ pub fn default_profiles() -> Value {
         },
         {
             "id": "vanilla-26-4",
-            "name": "Minecraft 26.4",
+            "name": "Vanilla 26.4",
             "type": "release",
             "version": "26.4",
             "loader": "vanilla",
             "icon": "latest",
-            "comingSoon": true,
-            "description": "Připravovaná verze Minecraft 26.4 — Coming Soon."
+            "badge": "NEJNOVĚJŠÍ",
+            "description": "Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."
         },
         {
             "id": "vanilla-26-3",
@@ -293,12 +292,38 @@ pub fn load_config() -> Value {
 
     if let Some(profiles) = base.get_mut("profiles").and_then(|v| v.as_array_mut()) {
         for p in profiles.iter_mut() {
-            if p.get("id").and_then(|v| v.as_str()) == Some("mychalsmp-fabric") {
-                if p.get("version").and_then(|v| v.as_str()) == Some("26.2") {
+            let pid = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let pver = p.get("version").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if pid == "mychalsmp-fabric" {
+                if pver == "26.2" {
                     p["version"] = json!("26.3");
                 }
                 if p.get("icon").and_then(|v| v.as_str()) != Some("assets/logo.png") {
                     p["icon"] = json!("assets/logo.png");
+                }
+            } else if pid == "vanilla-26-4" || pver == "26.4" || pver.starts_with("26.4.") {
+                if let Some(obj) = p.as_object_mut() {
+                    if obj.get("comingSoon").and_then(|v| v.as_bool()) == Some(true) {
+                        obj.remove("comingSoon");
+                    }
+                    if pid == "vanilla-26-4" {
+                        if obj.get("name").and_then(|v| v.as_str()) == Some("Minecraft 26.4") {
+                            obj.insert("name".to_string(), json!("Vanilla 26.4"));
+                        }
+                        if obj
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(|d| d.contains("Coming Soon"))
+                            .unwrap_or(false)
+                        {
+                            obj.insert(
+                                "description".to_string(),
+                                json!("Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."),
+                            );
+                        }
+                        obj.entry("badge".to_string())
+                            .or_insert_with(|| json!("NEJNOVĚJŠÍ"));
+                    }
                 }
             }
         }
@@ -311,13 +336,13 @@ pub fn load_config() -> Value {
                 (1usize).min(profiles.len()),
                 json!({
                     "id": "vanilla-26-4",
-                    "name": "Minecraft 26.4",
+                    "name": "Vanilla 26.4",
                     "type": "release",
                     "version": "26.4",
                     "loader": "vanilla",
                     "icon": "latest",
-                    "comingSoon": true,
-                    "description": "Připravovaná verze Minecraft 26.4 — Coming Soon."
+                    "badge": "NEJNOVĚJŠÍ",
+                    "description": "Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."
                 }),
             );
         }
@@ -516,18 +541,18 @@ mod tests {
 
     #[test]
     fn test_coming_soon_version_and_profile_detection() {
-        assert!(is_coming_soon_version("26.4"));
-        assert!(is_coming_soon_version(" 26.4.1 "));
+        assert!(!is_coming_soon_version("26.4"));
+        assert!(!is_coming_soon_version(" 26.4.1 "));
         assert!(!is_coming_soon_version("26.3"));
         assert!(!is_coming_soon_version("26.40"));
 
-        assert!(is_coming_soon_profile(&json!({ "version": "26.4" })));
+        assert!(!is_coming_soon_profile(&json!({ "version": "26.4" })));
         assert!(is_coming_soon_profile(&json!({ "version": "26.3", "comingSoon": true })));
         assert!(!is_coming_soon_profile(&json!({ "version": "26.3" })));
     }
 
     #[test]
-    fn test_default_profiles_include_coming_soon_26_4_without_spoiler_title() {
+    fn test_default_profiles_include_released_26_4_profile() {
         let profiles = default_profiles();
         let arr = profiles.as_array().expect("default_profiles should be an array");
         let p264 = arr
@@ -536,9 +561,10 @@ mod tests {
             .expect("vanilla-26-4 should exist in default profiles");
         assert_eq!(p264.get("version").and_then(|v| v.as_str()), Some("26.4"));
         assert_eq!(p264.get("loader").and_then(|v| v.as_str()), Some("vanilla"));
-        assert_eq!(p264.get("comingSoon").and_then(|v| v.as_bool()), Some(true));
+        assert_ne!(p264.get("comingSoon").and_then(|v| v.as_bool()), Some(true));
         let serialized = p264.to_string().to_lowercase();
         assert!(!serialized.contains("deep freeze"));
+        assert!(!serialized.contains("coming soon"));
     }
 }
 
