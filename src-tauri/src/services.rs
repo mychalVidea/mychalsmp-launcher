@@ -2091,6 +2091,10 @@ pub fn copy_to_clipboard(_text: &str) -> bool {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DISCORD_CLIENT_ID: &str = "1557874962956550154";
+const DISCORD_SMPCLIENT_LOGO_URL: &str =
+    "https://raw.githubusercontent.com/mychalVidea/mychalsmp-launcher/main/src/renderer/assets/logo.png";
+const DISCORD_MYCHALSMP_ICON_URL: &str =
+    "https://raw.githubusercontent.com/mychalVidea/mychalsmp-launcher/main/src/renderer/assets/server-icon.png";
 
 use once_cell::sync::Lazy;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -2188,7 +2192,69 @@ pub fn set_launcher_discord_activity(cfg_opt: Option<&Value>, reset_timer: bool)
     set_discord_activity("V launcheru", &state, Some(start_ts));
 }
 
-pub fn set_discord_activity(details: &str, state: &str, start_time: Option<i64>) {
+fn is_mychalsmp_host(host_lower: &str) -> bool {
+    let bare = if host_lower.starts_with('[') {
+        host_lower
+            .split(']')
+            .next()
+            .unwrap_or(host_lower)
+            .trim_start_matches('[')
+    } else {
+        host_lower.split(':').next().unwrap_or(host_lower)
+    };
+    bare == "mychalsmp.net"
+        || bare.ends_with(".mychalsmp.net")
+        || bare == "mychalsmp.xyz"
+        || bare.ends_with(".mychalsmp.xyz")
+        || bare == "130.61.89.37"
+        || bare == "150.230.158.222"
+        || bare == "79.76.114.192"
+}
+
+pub fn build_discord_rpc_assets(server_host: Option<&str>, version_label: Option<&str>) -> Value {
+    if let Some(raw_host) = server_host.map(str::trim).filter(|h| !h.is_empty()) {
+        let host_lower = raw_host.to_ascii_lowercase();
+        let (large_image, large_text) = if is_mychalsmp_host(&host_lower) {
+            (DISCORD_MYCHALSMP_ICON_URL.to_string(), raw_host.to_string())
+        } else {
+            let icon_url = format!(
+                "https://api.mcstatus.io/v2/icon/{}",
+                urlencoding::encode(raw_host)
+            );
+            if icon_url.len() <= 256 {
+                (icon_url, raw_host.to_string())
+            } else {
+                (
+                    DISCORD_SMPCLIENT_LOGO_URL.to_string(),
+                    "SMPClient • mychalsmp.net".to_string(),
+                )
+            }
+        };
+        let small_text = version_label
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| format!("SMPClient • {}", v))
+            .unwrap_or_else(|| "SMPClient".to_string());
+        return json!({
+            "large_image": large_image,
+            "large_text": large_text,
+            "small_image": DISCORD_SMPCLIENT_LOGO_URL,
+            "small_text": small_text
+        });
+    }
+
+    json!({
+        "large_image": DISCORD_SMPCLIENT_LOGO_URL,
+        "large_text": "SMPClient • mychalsmp.net"
+    })
+}
+
+pub fn set_discord_activity_with_server(
+    details: &str,
+    state: &str,
+    start_time: Option<i64>,
+    server_host: Option<&str>,
+) {
     let cfg = crate::config::load_config();
     if !is_discord_rpc_enabled(&cfg) {
         clear_discord_activity();
@@ -2198,15 +2264,16 @@ pub fn set_discord_activity(details: &str, state: &str, start_time: Option<i64>)
     let mut act = json!({
         "details": details,
         "state": state,
-        "assets": {
-            "large_image": "logo",
-            "large_text": "SMPClient • mychalsmp.net"
-        }
+        "assets": build_discord_rpc_assets(server_host, Some(state))
     });
     if let Some(ts) = start_time {
         act["timestamps"] = json!({ "start": ts * 1000 });
     }
     let _ = DISCORD_TX.send(Some(act));
+}
+
+pub fn set_discord_activity(details: &str, state: &str, start_time: Option<i64>) {
+    set_discord_activity_with_server(details, state, start_time, None);
 }
 
 pub fn clear_discord_activity() {
@@ -2331,10 +2398,7 @@ async fn discord_rpc_worker(mut rx: mpsc::UnboundedReceiver<Option<Value>>) {
                 "details": "V launcheru",
                 "state": resolve_launcher_idle_state(&cfg),
                 "timestamps": { "start": start_ts * 1000 },
-                "assets": {
-                    "large_image": "logo",
-                    "large_text": "SMPClient • mychalsmp.net"
-                }
+                "assets": build_discord_rpc_assets(None, None)
             }));
         }
 
@@ -2976,6 +3040,37 @@ mod tests {
         assert_eq!(resolve_launcher_idle_state(&cfg), "Připraven • Verze 26.3");
         assert!(!is_discord_rpc_enabled(&json!({ "enableDiscordRpc": false })));
         assert!(is_discord_rpc_enabled(&json!({ "discordRpc": true })));
+
+        let idle_assets = build_discord_rpc_assets(None, None);
+        assert_eq!(
+            idle_assets.get("large_image").and_then(|v| v.as_str()),
+            Some(DISCORD_SMPCLIENT_LOGO_URL)
+        );
+        assert!(idle_assets.get("small_image").is_none());
+
+        let smp_assets = build_discord_rpc_assets(Some("mychalsmp.net"), Some("Verze 26.3 (Fabric)"));
+        assert_eq!(
+            smp_assets.get("large_image").and_then(|v| v.as_str()),
+            Some(DISCORD_MYCHALSMP_ICON_URL)
+        );
+        assert_eq!(
+            smp_assets.get("small_image").and_then(|v| v.as_str()),
+            Some(DISCORD_SMPCLIENT_LOGO_URL)
+        );
+        assert_eq!(
+            smp_assets.get("small_text").and_then(|v| v.as_str()),
+            Some("SMPClient • Verze 26.3 (Fabric)")
+        );
+
+        let ext_assets = build_discord_rpc_assets(Some("play.hypixel.net"), Some("Verze 26.4"));
+        assert_eq!(
+            ext_assets.get("large_image").and_then(|v| v.as_str()),
+            Some("https://api.mcstatus.io/v2/icon/play.hypixel.net")
+        );
+        assert_eq!(
+            ext_assets.get("small_image").and_then(|v| v.as_str()),
+            Some(DISCORD_SMPCLIENT_LOGO_URL)
+        );
     }
 }
 

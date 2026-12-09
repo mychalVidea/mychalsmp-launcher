@@ -3353,10 +3353,15 @@ impl GamePresenceTracker {
             return;
         }
         let (details, state) = self.current_presence();
-        crate::services::set_discord_activity(
+        let server_host = match &self.mode {
+            GamePresenceMode::Multiplayer(host) => Some(host.as_str()),
+            _ => None,
+        };
+        crate::services::set_discord_activity_with_server(
             &details,
             &state,
             Some(chrono::Utc::now().timestamp()),
+            server_host,
         );
     }
 
