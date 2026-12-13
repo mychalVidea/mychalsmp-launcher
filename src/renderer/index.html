@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.3">
+    <link rel="stylesheet" href="css/style.css?v=1.9.4">
 </head>
 
 <body>
@@ -3256,15 +3256,72 @@
         </div>
     </div>
 
+    <!-- Modal: Mod Detail Preview (Modrinth Info & Screenshots) -->
+    <div class="custom-modal-overlay mod-detail-overlay" id="modalModDetails" role="dialog" aria-modal="true" aria-labelledby="modDetailTitle" aria-hidden="true">
+        <div class="custom-modal-box mod-detail-modal-box">
+            <div class="modal-head mod-detail-head">
+                <div class="mod-detail-head-left">
+                    <div class="mod-detail-icon-wrap">
+                        <img id="modDetailIcon" src="" alt="" loading="eager">
+                    </div>
+                    <div class="mod-detail-title-group">
+                        <div class="mod-detail-title-row">
+                            <h3 id="modDetailTitle">Název módu</h3>
+                            <span class="mod-detail-version-tag" id="modDetailVersionTag" style="display: none;"></span>
+                        </div>
+                        <div class="mod-detail-author-row">
+                            <span id="modDetailAuthor">od Modrinth</span>
+                            <span class="mod-detail-sep" aria-hidden="true">·</span>
+                            <span id="modDetailProjectType">Mód</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="mod-detail-head-actions">
+                    <div id="modDetailActionWrap" class="mod-detail-action-wrap"></div>
+                    <button type="button" class="btn-icon-only mod-detail-ext-btn" id="btnModDetailOpenExternal" title="Otevřít na Modrinthu" aria-label="Otevřít na Modrinthu">
+                        <svg class="ui-icon-svg ui-icon-svg--sm mod-detail-ext-svg" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                            <polyline class="mod-detail-ext-arrow" points="15 3 21 3 21 9"></polyline>
+                            <line class="mod-detail-ext-arrow" x1="10" y1="14" x2="21" y2="3"></line>
+                        </svg>
+                    </button>
+                    <button type="button" class="btn-modal-close" id="btnCloseModDetails" aria-label="Zavřít detail módu">✕</button>
+                </div>
+            </div>
+            <div class="modal-body mod-detail-body">
+                <div class="mod-detail-spec-bar" id="modDetailSpecBar"></div>
+                <div class="mod-detail-gallery" id="modDetailGallery" style="display: none;">
+                    <div class="mod-detail-gallery-stage">
+                        <img id="modDetailGalleryMain" src="" alt="Náhled módu">
+                        <button type="button" class="mod-detail-gallery-nav prev" id="btnModGalleryPrev" aria-label="Předchozí obrázek">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                        </button>
+                        <button type="button" class="mod-detail-gallery-nav next" id="btnModGalleryNext" aria-label="Další obrázek">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                        </button>
+                        <div class="mod-detail-gallery-meta" id="modDetailGalleryMeta" style="display: none;">
+                            <span class="mod-detail-gallery-caption" id="modDetailGalleryCaption"></span>
+                            <span class="mod-detail-gallery-counter" id="modDetailGalleryCounter">1 / 1</span>
+                        </div>
+                    </div>
+                    <div class="mod-detail-gallery-thumbs" id="modDetailGalleryThumbs" style="display: none;"></div>
+                </div>
+                <p class="mod-detail-summary" id="modDetailSummary"></p>
+                <div class="mod-detail-divider"></div>
+                <div class="mod-detail-markdown" id="modDetailBody"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.3"></script>
-    <script src="js/app.js?v=1.9.1"></script>
+    <script src="js/app.js?v=1.9.2"></script>
     <script src="js/servers-warden.js?v=1.0.0"></script>
     <script src="js/profiles-launch.js?v=1.0.1"></script>
-    <script src="js/mods-catalog.js?v=1.0.0"></script>
+    <script src="js/mods-catalog.js?v=1.0.1"></script>
     <script src="js/skin-auth.js?v=1.0.0"></script>
     <script src="js/settings-modals.js?v=1.0.0"></script>
     <script src="js/plasma-updater.js?v=1.0.2"></script>

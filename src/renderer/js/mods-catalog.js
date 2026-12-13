@@ -1620,6 +1620,7 @@
             existingRow.replaceWith(newRow);
         }
         updateUpdateAllCatalogButton();
+        syncOpenModDetailsAction(modId);
     }
 
     function updateUpdateAllCatalogButton() {
@@ -1746,6 +1747,28 @@
         if (!modsCardsList || catalogEventsBound) return;
         catalogEventsBound = true;
 
+        modsCardsList.addEventListener('pointerover', (e) => {
+            const row = e.target.closest('.mod-card-row[data-mod-row-id]');
+            if (!row) return;
+            const modId = row.getAttribute('data-mod-row-id');
+            if (!modId) return;
+
+            // Při najetí přímo na akční tlačítka neotevíráme detailní modal přes hover
+            if (e.target.closest('.mod-card-actions, .btn-toggle-mod, .btn-catalog-delete-mod')) {
+                clearModHoverOpenTimerOnly();
+                return;
+            }
+            scheduleModCardHover(modId, row);
+        });
+
+        modsCardsList.addEventListener('pointerout', (e) => {
+            const row = e.target.closest('.mod-card-row[data-mod-row-id]');
+            if (!row) return;
+            const nextEl = e.relatedTarget;
+            if (nextEl && row.contains(nextEl)) return;
+            clearModHoverTimers();
+        });
+
         modsCardsList.addEventListener('click', async (e) => {
             const delBtn = e.target.closest('.btn-catalog-delete-mod');
             if (delBtn) {
@@ -1823,7 +1846,17 @@
             }
 
             const btn = e.target.closest('.btn-toggle-mod');
-            if (!btn || btn.disabled) return;
+            if (!btn || btn.disabled) {
+                if (!e.target.closest('.mod-card-actions')) {
+                    const clickedRow = e.target.closest('.mod-card-row[data-mod-row-id]');
+                    const modIdFromCard = clickedRow?.getAttribute('data-mod-row-id');
+                    if (modIdFromCard) {
+                        clearModHoverTimers();
+                        openModDetailsModal(modIdFromCard);
+                    }
+                }
+                return;
+            }
 
             const action = btn.dataset.action;
             const modId = btn.dataset.mod;
@@ -2128,6 +2161,7 @@
     function renderModCards(mods) {
         if (!modsCardsList) return;
         ensureCatalogDelegatedEvents();
+        clearModHoverTimers();
 
         const ctx = resolveCatalogRenderContext(mods);
         if (!ctx.rawList || ctx.rawList.length === 0) {
@@ -2196,6 +2230,7 @@
     // Nekonečné scrollování (Infinite Scroll) v katalogu Modrinth (řízené přes rAF bez lagování)
     if (modsCardsList) {
         modsCardsList.addEventListener('scroll', () => {
+            clearModHoverTimers();
             if (catalogScrollRaf || isCatalogLoading || !hasMoreCatalogMods) return;
             catalogScrollRaf = requestAnimationFrame(() => {
                 catalogScrollRaf = null;
@@ -2207,3 +2242,681 @@
             });
         }, { passive: true });
     }
+
+    // =========================================================================
+    // MOD DETAIL MODAL (Hover Prewarm > 100ms, Dwell Open, Modrinth Info & Gallery)
+    // =========================================================================
+
+    const MOD_PREWARM_DELAY_MS = 110;
+    const MOD_HOVER_OPEN_DELAY_MS = 680;
+    const MOD_CLOSE_REOPEN_COOLDOWN_MS = 1400;
+    const MOD_PROJECT_CACHE_LIMIT = 60;
+
+    const modProjectDetailsCache = new Map();
+    const modProjectInFlight = new Map();
+    const prewarmedImageCache = new Map();
+
+    let modPrewarmTimer = null;
+    let modHoverOpenTimer = null;
+    let currentHoveredModId = null;
+    let activeDetailModId = null;
+    let activeDetailOpenSeq = 0;
+    let recentlyClosedModId = null;
+    let recentlyClosedUntil = 0;
+    let activeGalleryItems = [];
+    let activeGalleryIndex = 0;
+
+    const modalModDetailsEl = document.getElementById('modalModDetails');
+    const modDetailIconEl = document.getElementById('modDetailIcon');
+    const modDetailTitleEl = document.getElementById('modDetailTitle');
+    const modDetailVersionTagEl = document.getElementById('modDetailVersionTag');
+    const modDetailAuthorEl = document.getElementById('modDetailAuthor');
+    const modDetailProjectTypeEl = document.getElementById('modDetailProjectType');
+    const modDetailActionWrapEl = document.getElementById('modDetailActionWrap');
+    const btnModDetailOpenExternalEl = document.getElementById('btnModDetailOpenExternal');
+    const btnCloseModDetailsEl = document.getElementById('btnCloseModDetails');
+    const modDetailSpecBarEl = document.getElementById('modDetailSpecBar');
+    const modDetailGalleryEl = document.getElementById('modDetailGallery');
+    const modDetailGalleryMainEl = document.getElementById('modDetailGalleryMain');
+    const btnModGalleryPrevEl = document.getElementById('btnModGalleryPrev');
+    const btnModGalleryNextEl = document.getElementById('btnModGalleryNext');
+    const modDetailGalleryMetaEl = document.getElementById('modDetailGalleryMeta');
+    const modDetailGalleryCaptionEl = document.getElementById('modDetailGalleryCaption');
+    const modDetailGalleryCounterEl = document.getElementById('modDetailGalleryCounter');
+    const modDetailGalleryThumbsEl = document.getElementById('modDetailGalleryThumbs');
+    const modDetailSummaryEl = document.getElementById('modDetailSummary');
+    const modDetailBodyEl = document.getElementById('modDetailBody');
+
+    function clearModHoverOpenTimerOnly() {
+        if (modHoverOpenTimer) {
+            clearTimeout(modHoverOpenTimer);
+            modHoverOpenTimer = null;
+        }
+    }
+
+    function clearModHoverTimers() {
+        if (modPrewarmTimer) {
+            clearTimeout(modPrewarmTimer);
+            modPrewarmTimer = null;
+        }
+        clearModHoverOpenTimerOnly();
+        currentHoveredModId = null;
+    }
+
+    function findCatalogModById(modId) {
+        if (!modId || !Array.isArray(lastLoadedCatalogMods)) return null;
+        return lastLoadedCatalogMods.find(x => x && (x.id || x.project_id || x.slug) === modId) || null;
+    }
+
+    function isSafeHttpUrl(rawUrl) {
+        if (typeof rawUrl !== 'string') return false;
+        const trimmed = rawUrl.trim();
+        return /^https?:\/\/[^\s"'<>]+$/i.test(trimmed);
+    }
+
+    function normalizeModGalleryList(searchHit, projectDetails) {
+        const byUrl = new Map();
+        const addItem = (url, title, featured, ordering) => {
+            if (!isSafeHttpUrl(url)) return;
+            const cleanUrl = url.trim();
+            if (byUrl.has(cleanUrl)) {
+                const existing = byUrl.get(cleanUrl);
+                if (!existing.title && title) existing.title = String(title);
+                if (featured) existing.featured = true;
+                return;
+            }
+            byUrl.set(cleanUrl, {
+                url: cleanUrl,
+                title: typeof title === 'string' ? title.trim() : '',
+                featured: Boolean(featured),
+                ordering: typeof ordering === 'number' ? ordering : 9999
+            });
+        };
+
+        if (projectDetails && Array.isArray(projectDetails.gallery)) {
+            for (const g of projectDetails.gallery) {
+                if (!g) continue;
+                if (typeof g === 'string') {
+                    addItem(g, '', false, 100);
+                } else if (typeof g === 'object') {
+                    addItem(g.url || g.raw_url, g.title || g.description || '', g.featured, g.ordering);
+                }
+            }
+        }
+
+        if (searchHit) {
+            if (searchHit.featured_gallery) {
+                addItem(searchHit.featured_gallery, '', true, -1);
+            }
+            if (Array.isArray(searchHit.gallery)) {
+                searchHit.gallery.forEach((u, idx) => {
+                    addItem(u, '', idx === 0 && Boolean(searchHit.featured_gallery === u), 500 + idx);
+                });
+            }
+        }
+
+        return Array.from(byUrl.values()).sort((a, b) => {
+            if (a.featured !== b.featured) return a.featured ? -1 : 1;
+            return a.ordering - b.ordering;
+        });
+    }
+
+    function prewarmImageUrls(urls) {
+        if (!Array.isArray(urls) || typeof Image === 'undefined') return;
+        for (const url of urls) {
+            if (!isSafeHttpUrl(url)) continue;
+            const clean = url.trim();
+            if (prewarmedImageCache.has(clean)) continue;
+            if (prewarmedImageCache.size >= 140) {
+                const oldestKey = prewarmedImageCache.keys().next().value;
+                prewarmedImageCache.delete(oldestKey);
+            }
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = clean;
+            prewarmedImageCache.set(clean, img);
+        }
+    }
+
+    function setCachedModProject(modId, data) {
+        if (!modId || !data) return;
+        if (modProjectDetailsCache.has(modId)) {
+            modProjectDetailsCache.delete(modId);
+        } else if (modProjectDetailsCache.size >= MOD_PROJECT_CACHE_LIMIT) {
+            const oldest = modProjectDetailsCache.keys().next().value;
+            modProjectDetailsCache.delete(oldest);
+        }
+        modProjectDetailsCache.set(modId, data);
+    }
+
+    async function fetchModrinthProjectDetails(modIdOrSlug) {
+        if (!modIdOrSlug) return null;
+        if (modProjectDetailsCache.has(modIdOrSlug)) {
+            const hit = modProjectDetailsCache.get(modIdOrSlug);
+            modProjectDetailsCache.delete(modIdOrSlug);
+            modProjectDetailsCache.set(modIdOrSlug, hit);
+            return hit;
+        }
+        if (modProjectInFlight.has(modIdOrSlug)) {
+            return modProjectInFlight.get(modIdOrSlug);
+        }
+        if (typeof fetch !== 'function') return null;
+
+        const reqPromise = (async () => {
+            try {
+                const resp = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(modIdOrSlug)}`, {
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!resp.ok) return null;
+                const json = await resp.json();
+                if (!json || typeof json !== 'object') return null;
+                setCachedModProject(modIdOrSlug, json);
+                if (json.id && json.id !== modIdOrSlug) {
+                    setCachedModProject(json.id, json);
+                }
+                const gallery = normalizeModGalleryList(null, json);
+                prewarmImageUrls([json.icon_url, ...gallery.slice(0, 5).map(g => g.url)]);
+                return json;
+            } catch (_) {
+                return null;
+            } finally {
+                modProjectInFlight.delete(modIdOrSlug);
+            }
+        })();
+
+        modProjectInFlight.set(modIdOrSlug, reqPromise);
+        return reqPromise;
+    }
+
+    function prewarmModDetails(modId) {
+        if (!modId) return;
+        const modHit = findCatalogModById(modId);
+        if (modHit) {
+            const previewUrls = [
+                modHit.icon_url,
+                modHit.featured_gallery,
+                ...(Array.isArray(modHit.gallery) ? modHit.gallery.slice(0, 4) : [])
+            ];
+            prewarmImageUrls(previewUrls);
+        }
+        fetchModrinthProjectDetails(modHit?.slug || modId);
+    }
+
+    function scheduleModCardHover(modId, rowEl) {
+        if (!modId) return;
+        if (modalModDetailsEl && modalModDetailsEl.classList.contains('active')) return;
+        if (recentlyClosedModId === modId && Date.now() < recentlyClosedUntil) return;
+        if (currentHoveredModId === modId && (modPrewarmTimer || modHoverOpenTimer)) return;
+
+        clearModHoverTimers();
+        currentHoveredModId = modId;
+
+        modPrewarmTimer = setTimeout(() => {
+            modPrewarmTimer = null;
+            if (currentHoveredModId !== modId) return;
+            prewarmModDetails(modId);
+        }, MOD_PREWARM_DELAY_MS);
+
+        modHoverOpenTimer = setTimeout(() => {
+            modHoverOpenTimer = null;
+            if (currentHoveredModId !== modId) return;
+            if (modalModDetailsEl && modalModDetailsEl.classList.contains('active')) return;
+            if (recentlyClosedModId === modId && Date.now() < recentlyClosedUntil) return;
+            if (rowEl && typeof rowEl.matches === 'function' && !rowEl.matches(':hover')) return;
+            if (rowEl && rowEl.querySelector('.mod-card-actions:hover')) return;
+            openModDetailsModal(modId);
+        }, MOD_HOVER_OPEN_DELAY_MS);
+    }
+
+    function formatMarkdownInlineSafe(escapedLine) {
+        let out = escapedLine;
+        out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+        out = out.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_m, alt, url) => {
+            return `<img src="${url}" alt="${alt}" loading="lazy">`;
+        });
+        out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+            return `<a href="#" data-external-url="${url}">${label}</a>`;
+        });
+        out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+        out = out.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+        out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+        return out;
+    }
+
+    function renderModrinthMarkdownSafe(mdText) {
+        if (!mdText || typeof mdText !== 'string') return '';
+        const normalized = mdText.replace(/\r\n?/g, '\n').trim();
+        if (!normalized) return '';
+
+        const codeBlocks = [];
+        const withPlaceholders = normalized.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_m, codeContent) => {
+            const token = `@@MOD_CODEBLOCK_${codeBlocks.length}@@`;
+            codeBlocks.push(`<pre><code>${escapeHtml(codeContent.replace(/\n$/, ''))}</code></pre>`);
+            return `\n${token}\n`;
+        });
+
+        const escaped = escapeHtml(withPlaceholders);
+        const lines = escaped.split('\n');
+        const htmlParts = [];
+        let listType = null;
+        let paragraphLines = [];
+
+        const flushParagraph = () => {
+            if (paragraphLines.length === 0) return;
+            htmlParts.push(`<p>${paragraphLines.map(formatMarkdownInlineSafe).join('<br>')}</p>`);
+            paragraphLines = [];
+        };
+
+        const closeList = () => {
+            if (!listType) return;
+            htmlParts.push(listType === 'ol' ? '</ol>' : '</ul>');
+            listType = null;
+        };
+
+        for (const rawLine of lines) {
+            const trimmed = rawLine.trim();
+
+            const codeMatch = trimmed.match(/^@@MOD_CODEBLOCK_(\d+)@@$/);
+            if (codeMatch) {
+                flushParagraph();
+                closeList();
+                htmlParts.push(codeBlocks[Number(codeMatch[1])] || '');
+                continue;
+            }
+
+            if (!trimmed) {
+                flushParagraph();
+                closeList();
+                continue;
+            }
+
+            if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+                flushParagraph();
+                closeList();
+                htmlParts.push('<hr>');
+                continue;
+            }
+
+            const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+            if (headingMatch) {
+                flushParagraph();
+                closeList();
+                const level = headingMatch[1].length;
+                htmlParts.push(`<h${level}>${formatMarkdownInlineSafe(headingMatch[2])}</h${level}>`);
+                continue;
+            }
+
+            const quoteMatch = trimmed.match(/^&gt;\s?(.*)$/);
+            if (quoteMatch) {
+                flushParagraph();
+                closeList();
+                htmlParts.push(`<blockquote>${formatMarkdownInlineSafe(quoteMatch[1])}</blockquote>`);
+                continue;
+            }
+
+            const ulMatch = trimmed.match(/^[-*+]\s+(.+)$/);
+            if (ulMatch) {
+                flushParagraph();
+                if (listType !== 'ul') {
+                    closeList();
+                    listType = 'ul';
+                    htmlParts.push('<ul>');
+                }
+                htmlParts.push(`<li>${formatMarkdownInlineSafe(ulMatch[1])}</li>`);
+                continue;
+            }
+
+            const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+            if (olMatch) {
+                flushParagraph();
+                if (listType !== 'ol') {
+                    closeList();
+                    listType = 'ol';
+                    htmlParts.push('<ol>');
+                }
+                htmlParts.push(`<li>${formatMarkdownInlineSafe(olMatch[1])}</li>`);
+                continue;
+            }
+
+            closeList();
+            paragraphLines.push(trimmed);
+        }
+
+        flushParagraph();
+        closeList();
+        return htmlParts.join('\n');
+    }
+
+    function formatSideSupportLabel(clientSide, serverSide) {
+        const parts = [];
+        if (clientSide === 'required' || clientSide === 'optional') parts.push('Klient');
+        if (serverSide === 'required' || serverSide === 'optional') parts.push('Server');
+        return parts.length > 0 ? parts.join(' & ') : '';
+    }
+
+    function formatCompactMetric(n) {
+        const val = Number(n);
+        if (!Number.isFinite(val)) return '0';
+        if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
+        if (val >= 1000) return `${(val / 1000).toFixed(1)}k`;
+        return String(val);
+    }
+
+    function buildModDetailSpecBarHtml(modHit, projectDetails) {
+        const downloads = projectDetails?.downloads ?? modHit?.downloads;
+        const followers = projectDetails?.followers ?? modHit?.follows;
+        const sideLabel = formatSideSupportLabel(
+            projectDetails?.client_side || modHit?.client_side,
+            projectDetails?.server_side || modHit?.server_side
+        );
+        const licenseId = projectDetails?.license?.id || projectDetails?.license?.name || modHit?.license || '';
+        const loadersArr = (Array.isArray(projectDetails?.loaders) && projectDetails.loaders.length > 0)
+            ? projectDetails.loaders
+            : (Array.isArray(modHit?.loaders) ? modHit.loaders : []);
+        const gameVers = (Array.isArray(projectDetails?.game_versions) && projectDetails.game_versions.length > 0)
+            ? projectDetails.game_versions
+            : (Array.isArray(modHit?.latest_game_versions) ? modHit.latest_game_versions : (modHit?.versions || []));
+
+        const specs = [];
+        if (downloads !== undefined) {
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Stažení: <span class="mod-detail-spec-val">${escapeHtml(formatCompactMetric(downloads))}</span></span></span>`);
+        }
+        if (followers !== undefined) {
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>Oblíbené: <span class="mod-detail-spec-val">${escapeHtml(formatCompactMetric(followers))}</span></span></span>`);
+        }
+        if (sideLabel) {
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span class="mod-detail-spec-val">${escapeHtml(sideLabel)}</span></span>`);
+        }
+        if (loadersArr.length > 0 && (currentModFilter.projectType || 'mod') === 'mod') {
+            const loaderLabel = loadersArr.slice(0, 3).map(l => l.charAt(0).toUpperCase() + l.slice(1)).join(', ');
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="mod-detail-spec-val">${escapeHtml(loaderLabel)}</span></span>`);
+        }
+        if (gameVers.length > 0) {
+            const topVers = gameVers.slice(-3).reverse().join(', ');
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>MC: <span class="mod-detail-spec-val">${escapeHtml(topVers)}</span></span></span>`);
+        }
+        if (licenseId && licenseId !== 'LicenseRef-All-Rights-Reserved') {
+            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="mod-detail-spec-val">${escapeHtml(licenseId)}</span></span>`);
+        }
+
+        return specs.join('');
+    }
+
+    function renderModDetailGallery(items, index = 0) {
+        activeGalleryItems = Array.isArray(items) ? items : [];
+        if (!modDetailGalleryEl || !modDetailGalleryMainEl) return;
+
+        if (activeGalleryItems.length === 0) {
+            modDetailGalleryEl.style.display = 'none';
+            modDetailGalleryMainEl.src = '';
+            if (modDetailGalleryThumbsEl) modDetailGalleryThumbsEl.innerHTML = '';
+            return;
+        }
+
+        const safeIdx = ((index % activeGalleryItems.length) + activeGalleryItems.length) % activeGalleryItems.length;
+        activeGalleryIndex = safeIdx;
+        const currentItem = activeGalleryItems[safeIdx];
+
+        modDetailGalleryEl.style.display = 'flex';
+        modDetailGalleryMainEl.classList.add('is-switching');
+        modDetailGalleryMainEl.src = currentItem.url;
+        modDetailGalleryMainEl.alt = currentItem.title || 'Náhled módu';
+        requestAnimationFrame(() => modDetailGalleryMainEl.classList.remove('is-switching'));
+
+        const hasMulti = activeGalleryItems.length > 1;
+        if (btnModGalleryPrevEl) btnModGalleryPrevEl.style.display = hasMulti ? 'inline-flex' : 'none';
+        if (btnModGalleryNextEl) btnModGalleryNextEl.style.display = hasMulti ? 'inline-flex' : 'none';
+        if (modDetailGalleryMetaEl) {
+            modDetailGalleryMetaEl.style.display = (hasMulti || currentItem.title) ? 'flex' : 'none';
+        }
+        if (modDetailGalleryCaptionEl) {
+            modDetailGalleryCaptionEl.textContent = currentItem.title || '';
+        }
+        if (modDetailGalleryCounterEl) {
+            modDetailGalleryCounterEl.textContent = `${safeIdx + 1} / ${activeGalleryItems.length}`;
+            modDetailGalleryCounterEl.style.display = hasMulti ? 'inline-block' : 'none';
+        }
+
+        if (modDetailGalleryThumbsEl) {
+            if (!hasMulti) {
+                modDetailGalleryThumbsEl.style.display = 'none';
+                modDetailGalleryThumbsEl.innerHTML = '';
+            } else {
+                modDetailGalleryThumbsEl.style.display = 'flex';
+                modDetailGalleryThumbsEl.innerHTML = activeGalleryItems.map((g, i) => `
+                    <button type="button" class="mod-detail-gallery-thumb${i === safeIdx ? ' active' : ''}" data-gallery-idx="${i}" aria-label="Snímek ${i + 1}">
+                        <img src="${escapeHtml(g.url)}" alt="${escapeHtml(g.title || `Snímek ${i + 1}`)}" loading="lazy">
+                    </button>
+                `).join('');
+            }
+        }
+    }
+
+    function syncOpenModDetailsAction(targetModId) {
+        if (!modalModDetailsEl || !modalModDetailsEl.classList.contains('active')) return;
+        if (!modDetailActionWrapEl || !activeDetailModId) return;
+        if (targetModId && targetModId !== activeDetailModId) return;
+
+        const rowActions = modsCardsList
+            ? modsCardsList.querySelector(`.mod-card-row[data-mod-row-id="${CSS.escape(activeDetailModId)}"] .mod-card-actions`)
+            : null;
+
+        if (rowActions) {
+            modDetailActionWrapEl.innerHTML = rowActions.innerHTML;
+            return;
+        }
+
+        const modObj = findCatalogModById(activeDetailModId);
+        if (!modObj) return;
+        const ctx = resolveCatalogRenderContext(lastLoadedCatalogMods);
+        const built = buildSingleModCardHtml(modObj, ctx);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = built.html.trim();
+        const fallbackActions = tmp.querySelector('.mod-card-actions');
+        modDetailActionWrapEl.innerHTML = fallbackActions ? fallbackActions.innerHTML : '';
+    }
+
+    function closeModDetailsModal() {
+        clearModHoverTimers();
+        if (!modalModDetailsEl) return;
+        if (!modalModDetailsEl.classList.contains('active')) return;
+        if (activeDetailModId) {
+            recentlyClosedModId = activeDetailModId;
+            recentlyClosedUntil = Date.now() + MOD_CLOSE_REOPEN_COOLDOWN_MS;
+        }
+        activeDetailModId = null;
+        modalModDetailsEl.classList.remove('active');
+        modalModDetailsEl.setAttribute('aria-hidden', 'true');
+    }
+
+    async function openModDetailsModal(modId) {
+        if (!modalModDetailsEl || !modId) return;
+        const modHit = findCatalogModById(modId);
+        if (!modHit) return;
+
+        clearModHoverTimers();
+        activeDetailModId = modId;
+        const openSeq = ++activeDetailOpenSeq;
+
+        const projType = currentModFilter.projectType || 'mod';
+        const projLabels = {
+            mod: 'Mód',
+            shader: 'Shader',
+            resourcepack: 'Resource Pack',
+            modpack: 'Modpack'
+        };
+        const projectTypeUrlSeg = projType === 'shader'
+            ? 'shader'
+            : (projType === 'resourcepack' ? 'resourcepack' : (projType === 'modpack' ? 'modpack' : 'mod'));
+
+        if (modDetailTitleEl) modDetailTitleEl.textContent = modHit.title || modId;
+        if (modDetailAuthorEl) modDetailAuthorEl.textContent = `od ${modHit.author || 'Modrinth'}`;
+        if (modDetailProjectTypeEl) modDetailProjectTypeEl.textContent = projLabels[projType] || 'Mód';
+        if (modDetailVersionTagEl) {
+            const verStr = modHit.latest_version_number ? `v${modHit.latest_version_number}` : '';
+            modDetailVersionTagEl.textContent = verStr;
+            modDetailVersionTagEl.style.display = verStr ? 'inline' : 'none';
+        }
+        if (modDetailIconEl) {
+            if (isSafeHttpUrl(modHit.icon_url)) {
+                modDetailIconEl.src = modHit.icon_url;
+                modDetailIconEl.alt = modHit.title || modId;
+                modDetailIconEl.style.display = 'block';
+            } else {
+                modDetailIconEl.removeAttribute('src');
+                modDetailIconEl.style.display = 'none';
+            }
+        }
+        if (modDetailSummaryEl) {
+            modDetailSummaryEl.textContent = modHit.description || '';
+            modDetailSummaryEl.style.display = modHit.description ? 'block' : 'none';
+        }
+
+        if (btnModDetailOpenExternalEl) {
+            const slugOrId = modHit.slug || modId;
+            btnModDetailOpenExternalEl.dataset.externalUrl = `https://modrinth.com/${projectTypeUrlSeg}/${encodeURIComponent(slugOrId)}`;
+        }
+
+        const cachedProject = modProjectDetailsCache.get(modId) || modProjectDetailsCache.get(modHit.slug) || null;
+        if (modDetailSpecBarEl) {
+            modDetailSpecBarEl.innerHTML = buildModDetailSpecBarHtml(modHit, cachedProject);
+        }
+        renderModDetailGallery(normalizeModGalleryList(modHit, cachedProject), 0);
+
+        if (modDetailBodyEl) {
+            if (cachedProject?.body) {
+                modDetailBodyEl.innerHTML = renderModrinthMarkdownSafe(cachedProject.body) || '<p>Bez podrobného popisu.</p>';
+            } else {
+                modDetailBodyEl.innerHTML = `
+                    <div class="mod-detail-loading" aria-label="Načítám popis z Modrinthu">
+                        <div class="mod-detail-skel-line"></div>
+                        <div class="mod-detail-skel-line med"></div>
+                        <div class="mod-detail-skel-line short"></div>
+                    </div>
+                `;
+            }
+            modDetailBodyEl.scrollTop = 0;
+        }
+
+        modalModDetailsEl.classList.add('active');
+        modalModDetailsEl.setAttribute('aria-hidden', 'false');
+        syncOpenModDetailsAction(modId);
+
+        const details = cachedProject || await fetchModrinthProjectDetails(modHit.slug || modId);
+        if (openSeq !== activeDetailOpenSeq || activeDetailModId !== modId) return;
+
+        if (details) {
+            if (modDetailSpecBarEl) {
+                modDetailSpecBarEl.innerHTML = buildModDetailSpecBarHtml(modHit, details);
+            }
+            const fullGallery = normalizeModGalleryList(modHit, details);
+            const currentUrl = activeGalleryItems[activeGalleryIndex]?.url;
+            const preservedIdx = currentUrl ? Math.max(0, fullGallery.findIndex(g => g.url === currentUrl)) : 0;
+            renderModDetailGallery(fullGallery, preservedIdx);
+            if (modDetailBodyEl) {
+                const rendered = renderModrinthMarkdownSafe(details.body || '');
+                modDetailBodyEl.innerHTML = rendered || '<p>Autor nepřidal podrobnější popis projektu.</p>';
+            }
+        } else if (modDetailBodyEl && !cachedProject) {
+            modDetailBodyEl.innerHTML = `<p>${escapeHtml(modHit.description || 'Podrobný popis z Modrinthu se nepodařilo načíst.')}</p>`;
+        }
+    }
+
+    if (btnCloseModDetailsEl) {
+        btnCloseModDetailsEl.addEventListener('click', () => closeModDetailsModal());
+    }
+
+    if (modalModDetailsEl) {
+        modalModDetailsEl.addEventListener('click', (e) => {
+            if (e.target === modalModDetailsEl) {
+                closeModDetailsModal();
+            }
+        });
+    }
+
+    if (btnModDetailOpenExternalEl) {
+        btnModDetailOpenExternalEl.addEventListener('click', () => {
+            const url = btnModDetailOpenExternalEl.dataset.externalUrl;
+            if (url && window.api && typeof window.api.openUrl === 'function') {
+                window.api.openUrl(url);
+            }
+        });
+    }
+
+    if (btnModGalleryPrevEl) {
+        btnModGalleryPrevEl.addEventListener('click', () => {
+            if (activeGalleryItems.length > 1) {
+                renderModDetailGallery(activeGalleryItems, activeGalleryIndex - 1);
+            }
+        });
+    }
+
+    if (btnModGalleryNextEl) {
+        btnModGalleryNextEl.addEventListener('click', () => {
+            if (activeGalleryItems.length > 1) {
+                renderModDetailGallery(activeGalleryItems, activeGalleryIndex + 1);
+            }
+        });
+    }
+
+    if (modDetailGalleryThumbsEl) {
+        modDetailGalleryThumbsEl.addEventListener('click', (e) => {
+            const thumb = e.target.closest('.mod-detail-gallery-thumb[data-gallery-idx]');
+            if (!thumb) return;
+            const idx = Number(thumb.dataset.galleryIdx);
+            if (Number.isInteger(idx)) {
+                renderModDetailGallery(activeGalleryItems, idx);
+            }
+        });
+    }
+
+    if (modDetailBodyEl) {
+        modDetailBodyEl.addEventListener('click', (e) => {
+            const link = e.target.closest('a[data-external-url]');
+            if (!link) return;
+            e.preventDefault();
+            const url = link.getAttribute('data-external-url');
+            if (isSafeHttpUrl(url) && window.api && typeof window.api.openUrl === 'function') {
+                window.api.openUrl(url);
+            }
+        });
+    }
+
+    if (modDetailActionWrapEl) {
+        modDetailActionWrapEl.addEventListener('click', (e) => {
+            const clickedActionBtn = e.target.closest('.btn-toggle-mod, .btn-catalog-delete-mod');
+            if (!clickedActionBtn || clickedActionBtn.disabled || !activeDetailModId || !modsCardsList) return;
+
+            const isDelete = clickedActionBtn.classList.contains('btn-catalog-delete-mod');
+            const selector = isDelete
+                ? `.mod-card-row[data-mod-row-id="${CSS.escape(activeDetailModId)}"] .btn-catalog-delete-mod`
+                : `.mod-card-row[data-mod-row-id="${CSS.escape(activeDetailModId)}"] .btn-toggle-mod`;
+            const liveBtn = modsCardsList.querySelector(selector);
+            if (!liveBtn) return;
+
+            liveBtn.click();
+            if (isDelete || clickedActionBtn.dataset.action === 'open-modpack-profile') {
+                if (clickedActionBtn.dataset.action === 'open-modpack-profile') {
+                    closeModDetailsModal();
+                }
+                return;
+            }
+            if (liveBtn.disabled) {
+                clickedActionBtn.disabled = true;
+                clickedActionBtn.classList.add('btn-downloading');
+                clickedActionBtn.innerHTML = `<span class="spinner-inline"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg></span> <span>Pracuji...</span>`;
+            }
+        });
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (!modalModDetailsEl || !modalModDetailsEl.classList.contains('active')) return;
+        if (e.key === 'Escape') {
+            closeModDetailsModal();
+        } else if (e.key === 'ArrowLeft' && activeGalleryItems.length > 1) {
+            renderModDetailGallery(activeGalleryItems, activeGalleryIndex - 1);
+        } else if (e.key === 'ArrowRight' && activeGalleryItems.length > 1) {
+            renderModDetailGallery(activeGalleryItems, activeGalleryIndex + 1);
+        }
+    });

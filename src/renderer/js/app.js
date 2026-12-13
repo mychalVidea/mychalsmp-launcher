@@ -691,6 +691,15 @@
             disposeSkinViewerSafely('character');
         }
 
+        if (tabId !== 'mods') {
+            if (typeof clearModHoverTimers === 'function') {
+                clearModHoverTimers();
+            }
+            if (typeof closeModDetailsModal === 'function') {
+                closeModDetailsModal();
+            }
+        }
+
         if (tabId === 'mods') {
             selectedModsProfileId = currentConfig.activeProfileId || selectedModsProfileId;
             syncModFilterToProfile(selectedModsProfileId);
