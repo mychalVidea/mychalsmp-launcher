@@ -44,12 +44,49 @@
     const updateProgressBar = document.getElementById('updateProgressBar');
     const updateProgressText = document.getElementById('updateProgressText');
     const updateProgressSize = document.getElementById('updateProgressSize');
-    const updateCountdownContainer = document.getElementById('updateCountdownContainer');
-    const updateCountdownSec = document.getElementById('updateCountdownSec');
+    const updateCountdownContainer = null;
+    const updateRestartFooter = document.getElementById('updateRestartFooter');
     const updateModalFoot = document.getElementById('updateModalFoot');
+    const updateSplashMin = document.getElementById('updateSplashMin');
+    const updateSplashClose = document.getElementById('updateSplashClose');
+    if (updateSplashMin) updateSplashMin.addEventListener('click', () => window.api?.minimizeWindow?.());
+    if (updateSplashClose) updateSplashClose.addEventListener('click', () => window.api?.closeWindow?.());
+
+    function enterUpdatingFullscreenMode() {
+        document.body.classList.add('is-launcher-updating');
+        if (updateModal) {
+            updateModal.classList.add('is-updating-fullscreen', 'titlebar-drag');
+            updateModal.setAttribute('data-tauri-drag-region', '');
+        }
+        if (updateModalCard) updateModalCard.classList.add('is-updating-stage');
+        if (typeof disposeSkinViewerSafely === 'function') {
+            disposeSkinViewerSafely('hero');
+            disposeSkinViewerSafely('character');
+        }
+        if (typeof stopNetworkStatusPolling === 'function') {
+            stopNetworkStatusPolling();
+        }
+    }
+
+    function exitUpdatingFullscreenMode() {
+        const wasFullscreen = document.body.classList.contains('is-launcher-updating');
+        document.body.classList.remove('is-launcher-updating');
+        if (updateModal) {
+            updateModal.classList.remove('is-updating-fullscreen', 'titlebar-drag');
+            updateModal.removeAttribute('data-tauri-drag-region');
+        }
+        if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
+        if (wasFullscreen && typeof resumeLauncherBackgroundActivity === 'function') {
+            resumeLauncherBackgroundActivity();
+        }
+    }
+
     let isUpdatingCurrently = false;
     let visualUpdatePct = 0;
     let targetUpdatePct = 0;
+    let visualPlasmaSuccessBlend = 0;
+    let targetPlasmaSuccessBlend = 0;
+    let updateRestartTimer = null;
     let updateLiquidRaf = null;
     let updatePlasmaLoopActive = false;
 
@@ -73,15 +110,27 @@
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
 
-        const cPrimary = paletteMode === 'success'
-            ? [33, 222, 0]
-            : (paletteMode === 'error' ? [245, 21, 21] : [10, 103, 229]);
-        const cSecondary = paletteMode === 'success'
-            ? [56, 189, 248]
-            : (paletteMode === 'error' ? [252, 165, 165] : [56, 189, 248]);
-        const cDeep = paletteMode === 'success'
-            ? [16, 185, 129]
-            : (paletteMode === 'error' ? [185, 28, 28] : [29, 78, 216]);
+        const isErr = paletteMode === 'error';
+        const successMix = isErr
+            ? 0
+            : (paletteMode === 'success'
+                ? 1
+                : (typeof paletteMode === 'number' ? Math.max(0, Math.min(1, paletteMode)) : 0));
+        const lerpRgb = (a, b, m) => [
+            Math.round(a[0] + (b[0] - a[0]) * m),
+            Math.round(a[1] + (b[1] - a[1]) * m),
+            Math.round(a[2] + (b[2] - a[2]) * m)
+        ];
+
+        const cPrimary = isErr
+            ? [245, 21, 21]
+            : lerpRgb([10, 103, 229], [33, 222, 0], successMix);
+        const cSecondary = isErr
+            ? [252, 165, 165]
+            : lerpRgb([56, 189, 248], [134, 239, 172], successMix);
+        const cDeep = isErr
+            ? [185, 28, 28]
+            : lerpRgb([29, 78, 216], [16, 185, 129], successMix);
 
         // 1. Billowing volumetric outer nebula clouds (orbit + radius <= 142*scale so CSS blur never clips at canvas edge)
         const clouds = [
@@ -89,11 +138,11 @@
             { rgb: cDeep, angle: t * 0.52 + 2.5, orbit: 80 * scale, radius: 62 * scale, alpha: 0.50 * intensity },
             { rgb: cSecondary, angle: -t * 0.61 + 4.3, orbit: 78 * scale, radius: 56 * scale, alpha: 0.44 * intensity },
             {
-                rgb: paletteMode === 'error' ? [245, 21, 21] : [33, 222, 0],
+                rgb: isErr ? [245, 21, 21] : [33, 222, 0],
                 angle: t * 0.66 + 1.15,
                 orbit: 80 * scale,
                 radius: 54 * scale,
-                alpha: paletteMode === 'success' ? 0.54 : (0.12 + progressNorm * 0.28)
+                alpha: isErr ? 0.25 : Math.min(0.58, 0.12 + progressNorm * 0.28 + successMix * 0.22)
             }
         ];
 
@@ -159,29 +208,67 @@
     }
 
     function renderPlasmaFrame(nowMs) {
-        renderPlasmaFrameOnCanvas(updatePlasmaCanvas, visualUpdatePct, nowMs, 'default');
+        renderPlasmaFrameOnCanvas(updatePlasmaCanvas, visualUpdatePct, nowMs, visualPlasmaSuccessBlend);
     }
 
-    let restartPlasmaRaf = null;
-    function startRestartPlasmaLoop() {
-        const restartCanvas = document.getElementById('restartPlasmaCanvas');
-        if (!restartCanvas) return;
-        if (restartPlasmaRaf) cancelAnimationFrame(restartPlasmaRaf);
-        const tick = (nowMs) => {
-            if (!updateCountdownContainer || updateCountdownContainer.style.display === 'none') {
-                restartPlasmaRaf = null;
+    function clearUpdateRestartState() {
+        if (updateRestartTimer) {
+            clearInterval(updateRestartTimer);
+            updateRestartTimer = null;
+        }
+        targetPlasmaSuccessBlend = 0;
+        visualPlasmaSuccessBlend = 0;
+        if (updateProgressContainer) {
+            updateProgressContainer.classList.remove('is-restart-stage');
+        }
+        if (updateRestartFooter) {
+            updateRestartFooter.setAttribute('aria-hidden', 'true');
+        }
+    }
+
+    function enterUpdateRestartStage({ countdownSec = 3, onRestart, keepLoopOnZero = false } = {}) {
+        clearUpdateRestartState();
+        targetPlasmaSuccessBlend = 1;
+        setAppleUpdateStageState(100, 'Nová verze je připravena', `Restartuji SMPClient za ${countdownSec} s`);
+        if (updateProgressContainer) {
+            updateProgressContainer.classList.add('is-restart-stage');
+        }
+        if (updateRestartFooter) {
+            updateRestartFooter.setAttribute('aria-hidden', 'false');
+        }
+
+        let countdown = countdownSec;
+        let isRestarting = false;
+        const triggerRestart = async () => {
+            if (isRestarting) return;
+            isRestarting = true;
+            if (updateRestartTimer) {
+                clearInterval(updateRestartTimer);
+                updateRestartTimer = null;
+            }
+            if (typeof onRestart === 'function') {
+                await onRestart(() => { isRestarting = false; });
+            }
+        };
+
+        const btnRestartNow = document.getElementById('btnRestartNow');
+        if (btnRestartNow) {
+            btnRestartNow.onclick = () => triggerRestart();
+        }
+
+        updateRestartTimer = setInterval(async () => {
+            countdown--;
+            if (countdown <= 0) {
+                if (!keepLoopOnZero && updateProgressSize) {
+                    updateProgressSize.textContent = 'Restartuji SMPClient...';
+                }
+                await triggerRestart();
                 return;
             }
-            renderPlasmaFrameOnCanvas(restartCanvas, 100, nowMs || performance.now(), 'success');
-            restartPlasmaRaf = requestAnimationFrame(tick);
-        };
-        restartPlasmaRaf = requestAnimationFrame(tick);
-    }
-    function stopRestartPlasmaLoop() {
-        if (restartPlasmaRaf) {
-            cancelAnimationFrame(restartPlasmaRaf);
-            restartPlasmaRaf = null;
-        }
+            if (updateProgressSize) {
+                updateProgressSize.textContent = `Restartuji SMPClient za ${countdown} s`;
+            }
+        }, 1000);
     }
 
     function applyLiquidVisualPct(pct) {
@@ -201,6 +288,14 @@
         } else {
             visualUpdatePct += diff * 0.16;
         }
+
+        const blendDiff = targetPlasmaSuccessBlend - visualPlasmaSuccessBlend;
+        if (Math.abs(blendDiff) < 0.01) {
+            visualPlasmaSuccessBlend = targetPlasmaSuccessBlend;
+        } else {
+            visualPlasmaSuccessBlend += blendDiff * 0.16;
+        }
+
         applyLiquidVisualPct(visualUpdatePct);
 
         if (updatePlasmaLoopActive && updateProgressContainer && updateProgressContainer.style.display !== 'none') {
@@ -227,6 +322,7 @@
         }
         if (immediate) {
             visualUpdatePct = targetUpdatePct;
+            visualPlasmaSuccessBlend = targetPlasmaSuccessBlend;
             applyLiquidVisualPct(visualUpdatePct);
             if (!updatePlasmaLoopActive) return;
         } else {
@@ -241,6 +337,7 @@
     window.demoUpdateAnimation = function demoUpdateAnimation(loop = false) {
         demoUpdateTimers.forEach(t => { clearTimeout(t); });
         demoUpdateTimers = [];
+        clearUpdateRestartState();
         const splash = document.getElementById('bootSplash');
         if (splash) splash.style.display = 'none';
         if (!updateModal || !updateProgressContainer) return;
@@ -254,11 +351,10 @@
         if (desc) desc.style.display = 'none';
         if (notes) notes.style.display = 'none';
         if (notesBox) notesBox.style.display = 'none';
-        if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
         if (updateModalFoot) updateModalFoot.style.display = 'none';
 
         updateModal.style.display = 'flex';
-        if (updateModalCard) updateModalCard.classList.add('is-updating-stage');
+        enterUpdatingFullscreenMode();
         updateProgressContainer.style.display = 'flex';
         visualUpdatePct = 0;
         setAppleUpdateStageState(4, 'Připravuji aktualizaci', 'Příprava • 4 %');
@@ -282,31 +378,22 @@
         }
 
         demoUpdateTimers.push(setTimeout(() => {
-            if (loop) {
-                window.demoUpdateAnimation(true);
-            } else {
-                stopAppleUpdatePlasmaLoop();
-                if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
-                updateProgressContainer.style.display = 'none';
-                if (title) title.textContent = 'Aktualizace dokončena';
-                const iconWrap = document.getElementById('updateModalIconWrap');
-                if (iconWrap) {
-                    iconWrap.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--green" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 9 10 15 7 12"></polyline></svg>`;
-                }
-                if (updateCountdownContainer) {
-                    updateCountdownContainer.style.display = 'block';
-                    startRestartPlasmaLoop();
-                }
-                const btnRestartNow = document.getElementById('btnRestartNow');
-                if (btnRestartNow) {
-                    btnRestartNow.onclick = () => {
-                        stopRestartPlasmaLoop();
-                        if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
+            enterUpdateRestartStage({
+                countdownSec: 3,
+                keepLoopOnZero: !!loop,
+                onRestart: () => {
+                    if (loop) {
+                        window.demoUpdateAnimation(true);
+                    } else {
+                        clearUpdateRestartState();
+                        stopAppleUpdatePlasmaLoop();
+                        updateProgressContainer.style.display = 'none';
                         updateModal.style.display = 'none';
-                    };
+                        exitUpdatingFullscreenMode();
+                    }
                 }
-            }
-        }, 6200));
+            });
+        }, 5900));
     };
 
     if (window.location.search.includes('demoUpdate=')) {
@@ -386,12 +473,11 @@
         if (iconWrap) {
             iconWrap.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--blue" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>`;
         }
-        if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
+        exitUpdatingFullscreenMode();
+        clearUpdateRestartState();
         stopAppleUpdatePlasmaLoop();
-        stopRestartPlasmaLoop();
         if (updateProgressContainer) updateProgressContainer.style.display = 'none';
         setAppleUpdateStageState(0, 'Připravuji aktualizaci', '0 %', true);
-        if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
         if (updateModalFoot) updateModalFoot.style.display = 'flex';
 
         const btnConfirm = document.getElementById('btnConfirmUpdate');
@@ -405,9 +491,9 @@
 
     function closeUpdateModal() {
         if (isUpdatingCurrently) return;
+        clearUpdateRestartState();
         stopAppleUpdatePlasmaLoop();
-        stopRestartPlasmaLoop();
-        if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
+        exitUpdatingFullscreenMode();
         const modal = document.getElementById('updateModal');
         if (modal) modal.style.display = 'none';
     }
@@ -562,7 +648,8 @@
             if (notesBox) notesBox.style.display = 'none';
             if (updateModalFoot) updateModalFoot.style.display = 'none';
 
-            if (updateModalCard) updateModalCard.classList.add('is-updating-stage');
+            enterUpdatingFullscreenMode();
+            clearUpdateRestartState();
             if (updateProgressContainer) {
                 updateProgressContainer.style.display = 'flex';
                 setAppleUpdateStageState(8, 'Připravuji aktualizaci', 'Příprava • 8 %');
@@ -580,66 +667,24 @@
                     // Plynulá prodleva 750 ms, aby si uživatel vychutnal doplnění loga i textu na 100 %
                     await new Promise(r => setTimeout(r, 750));
 
-                    stopAppleUpdatePlasmaLoop();
-                    if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
-                    if (updateProgressContainer) updateProgressContainer.style.display = 'none';
-                    if (desc) desc.style.display = 'none';
-                    if (updateModalFoot) updateModalFoot.style.display = 'none';
-                    if (title) title.textContent = 'Aktualizace dokončena';
-
-                    const iconWrap = document.getElementById('updateModalIconWrap');
-                    if (iconWrap) {
-                        iconWrap.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--green" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 9 10 15 7 12"></polyline></svg>`;
-                    }
-
-                    if (updateCountdownContainer) {
-                        updateCountdownContainer.style.display = 'block';
-                        startRestartPlasmaLoop();
-                    }
-
-                    let countdown = 3;
-                    if (updateCountdownSec) updateCountdownSec.textContent = countdown;
-
-                    const countdownFill = document.getElementById('updateCountdownFill');
-                    if (countdownFill) {
-                        countdownFill.style.transition = 'none';
-                        countdownFill.style.width = '100%';
-                        void countdownFill.offsetWidth;
-                        countdownFill.style.transition = 'width 3s linear';
-                        countdownFill.style.width = '0%';
-                    }
-
-                    let isRestarting = false;
-                    let interval = null;
-                    const doRestart = async () => {
-                        if (isRestarting) return;
-                        isRestarting = true;
-                        if (interval) clearInterval(interval);
-                        try {
-                            await window.api.restartLauncher();
-                        } catch (e) {
-                            console.error('[UPDATER] Chyba restartu launcheru:', e);
-                            showToast('Chyba při restartu launcheru: ' + (e.message || e), 'error');
-                            isUpdatingCurrently = false;
-                            isRestarting = false;
-                            if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
-                            if (updateModalFoot) updateModalFoot.style.display = 'flex';
+                    enterUpdateRestartStage({
+                        countdownSec: 3,
+                        onRestart: async (resetRestartFlag) => {
+                            try {
+                                await window.api.restartLauncher();
+                            } catch (e) {
+                                console.error('[UPDATER] Chyba restartu launcheru:', e);
+                                showToast('Chyba při restartu launcheru: ' + (e.message || e), 'error');
+                                isUpdatingCurrently = false;
+                                resetRestartFlag();
+                                clearUpdateRestartState();
+                                stopAppleUpdatePlasmaLoop();
+                                exitUpdatingFullscreenMode();
+                                if (updateProgressContainer) updateProgressContainer.style.display = 'none';
+                                if (updateModalFoot) updateModalFoot.style.display = 'flex';
+                            }
                         }
-                    };
-
-                    const btnRestartNow = document.getElementById('btnRestartNow');
-                    if (btnRestartNow) {
-                        btnRestartNow.onclick = () => doRestart();
-                    }
-
-                    interval = setInterval(async () => {
-                        countdown--;
-                        if (updateCountdownSec) updateCountdownSec.textContent = countdown;
-                        if (countdown <= 0) {
-                            clearInterval(interval);
-                            await doRestart();
-                        }
-                    }, 1000);
+                    });
                 } else if (res && res.openedInBrowser) {
                     showToast('Odkaz na stažení byl otevřen v prohlížeči.', 'info');
                     isUpdatingCurrently = false;
@@ -650,8 +695,9 @@
                 showToast('Chyba při aktualizaci: ' + err.message, 'error');
                 const title = document.getElementById('updateModalTitle');
                 const desc = document.getElementById('updateModalDesc');
+                clearUpdateRestartState();
                 stopAppleUpdatePlasmaLoop();
-                if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
+                exitUpdatingFullscreenMode();
                 if (title) title.textContent = 'Chyba aktualizace';
                 if (desc) desc.style.display = 'block';
                 if (updateProgressContainer) updateProgressContainer.style.display = 'none';

@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.1">
+    <link rel="stylesheet" href="css/style.css?v=1.9.3">
 </head>
 
 <body>
@@ -2970,6 +2970,18 @@
 
     <!-- AUTO-UPDATE MODAL -->
     <div class="custom-modal-overlay" id="updateModal" style="display: none;">
+        <div class="smp-boot-win-controls update-fullscreen-win-controls">
+            <button type="button" class="win-btn win-min" id="updateSplashMin" title="Minimalizovat">
+                <svg width="10" height="1" viewBox="0 0 10 1">
+                    <rect width="10" height="1" fill="currentColor" />
+                </svg>
+            </button>
+            <button type="button" class="win-btn win-close" id="updateSplashClose" title="Zavřít">
+                <svg width="10" height="10" viewBox="0 0 10 10">
+                    <path d="M1 1 L9 9 M9 1 L1 9" stroke="currentColor" stroke-width="1.2" />
+                </svg>
+            </button>
+        </div>
         <div class="custom-modal-box update-modal-card" style="max-width: 440px;">
             <div class="modal-head">
                 <div class="modal-title-with-icon">
@@ -3031,35 +3043,16 @@
                         </div>
                     </div>
                     <div id="updateProgressBar" style="display: none; width: 0%;"></div>
-                </div>
-
-                <!-- RESTART COUNTDOWN CONTAINER (zobrazí se po instalaci) -->
-                <div id="updateCountdownContainer" class="update-success-panel apple-restart-panel" style="display: none;">
-                    <div class="apple-update-halo-stage apple-restart-halo-stage">
-                        <canvas id="restartPlasmaCanvas" class="apple-update-plasma-canvas" width="300" height="300" aria-hidden="true"></canvas>
-                        <div class="apple-update-core">
-                            <div class="apple-update-logo-stage apple-restart-logo-stage">
-                                <img src="assets/logo.png" alt="SMPClient" class="apple-update-logo-bright">
-                            </div>
-                            <div class="update-success-title">Nová verze je připravena</div>
-                            <p class="update-success-subtitle">Restartuji SMPClient za <strong id="updateCountdownSec">3</strong> s</p>
-
-                            <div class="update-countdown-track" style="width: 150px; margin: 10px auto 12px;">
-                                <div id="updateCountdownFill" class="update-countdown-fill"></div>
-                            </div>
-
-                            <div class="update-success-action-row" style="margin-top: 2px;">
-                                <button type="button" class="btn-restart-now" id="btnRestartNow">
-                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
-                                        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <polyline points="23 4 23 10 17 10"></polyline>
-                                        <polyline points="1 20 1 14 7 14"></polyline>
-                                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                                    </svg>
-                                    <span>Restartovat nyní</span>
-                                </button>
-                            </div>
-                        </div>
+                    <div id="updateRestartFooter" class="apple-update-restart-footer" aria-hidden="true">
+                        <button type="button" class="btn-restart-now" id="btnRestartNow">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <polyline points="1 20 1 14 7 14"></polyline>
+                                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                            </svg>
+                            <span>Restartovat nyní</span>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -3274,7 +3267,7 @@
     <script src="js/mods-catalog.js?v=1.0.0"></script>
     <script src="js/skin-auth.js?v=1.0.0"></script>
     <script src="js/settings-modals.js?v=1.0.0"></script>
-    <script src="js/plasma-updater.js?v=1.0.0"></script>
+    <script src="js/plasma-updater.js?v=1.0.2"></script>
 </body>
 
 </html>
