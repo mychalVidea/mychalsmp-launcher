@@ -1881,6 +1881,7 @@
             autoRelaunchAttempts = 0;
             isLaunching = false;
             launchingProfileId = null;
+            if (progressContainer) progressContainer.style.display = 'none';
             if (gameWindowReadyFallbackTimer) clearTimeout(gameWindowReadyFallbackTimer);
             gameWindowReadyFallbackTimer = setTimeout(() => {
                 if (isRunning && !isGameWindowReady) {

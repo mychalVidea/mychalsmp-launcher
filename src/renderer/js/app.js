@@ -287,6 +287,7 @@
             gameWindowReadyFallbackTimer = null;
         }
         stopClientProgressTicker();
+        if (progressContainer) progressContainer.style.display = 'none';
         updateLaunchProgressUI(100, 'Minecraft běží');
     }
 
@@ -327,18 +328,22 @@
         const friendlyStatus = getHumanFriendlyStatus(rawStatusText, percent);
 
         if (progressContainer) {
-            progressContainer.style.display = 'flex';
-            if (progressBar) {
-                progressBar.style.width = `${percent}%`;
-                progressBar.classList.toggle('is-running', isGameWindowReady || (isRunning && percent >= 98));
-            }
-            if (progressPercent) {
-                progressPercent.textContent = `${percent}%`;
-                progressPercent.classList.toggle('is-complete', percent >= 98);
-            }
-            if (progressText) {
-                progressText.textContent = friendlyStatus;
-                progressText.title = rawStatusText;
+            if (isRunning || isGameWindowReady || !isLaunching) {
+                progressContainer.style.display = 'none';
+            } else {
+                progressContainer.style.display = 'flex';
+                if (progressBar) {
+                    progressBar.style.width = `${percent}%`;
+                    progressBar.classList.toggle('is-running', percent >= 98);
+                }
+                if (progressPercent) {
+                    progressPercent.textContent = `${percent}%`;
+                    progressPercent.classList.toggle('is-complete', percent >= 98);
+                }
+                if (progressText) {
+                    progressText.textContent = friendlyStatus;
+                    progressText.title = rawStatusText;
+                }
             }
         }
 
@@ -735,7 +740,7 @@
         }
 
         // Pokud právě probíhá stahování / spouštění verze, zajistit zobrazení indikátorů
-        if (isLaunching) {
+        if (isLaunching && !isRunning && !isGameWindowReady) {
             if (globalDownloadChip) {
                 globalDownloadChip.style.display = 'inline-flex';
             }
@@ -749,6 +754,8 @@
                     if (progressText) progressText.textContent = lastProgressData.text || 'Načítání hry...';
                 }
             }
+        } else if (tabId === 'play' && progressContainer) {
+            progressContainer.style.display = 'none';
         }
     }
 
