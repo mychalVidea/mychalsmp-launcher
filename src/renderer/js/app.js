@@ -3135,6 +3135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const updateModal = document.getElementById('updateModal');
     const updateModalCard = updateModal ? updateModal.querySelector('.update-modal-card') : null;
     const updateProgressContainer = document.getElementById('updateProgressContainer');
+    const updatePlasmaCanvas = document.getElementById('updatePlasmaCanvas');
     const updateProgressBar = document.getElementById('updateProgressBar');
     const updateProgressText = document.getElementById('updateProgressText');
     const updateProgressSize = document.getElementById('updateProgressSize');
@@ -3145,6 +3146,97 @@ document.addEventListener('DOMContentLoaded', async () => {
     let visualUpdatePct = 0;
     let targetUpdatePct = 0;
     let updateLiquidRaf = null;
+    let updatePlasmaLoopActive = false;
+
+    function renderPlasmaFrame(nowMs) {
+        if (!updatePlasmaCanvas || !updateProgressContainer) return;
+        const ctx = updatePlasmaCanvas.getContext('2d');
+        if (!ctx) return;
+
+        const w = updatePlasmaCanvas.width;
+        const h = updatePlasmaCanvas.height;
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const t = nowMs * 0.001;
+        const progressNorm = Math.max(0.04, Math.min(1, visualUpdatePct / 100));
+        const intensity = 0.38 + progressNorm * 0.68;
+
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        // 1. Soft atmospheric core nebula behind the crescent
+        const ambientAngle = t * 0.95;
+        const ax = cx + Math.cos(ambientAngle) * 34;
+        const ay = cy + Math.sin(ambientAngle) * 34;
+        const nebulaGrad = ctx.createRadialGradient(ax, ay, 18, cx, cy, 248);
+        nebulaGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.24 * intensity).toFixed(3)})`);
+        nebulaGrad.addColorStop(0.45, `rgba(10, 103, 229, ${(0.28 * intensity).toFixed(3)})`);
+        nebulaGrad.addColorStop(0.78, `rgba(10, 103, 229, ${(0.08 * intensity).toFixed(3)})`);
+        nebulaGrad.addColorStop(1, 'rgba(10, 10, 12, 0)');
+        ctx.fillStyle = nebulaGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 248, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Organic multi-strand flowing plasma crescents (Apple HomeView / Siri silk look)
+        const ribbons = [
+            { speed: 1.15, phase: 0.0, radius: 196, span: 3.15, width: 38, blur: 40, color: `rgba(10, 103, 229, ${(0.66 * intensity).toFixed(3)})`, wobble: 11 },
+            { speed: -0.78, phase: 1.7, radius: 188, span: 2.55, width: 26, blur: 30, color: `rgba(56, 189, 248, ${(0.62 * intensity).toFixed(3)})`, wobble: 13 },
+            { speed: 1.48, phase: 0.35, radius: 192, span: 2.0, width: 17, blur: 19, color: `rgba(186, 230, 253, ${(0.76 * intensity).toFixed(3)})`, wobble: 8 },
+            { speed: 1.50, phase: 0.55, radius: 190, span: 1.18, width: 8, blur: 10, color: `rgba(255, 255, 255, ${(0.86 * intensity).toFixed(3)})`, wobble: 4 },
+            { speed: 0.92, phase: 2.9, radius: 202, span: 1.75, width: 22, blur: 34, color: `rgba(33, 222, 0, ${(0.18 * progressNorm).toFixed(3)})`, wobble: 10 }
+        ];
+
+        for (let i = 0; i < ribbons.length; i++) {
+            const r = ribbons[i];
+            const headAngle = t * r.speed + r.phase;
+            const steps = 40;
+            ctx.save();
+            ctx.filter = `blur(${r.blur}px)`;
+            ctx.lineCap = 'round';
+
+            for (let s = 0; s < steps; s++) {
+                const frac0 = s / steps;
+                const frac1 = (s + 1) / steps;
+                const a0 = headAngle - (1 - frac0) * r.span;
+                const a1 = headAngle - (1 - frac1) * r.span;
+
+                const wave0 = Math.sin(a0 * 2 + t * 2.2 + i) * r.wobble;
+                const wave1 = Math.sin(a1 * 2 + t * 2.2 + i) * r.wobble;
+
+                const x0 = cx + Math.cos(a0) * (r.radius + wave0);
+                const y0 = cy + Math.sin(a0) * (r.radius + wave0);
+                const x1 = cx + Math.cos(a1) * (r.radius + wave1);
+                const y1 = cy + Math.sin(a1) * (r.radius + wave1);
+
+                // Taper tail smoothly to zero while swelling toward the luminous leading crest
+                const envelope = Math.sin(frac1 * Math.PI * 0.88);
+                ctx.globalAlpha = Math.max(0.02, envelope);
+                ctx.lineWidth = Math.max(2, r.width * (0.35 + envelope * 0.85));
+                ctx.strokeStyle = r.color;
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // 3. Punch out inner dark vignette softly so center text keeps razor-sharp contrast
+        ctx.globalCompositeOperation = 'destination-out';
+        const innerCut = ctx.createRadialGradient(cx, cy, 42, cx, cy, 152);
+        innerCut.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+        innerCut.addColorStop(0.65, 'rgba(0, 0, 0, 0.25)');
+        innerCut.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = innerCut;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 152, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    }
 
     function applyLiquidVisualPct(pct) {
         if (!updateProgressContainer) return;
@@ -3155,17 +3247,28 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (updateProgressBar) updateProgressBar.style.width = `${clamped.toFixed(1)}%`;
     }
 
-    function stepLiquidUpdateAnimation() {
+    function stepLiquidUpdateAnimation(nowMs) {
         updateLiquidRaf = null;
         const diff = targetUpdatePct - visualUpdatePct;
-        if (Math.abs(diff) < 0.15) {
+        if (Math.abs(diff) < 0.12) {
             visualUpdatePct = targetUpdatePct;
-            applyLiquidVisualPct(visualUpdatePct);
-            return;
+        } else {
+            visualUpdatePct += diff * 0.16;
         }
-        visualUpdatePct += diff * 0.18;
         applyLiquidVisualPct(visualUpdatePct);
-        updateLiquidRaf = requestAnimationFrame(stepLiquidUpdateAnimation);
+
+        if (updatePlasmaLoopActive && updateProgressContainer && updateProgressContainer.style.display !== 'none') {
+            renderPlasmaFrame(nowMs || performance.now());
+            updateLiquidRaf = requestAnimationFrame(stepLiquidUpdateAnimation);
+        }
+    }
+
+    function stopAppleUpdatePlasmaLoop() {
+        updatePlasmaLoopActive = false;
+        if (updateLiquidRaf) {
+            cancelAnimationFrame(updateLiquidRaf);
+            updateLiquidRaf = null;
+        }
     }
 
     function setAppleUpdateStageState(pct, headline, meta, immediate = false) {
@@ -3177,13 +3280,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             updateProgressSize.textContent = meta;
         }
         if (immediate) {
-            if (updateLiquidRaf) {
-                cancelAnimationFrame(updateLiquidRaf);
-                updateLiquidRaf = null;
-            }
             visualUpdatePct = targetUpdatePct;
             applyLiquidVisualPct(visualUpdatePct);
-        } else if (!updateLiquidRaf) {
+            if (!updatePlasmaLoopActive) return;
+        } else {
+            updatePlasmaLoopActive = true;
+        }
+        if (!updateLiquidRaf) {
             updateLiquidRaf = requestAnimationFrame(stepLiquidUpdateAnimation);
         }
     }
@@ -3260,6 +3363,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             iconWrap.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--blue" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>`;
         }
         if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
+        stopAppleUpdatePlasmaLoop();
         if (updateProgressContainer) updateProgressContainer.style.display = 'none';
         setAppleUpdateStageState(0, 'Připravuji aktualizaci', '0 %', true);
         if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
@@ -3276,6 +3380,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function closeUpdateModal() {
         if (isUpdatingCurrently) return;
+        stopAppleUpdatePlasmaLoop();
         if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
         const modal = document.getElementById('updateModal');
         if (modal) modal.style.display = 'none';
@@ -3449,6 +3554,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     // Plynulá prodleva 750 ms, aby si uživatel vychutnal doplnění loga i textu na 100 %
                     await new Promise(r => setTimeout(r, 750));
 
+                    stopAppleUpdatePlasmaLoop();
                     if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
                     if (updateProgressContainer) updateProgressContainer.style.display = 'none';
                     if (desc) desc.style.display = 'none';
@@ -3515,6 +3621,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 showToast('Chyba při aktualizaci: ' + err.message, 'error');
                 const title = document.getElementById('updateModalTitle');
                 const desc = document.getElementById('updateModalDesc');
+                stopAppleUpdatePlasmaLoop();
                 if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
                 if (title) title.textContent = 'Chyba aktualizace';
                 if (desc) desc.style.display = 'block';

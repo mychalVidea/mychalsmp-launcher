@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.8.5">
+    <link rel="stylesheet" href="css/style.css?v=1.8.6">
 </head>
 
 <body>
@@ -3058,11 +3058,10 @@
                     </div>
                 </div>
 
-                <!-- APPLE HOMEVIEW LIQUID UPDATE STAGE (zobrazí se při stahování) -->
+                <!-- APPLE HOMEVIEW VOLUMETRIC PLASMA UPDATE STAGE (zobrazí se při stahování) -->
                 <div id="updateProgressContainer" class="apple-update-stage" style="display: none; --update-fill: 0%; --update-glow-alpha: 0.45;">
                     <div class="apple-update-halo-stage">
-                        <div class="apple-update-orbital-glow" aria-hidden="true"></div>
-                        <div class="apple-update-orbital-ring" aria-hidden="true"></div>
+                        <canvas id="updatePlasmaCanvas" class="apple-update-plasma-canvas" width="560" height="560" aria-hidden="true"></canvas>
                         <div class="apple-update-core">
                             <div class="apple-update-logo-stage">
                                 <img src="assets/logo.png" alt="SMPClient" class="apple-update-logo-base">
@@ -3076,9 +3075,7 @@
                             <div id="updateProgressSize" class="apple-update-meta">0 %</div>
                         </div>
                     </div>
-                    <div class="apple-update-subbar" aria-hidden="true">
-                        <div id="updateProgressBar" class="apple-update-subbar-fill" style="width: 0%;"></div>
-                    </div>
+                    <div id="updateProgressBar" style="display: none; width: 0%;"></div>
                 </div>
 
                 <!-- RESTART COUNTDOWN CONTAINER (zobrazí se po instalaci) -->
@@ -3324,7 +3321,7 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.2"></script>
-    <script src="js/app.js?v=1.8.5"></script>
+    <script src="js/app.js?v=1.8.6"></script>
 </body>
 
 </html>

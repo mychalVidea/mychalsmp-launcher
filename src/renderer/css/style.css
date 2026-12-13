@@ -11274,7 +11274,7 @@ body.app-in-tray-paused #skinCanvas3D {
     transform: none;
 }
 
-/* ── Apple HomeView Liquid Update Stage ─────────────────────────────────────── */
+/* ── Apple HomeView Volumetric Plasma Update Stage ────────────────────────── */
 .update-modal-card.is-updating-stage {
     background: #0a0a0c !important;
     border-color: rgba(255, 255, 255, 0.08) !important;
@@ -11286,7 +11286,7 @@ body.app-in-tray-paused #skinCanvas3D {
 }
 
 .update-modal-card.is-updating-stage .modal-body {
-    padding: 18px 20px 22px;
+    padding: 16px 18px 20px;
 }
 
 .apple-update-stage {
@@ -11294,14 +11294,14 @@ body.app-in-tray-paused #skinCanvas3D {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 8px 0 2px;
+    padding: 4px 0;
     animation: successFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .apple-update-halo-stage {
     position: relative;
-    width: 276px;
-    height: 276px;
+    width: 300px;
+    height: 300px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -11309,64 +11309,13 @@ body.app-in-tray-paused #skinCanvas3D {
     overflow: visible;
 }
 
-.apple-update-orbital-glow {
+.apple-update-plasma-canvas {
     position: absolute;
-    inset: 14px;
-    border-radius: 50%;
-    background: conic-gradient(
-        from 0deg,
-        transparent 0deg,
-        rgba(10, 103, 229, 0.12) 95deg,
-        rgba(56, 189, 248, 0.85) 175deg,
-        rgba(147, 197, 253, 0.98) 215deg,
-        rgba(10, 103, 229, 0.52) 265deg,
-        transparent 330deg
-    );
-    -webkit-mask-image: radial-gradient(circle, transparent 48%, rgba(0, 0, 0, 0.95) 64%, rgba(0, 0, 0, 0.95) 74%, transparent 90%);
-    mask-image: radial-gradient(circle, transparent 48%, rgba(0, 0, 0, 0.95) 64%, rgba(0, 0, 0, 0.95) 74%, transparent 90%);
-    filter: blur(18px);
-    opacity: var(--update-glow-alpha, 0.55);
+    inset: -14px;
+    width: 328px;
+    height: 328px;
     pointer-events: none;
-    animation: appleOrbSpin 3.2s linear infinite, appleOrbBreathe 2.6s ease-in-out infinite;
-    transition: opacity 0.35s cubic-bezier(0.05, 1, 1, 0.55);
-}
-
-.apple-update-orbital-ring {
-    position: absolute;
-    inset: 28px;
-    border-radius: 50%;
-    background: conic-gradient(
-        from 20deg,
-        transparent 0deg,
-        rgba(96, 165, 250, 0.14) 130deg,
-        rgba(224, 242, 254, 0.82) 205deg,
-        rgba(56, 189, 248, 0.36) 255deg,
-        transparent 315deg
-    );
-    -webkit-mask-image: radial-gradient(circle, transparent 67%, #000 71%, #000 72.5%, transparent 76%);
-    mask-image: radial-gradient(circle, transparent 67%, #000 71%, #000 72.5%, transparent 76%);
-    opacity: calc(var(--update-glow-alpha, 0.55) * 0.85);
-    pointer-events: none;
-    animation: appleOrbSpin 3.2s linear infinite;
-}
-
-@keyframes appleOrbSpin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-@keyframes appleOrbBreathe {
-    0%,
-    100% {
-        transform: rotate(0deg) scale(0.985);
-    }
-    50% {
-        transform: rotate(180deg) scale(1.03);
-    }
+    z-index: 1;
 }
 
 .apple-update-core {
@@ -11377,88 +11326,80 @@ body.app-in-tray-paused #skinCanvas3D {
     align-items: center;
     justify-content: center;
     text-align: center;
-    padding: 0 18px;
+    padding: 0 20px;
 }
 
 .apple-update-logo-stage {
     position: relative;
-    width: 68px;
-    height: 68px;
+    width: 58px;
+    height: 58px;
     margin-bottom: 14px;
     flex-shrink: 0;
-    filter: drop-shadow(0 6px 18px rgba(10, 103, 229, 0.25));
+    filter: drop-shadow(0 6px 20px rgba(10, 103, 229, 0.35));
 }
 
 .apple-update-logo-base {
     position: absolute;
     inset: 0;
-    width: 68px;
-    height: 68px;
+    width: 58px;
+    height: 58px;
     object-fit: contain;
-    opacity: 0.22;
-    filter: grayscale(0.85) brightness(0.72);
+    opacity: 0.24;
+    filter: grayscale(0.85) brightness(0.75);
     user-select: none;
     pointer-events: none;
 }
 
 .apple-update-logo-fill {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: var(--update-fill, 0%);
+    inset: 0;
     overflow: hidden;
-    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 100' preserveAspectRatio='none'%3E%3Cpath d='M0 6 Q 17 0 34 6 T 68 6 T 102 6 T 136 6 V 100 H 0 Z' fill='black'/%3E%3C/svg%3E");
-    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 100' preserveAspectRatio='none'%3E%3Cpath d='M0 6 Q 17 0 34 6 T 68 6 T 102 6 T 136 6 V 100 H 0 Z' fill='black'/%3E%3C/svg%3E");
-    -webkit-mask-size: 136px 100px;
-    mask-size: 136px 100px;
-    -webkit-mask-repeat: repeat-x;
-    mask-repeat: repeat-x;
-    -webkit-mask-position: 0px 0px;
-    mask-position: 0px 0px;
-    animation: appleLiquidWave 1.8s linear infinite;
+    -webkit-mask-image: linear-gradient(
+        to top,
+        #000 0%,
+        #000 calc(var(--update-fill, 0%) - 10%),
+        rgba(0, 0, 0, 0.55) var(--update-fill, 0%),
+        transparent calc(var(--update-fill, 0%) + 12%),
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        to top,
+        #000 0%,
+        #000 calc(var(--update-fill, 0%) - 10%),
+        rgba(0, 0, 0, 0.55) var(--update-fill, 0%),
+        transparent calc(var(--update-fill, 0%) + 12%),
+        transparent 100%
+    );
 }
 
 .apple-update-logo-bright {
     position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 68px;
-    height: 68px;
-    max-width: none;
+    inset: 0;
+    width: 58px;
+    height: 58px;
     object-fit: contain;
+    filter: saturate(1.15) brightness(1.06);
     user-select: none;
     pointer-events: none;
 }
 
-@keyframes appleLiquidWave {
-    from {
-        -webkit-mask-position-x: 0px;
-        mask-position-x: 0px;
-    }
-    to {
-        -webkit-mask-position-x: -68px;
-        mask-position-x: -68px;
-    }
-}
-
 .apple-update-headline-wrap {
-    max-width: 230px;
+    max-width: 240px;
 }
 
 .apple-update-liquid-text {
     font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    font-size: 19px;
+    font-size: 20px;
     font-weight: 600;
-    line-height: 1.25;
-    letter-spacing: -0.02em;
+    line-height: 1.24;
+    letter-spacing: -0.025em;
     background: linear-gradient(
         90deg,
         #ffffff 0%,
-        #ffffff calc(var(--update-fill, 0%) - 4%),
-        #7dd3fc var(--update-fill, 0%),
-        rgba(255, 255, 255, 0.30) calc(var(--update-fill, 0%) + 6%),
-        rgba(255, 255, 255, 0.30) 100%
+        #ffffff calc(var(--update-fill, 0%) - 3%),
+        rgba(226, 240, 255, 0.72) calc(var(--update-fill, 0%) + 1%),
+        rgba(255, 255, 255, 0.32) calc(var(--update-fill, 0%) + 6%),
+        rgba(255, 255, 255, 0.32) 100%
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -11468,29 +11409,13 @@ body.app-in-tray-paused #skinCanvas3D {
 }
 
 .apple-update-meta {
-    margin-top: 6px;
+    margin-top: 7px;
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-    color: rgba(148, 163, 184, 0.86);
-    letter-spacing: 0.02em;
-}
-
-.apple-update-subbar {
-    width: 120px;
-    height: 2px;
-    margin-top: 2px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.07);
-    overflow: hidden;
-}
-
-.apple-update-subbar-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #0a67e5, #60a5fa);
-    transition: width 0.3s cubic-bezier(0.05, 1, 1, 0.55);
+    color: rgba(148, 163, 184, 0.78);
+    letter-spacing: 0.025em;
 }
 
 @media (prefers-reduced-motion: reduce) {
