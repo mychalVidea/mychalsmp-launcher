@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.0">
+    <link rel="stylesheet" href="css/style.css?v=1.9.1">
 </head>
 
 <body>
@@ -374,17 +374,6 @@
                     <div class="dash-right">
                         <!-- Server Tracker / Quick Play List -->
                         <div class="tracker-card">
-                            <div class="tracker-header">
-                                <span>Moje servery</span>
-                                <button class="btn-text-action" id="btnAddCustomServer">
-                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                        <line x1="12" y1="5" x2="12" y2="19"></line>
-                                        <line x1="5" y1="12" x2="19" y2="12"></line>
-                                    </svg>
-                                    Přidat
-                                </button>
-                            </div>
-
                             <div id="wardenBlockedAlert" class="warden-blocked-banner" style="display: none; margin-bottom: 10px;">
                                 <div class="warden-banner-content">
                                     <span class="warden-banner-icon">
@@ -421,6 +410,15 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <button type="button" class="btn-tracker-add-fab" id="btnAddCustomServer"
+                                title="Přidat vlastní server" aria-label="Přidat vlastní server">
+                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                                </svg>
+                            </button>
                         </div>
                     </div>
                 </div>
