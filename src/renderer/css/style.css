@@ -11760,10 +11760,15 @@ body.is-launcher-updating .app-layout {
    MOD DETAIL MODAL (MODRINTH PREVIEW, SPEC BAR & GALLERY)
    ========================================================================== */
 
-.mod-detail-overlay {
+.custom-modal-overlay.mod-detail-overlay {
+    display: none;
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     background: rgba(8, 8, 10, 0.72);
+}
+
+.custom-modal-overlay.mod-detail-overlay.active {
+    display: flex;
 }
 
 .mod-detail-modal-box {
@@ -11895,6 +11900,7 @@ body.is-launcher-updating .app-layout {
     background: #18181c;
     border: 1px solid rgba(255, 255, 255, 0.09);
     color: #cbd5e1;
+    outline: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -11902,9 +11908,16 @@ body.is-launcher-updating .app-layout {
     transition: background 140ms ease, border-color 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.mod-detail-ext-btn:hover {
+.mod-detail-ext-btn:hover,
+.mod-detail-ext-btn:focus-visible {
     background: #202026;
     border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.mod-detail-close-btn:hover {
+    background: rgba(245, 21, 21, 0.14);
+    border-color: rgba(245, 21, 21, 0.35);
     color: #ffffff;
 }
 
