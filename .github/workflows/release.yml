@@ -116,10 +116,14 @@ jobs:
 
       - name: Build Tauri Application (Linux binary for .tar.gz)
         if: matrix.os == 'linux'
+        env:
+          SMPCLIENT_BRAND_SECRET: ${{ secrets.SMPCLIENT_BRAND_SECRET }}
         run: npm run build:linux
 
       - name: Build Tauri Application (Windows NSIS)
         if: matrix.os == 'windows'
+        env:
+          SMPCLIENT_BRAND_SECRET: ${{ secrets.SMPCLIENT_BRAND_SECRET }}
         run: npm run build:win
 
       - name: Package Linux Artifacts (.tar.gz)
@@ -142,6 +146,7 @@ jobs:
             chmod +x /tmp/tar-build/mychalsmp-launcher
             ln -sf mychalsmp-launcher /tmp/tar-build/SMPClient
             [ -d "assets" ] && cp -r assets /tmp/tar-build/ 2>/dev/null || true
+            rm -rf /tmp/tar-build/assets/mods /tmp/tar-build/assets/smpclient-brand.jar 2>/dev/null || true
             mkdir -p /tmp/tar-build/resources
             cp src/renderer/assets/logo.png /tmp/tar-build/resources/ 2>/dev/null || true
             cp src/renderer/assets/server-icon.png /tmp/tar-build/resources/ 2>/dev/null || true

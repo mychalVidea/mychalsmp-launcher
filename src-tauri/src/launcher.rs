@@ -3155,6 +3155,14 @@ pub fn construct_launch_spec(
     ));
 
     // 5. Official MYCHAL SMP Branding Properties
+    let player_name_owned = auth
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(crate::auth::generate_random_offline_nick);
+
     let loader = profile
         .get("loader")
         .and_then(|l| l.as_str())
@@ -3162,6 +3170,7 @@ pub fn construct_launch_spec(
 
     let client_brand = format!("smpclient/{}-{}-{}", APP_VERSION, loader, version);
     jvm_args.push(format!("-Dsmpclient.brand={}", client_brand));
+    jvm_args.push(format!("-Dsmpclient.player={}", player_name_owned));
     jvm_args.push(format!("-Dsmpclient.version={}", APP_VERSION));
     jvm_args.push(format!("-Dsmpclient.loader={}", loader));
     jvm_args.push(format!("-Dsmpclient.gameversion={}", version));
@@ -3322,13 +3331,6 @@ pub fn construct_launch_spec(
     // 9. Game Arguments Template Expansion
     let mut game_args: Vec<String> = Vec::new();
 
-    let player_name_owned = auth
-        .get("name")
-        .and_then(|n| n.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .unwrap_or_else(crate::auth::generate_random_offline_nick);
     let player_name = player_name_owned.as_str();
     let player_uuid = auth
         .get("uuid")
@@ -3775,16 +3777,49 @@ fn signal_game_window_ready<R: Runtime>(
     }
 }
 
-const LAUNCHER_GATE_SALT: &str = "MYCHALSMP_GATE_V1:";
+const LAUNCHER_GATE_SALT: &str = "MYCHALSMP_GATE_V2:";
 
-fn compute_launcher_gate_proof(nonce: &str) -> String {
+fn resolve_brand_signing_secret() -> String {
+    if let Some(s) = option_env!("SMPCLIENT_BRAND_SECRET") {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if cfg!(debug_assertions) {
+        if let Ok(env_s) = std::env::var("SMPCLIENT_BRAND_SECRET") {
+            let trimmed = env_s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    "SMPCLIENT_LOCAL_DEV_ONLY_UNTRUSTED_KEY_V2".to_string()
+}
+
+fn compute_hmac_sha256_hex(secret: &str, message: &str) -> String {
+    use hmac::{Hmac, Mac};
+    type HmacSha256 = Hmac<sha2::Sha256>;
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        .expect("HMAC accepts any key length");
+    mac.update(message.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+fn compute_launcher_gate_proof(nonce: &str, brand: &str) -> String {
     let mut hasher = sha2::Sha256::new();
     hasher.update(LAUNCHER_GATE_SALT.as_bytes());
     hasher.update(nonce.as_bytes());
+    hasher.update(b":");
+    hasher.update(brand.as_bytes());
     hex::encode(hasher.finalize())
 }
 
-async fn spawn_one_shot_launcher_gate() -> Option<String> {
+async fn spawn_persistent_launcher_gate(
+    brand: String,
+    player_name: String,
+    shutdown: Arc<AtomicBool>,
+) -> Option<String> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
     let port = listener.local_addr().ok()?.port();
 
@@ -3792,17 +3827,15 @@ async fn spawn_one_shot_launcher_gate() -> Option<String> {
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut random_bytes);
     let nonce = hex::encode(random_bytes);
     let expected_nonce = nonce.clone();
-    let expected_proof = compute_launcher_gate_proof(&nonce);
+    let expected_proof = compute_launcher_gate_proof(&nonce, &brand);
+    let brand_secret = resolve_brand_signing_secret();
 
     tokio::spawn(async move {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
+            if shutdown.load(Ordering::SeqCst) {
                 break;
             }
-            let remaining = deadline - now;
-            match tokio::time::timeout(remaining, listener.accept()).await {
+            match tokio::time::timeout(Duration::from_millis(800), listener.accept()).await {
                 Ok(Ok((socket, _addr))) => {
                     let (read_half, mut write_half) = socket.into_split();
                     let mut reader = TokioBufReader::new(read_half);
@@ -3810,16 +3843,79 @@ async fn spawn_one_shot_launcher_gate() -> Option<String> {
                     if let Ok(Ok(_n)) =
                         tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await
                     {
-                        if line.trim() == expected_nonce {
-                            let _ = write_half.write_all(expected_proof.as_bytes()).await;
+                        let req = line.trim();
+                        let reply_opt: Option<String> = if let Some(req_nonce) = req.strip_prefix("AUTH:") {
+                            if req_nonce.trim() == expected_nonce {
+                                Some(expected_proof.clone())
+                            } else {
+                                None
+                            }
+                        } else if let Some(rest) = req.strip_prefix("SIGN:") {
+                            let mut parts = rest.splitn(3, ':');
+                            let req_nonce = parts.next().unwrap_or("").trim();
+                            let srv_nonce = parts.next().unwrap_or("").trim();
+                            let req_player = parts.next().unwrap_or("").trim();
+                            let eff_player = if req_player.is_empty() {
+                                player_name.as_str()
+                            } else {
+                                req_player
+                            };
+                            if req_nonce == expected_nonce
+                                && !srv_nonce.is_empty()
+                                && srv_nonce.len() <= 96
+                                && srv_nonce.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-' || c == '_')
+                            {
+                                let msg = format!(
+                                    "SRV_V2:{}:{}:{}",
+                                    srv_nonce,
+                                    eff_player.to_ascii_lowercase(),
+                                    brand
+                                );
+                                Some(compute_hmac_sha256_hex(&brand_secret, &msg))
+                            } else {
+                                None
+                            }
+                        } else if let Some(rest) = req.strip_prefix("VANILLA:") {
+                            let mut parts = rest.splitn(2, ':');
+                            let req_nonce = parts.next().unwrap_or("").trim();
+                            let req_player = parts.next().unwrap_or("").trim();
+                            let eff_player = if req_player.is_empty() {
+                                player_name.as_str()
+                            } else {
+                                req_player
+                            };
+                            if req_nonce == expected_nonce {
+                                let exp_unix = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0)
+                                    .saturating_add(600);
+                                let msg = format!(
+                                    "VAN_V2:{}:{}:{}",
+                                    exp_unix,
+                                    eff_player.to_ascii_lowercase(),
+                                    brand
+                                );
+                                let sig = compute_hmac_sha256_hex(&brand_secret, &msg);
+                                let sig24: String = sig.chars().take(24).collect();
+                                Some(format!("{}:{}", exp_unix, sig24))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
+                        if let Some(reply) = reply_opt {
+                            let _ = write_half.write_all(reply.as_bytes()).await;
                             let _ = write_half.write_all(b"\n").await;
                             let _ = write_half.flush().await;
-                            let _ = write_half.shutdown().await;
-                            break;
                         }
+                        let _ = write_half.shutdown().await;
                     }
                 }
-                _ => break,
+                Ok(Err(_)) => break,
+                Err(_) => continue, // accept timeout; re-check shutdown
             }
         }
     });
@@ -3919,7 +4015,7 @@ fn record_playtime_delta(profile_id: &str, server_ip: Option<&str>, added_second
 
 pub async fn spawn_game_process<R: Runtime>(
     app: &AppHandle<R>,
-    spec: LaunchSpec,
+    mut spec: LaunchSpec,
     profile_id: String,
     game_instance_dir: PathBuf,
     mc_version: String,
@@ -3929,6 +4025,46 @@ pub async fn spawn_game_process<R: Runtime>(
     IS_LAUNCHING.store(true, Ordering::SeqCst);
     IS_CANCELLED.store(false, Ordering::SeqCst);
     reset_termination_intent();
+
+    // Runtime core JAR injection via -Dfabric.addMods (keeps smpclient.jar out of profile mods/)
+    let mut transient_core_jar: Option<PathBuf> = None;
+    if loader_type.eq_ignore_ascii_case("fabric") || loader_type.eq_ignore_ascii_case("quilt") {
+        let _ = crate::mods::ensure_core_smpclient_mods(None, &game_instance_dir, &loader_type);
+        let res_dir = app.path().resource_dir().ok();
+        match crate::mods::prepare_transient_core_mod_jar(res_dir.as_deref()) {
+            Ok(core_jar_path) => {
+                let path_str = core_jar_path.to_string_lossy().to_string();
+                let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+                if let Some(existing) = spec.jvm_args.iter_mut().find(|a| a.starts_with("-Dfabric.addMods=")) {
+                    let prev = existing.trim_start_matches("-Dfabric.addMods=");
+                    if prev.is_empty() {
+                        *existing = format!("-Dfabric.addMods={}", path_str);
+                    } else {
+                        *existing = format!("-Dfabric.addMods={}{}{}", prev, sep, path_str);
+                    }
+                } else {
+                    spec.jvm_args.push(format!("-Dfabric.addMods={}", path_str));
+                }
+                transient_core_jar = Some(core_jar_path);
+            }
+            Err(e) => {
+                eprintln!("[MODS] Varování při přípravě runtime jádra SMPClient: {}", e);
+            }
+        }
+    }
+
+    let smp_brand = spec
+        .jvm_args
+        .iter()
+        .find_map(|a| a.strip_prefix("-Dsmpclient.brand="))
+        .unwrap_or("smpclient")
+        .to_string();
+    let smp_player = spec
+        .jvm_args
+        .iter()
+        .find_map(|a| a.strip_prefix("-Dsmpclient.player="))
+        .unwrap_or("")
+        .to_string();
 
     let full_args = spec.build_full_args();
     let mut cmd = if let Some(ref wrapper_path) = spec.wrapper {
@@ -3969,16 +4105,24 @@ pub async fn spawn_game_process<R: Runtime>(
         cmd.env(k, v);
     }
 
-    if !loader_type.eq_ignore_ascii_case("vanilla") {
-        if let Some(gate_token) = spawn_one_shot_launcher_gate().await {
-            cmd.env("SMPCLIENT_GATE", gate_token);
-        }
+    let process_exited = Arc::new(AtomicBool::new(false));
+    if let Some(gate_token) = spawn_persistent_launcher_gate(smp_brand, smp_player, process_exited.clone()).await {
+        cmd.env("SMPCLIENT_GATE", gate_token);
     }
 
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 
-    let mut child = cmd.spawn()?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            process_exited.store(true, Ordering::SeqCst);
+            if let Some(ref p) = transient_core_jar {
+                let _ = fs::remove_file(p);
+            }
+            return Err(e.into());
+        }
+    };
     let pid = child.id();
     let launch_started_at = Instant::now();
     let flushed_playtime_secs = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -4053,7 +4197,6 @@ pub async fn spawn_game_process<R: Runtime>(
     let stderr = child.stderr.take();
 
     let combined_logs = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
-    let process_exited = Arc::new(AtomicBool::new(false));
 
     let app_out = app.clone();
     let tp_out = target_progress.clone();
@@ -4244,6 +4387,9 @@ pub async fn spawn_game_process<R: Runtime>(
 
     let wait_res = child.wait().await;
     process_exited.store(true, Ordering::SeqCst);
+    if let Some(ref p) = transient_core_jar {
+        let _ = fs::remove_file(p);
+    }
 
     let total_session_secs = launch_started_at.elapsed().as_secs();
     let already_flushed = flushed_playtime_secs.swap(total_session_secs, Ordering::SeqCst);
@@ -4916,28 +5062,55 @@ mod tests {
     }
 
     #[test]
-    fn test_launcher_gate_handshake_one_shot() {
+    fn test_launcher_gate_handshake_persistent() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let gate = spawn_one_shot_launcher_gate().await.expect("gate should bind");
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let brand = "smpclient/1.9.12-fabric-26.3".to_string();
+            let gate = spawn_persistent_launcher_gate(
+                brand.clone(),
+                "TestPlayer".to_string(),
+                shutdown.clone(),
+            )
+            .await
+            .expect("gate should bind");
             let (port_str, nonce) = gate.split_once(':').expect("format port:nonce");
             let port: u16 = port_str.parse().unwrap();
 
+            // 1. Startup AUTH proof
             let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
                 .await
-                .expect("client connects once");
-            stream.write_all(format!("{}\n", nonce).as_bytes()).await.unwrap();
+                .expect("client connects for AUTH");
+            stream.write_all(format!("AUTH:{}\n", nonce).as_bytes()).await.unwrap();
             stream.flush().await.unwrap();
-
             let mut reader = TokioBufReader::new(stream);
             let mut reply = String::new();
             reader.read_line(&mut reply).await.unwrap();
-            assert_eq!(reply.trim(), compute_launcher_gate_proof(nonce));
+            assert_eq!(reply.trim(), compute_launcher_gate_proof(nonce, &brand));
 
-            // Yield so listener drops after one-shot response
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            let second = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
-            assert!(second.is_err(), "Gate must close immediately after single valid handshake");
+            // 2. Subsequent SIGN request on same persistent listener
+            let mut sign_stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .expect("client connects for SIGN");
+            sign_stream
+                .write_all(format!("SIGN:{}:W:deadbeef12345678:TestPlayer\n", nonce).as_bytes())
+                .await
+                .unwrap();
+            sign_stream.flush().await.unwrap();
+            let mut sign_reader = TokioBufReader::new(sign_stream);
+            let mut sig_reply = String::new();
+            sign_reader.read_line(&mut sig_reply).await.unwrap();
+            let expected_sig = compute_hmac_sha256_hex(
+                &resolve_brand_signing_secret(),
+                &format!("SRV_V2:W:deadbeef12345678:testplayer:{}", brand),
+            );
+            assert_eq!(sig_reply.trim(), expected_sig);
+
+            // 3. Shutdown closes listener cleanly
+            shutdown.store(true, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            let after_shutdown = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+            assert!(after_shutdown.is_err(), "Gate must close after process shutdown");
         });
     }
 

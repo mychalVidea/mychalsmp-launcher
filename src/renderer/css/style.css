@@ -6702,7 +6702,42 @@ input[type="range"].slider.is-dragging::-webkit-slider-thumb {
 }
 
 .mod-card-row {
-    transition: background-color 0.16s ease, border-color 0.16s ease;
+    position: relative;
+    overflow: hidden;
+    transition: background-color 0.16s ease, border-color 0.22s ease;
+}
+
+.mod-card-row::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: linear-gradient(90deg, rgba(10, 103, 229, 0.35), #0a67e5 85%, #4da1ff 100%);
+    transform-origin: left center;
+    transform: scaleX(0);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s ease;
+}
+
+.mod-card-row.is-dwell-active {
+    border-color: rgba(10, 103, 229, 0.55) !important;
+}
+
+.mod-card-row.is-dwell-active::after {
+    opacity: 1;
+    animation: mod-dwell-fill 1.24s cubic-bezier(0.28, 0.45, 0.35, 1) forwards;
+}
+
+@keyframes mod-dwell-fill {
+    from {
+        transform: scaleX(0);
+    }
+    to {
+        transform: scaleX(1);
+    }
 }
 
 .mod-card-row:hover {

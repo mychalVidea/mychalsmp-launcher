@@ -14,13 +14,11 @@ pub const CORE_SELFNAMETAG_FILENAME: &str = "smpclient.jar";
 const BUNDLED_SELFNAMETAG_JAR: &[u8] = include_bytes!("../../assets/mods/smpclient.jar");
 const BUNDLED_VANILLA_BRAND_JAR: &[u8] = include_bytes!("../../assets/smpclient-brand.jar");
 
-fn resolve_bundled_asset_bytes(
-    app: Option<&AppHandle>,
+fn resolve_bundled_asset_bytes_from_res(
+    resource_dir: Option<&Path>,
     rel_subpath: &str,
     embedded: &'static [u8],
 ) -> Vec<u8> {
-    // V release buildu vždy upřednostníme přímo přibalené bajty v binárce (include_bytes!),
-    // aby Windows NSIS i Linux instalace nikdy nepoužily starou nebo chybějící externí kopii.
     #[cfg(not(debug_assertions))]
     {
         if embedded.len() >= 128 && embedded.starts_with(b"PK\x03\x04") {
@@ -29,11 +27,9 @@ fn resolve_bundled_asset_bytes(
     }
 
     let mut base_candidates = Vec::new();
-    if let Some(a) = app {
-        if let Ok(res_dir) = a.path().resource_dir() {
-            base_candidates.push(res_dir.clone());
-            base_candidates.push(res_dir.join("_up_"));
-        }
+    if let Some(res_dir) = resource_dir {
+        base_candidates.push(res_dir.to_path_buf());
+        base_candidates.push(res_dir.join("_up_"));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
@@ -56,7 +52,6 @@ fn resolve_bundled_asset_bytes(
         }
     }
 
-    // V dev buildu umožníme lokální override přes ~/.mychalsmp/mods/smpclient.jar
     #[cfg(debug_assertions)]
     if rel_subpath == "mods/smpclient.jar" {
         let local_mod = crate::config::get_default_game_dir().join("mods").join("smpclient.jar");
@@ -69,6 +64,15 @@ fn resolve_bundled_asset_bytes(
         }
     }
     embedded.to_vec()
+}
+
+fn resolve_bundled_asset_bytes(
+    app: Option<&AppHandle>,
+    rel_subpath: &str,
+    embedded: &'static [u8],
+) -> Vec<u8> {
+    let res_dir = app.and_then(|a| a.path().resource_dir().ok());
+    resolve_bundled_asset_bytes_from_res(res_dir.as_deref(), rel_subpath, embedded)
 }
 
 fn write_jar_bytes_if_changed(target: &Path, expected_bytes: &[u8]) -> Result<bool, String> {
@@ -118,27 +122,64 @@ fn cleanup_legacy_selfnametag_in_dir(mods_dir: &Path) {
             let lower = fname.to_lowercase();
             let is_legacy_selfnametag = lower.starts_with("selfnametag")
                 && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"));
-            let is_stale_or_disabled_smpclient = lower.starts_with("smpclient")
+            let is_smpclient_in_mods = lower.starts_with("smpclient")
                 && !lower.starts_with("smpclient-brand")
-                && ((lower.ends_with(".jar") && fname != CORE_SELFNAMETAG_FILENAME)
-                    || lower.ends_with(".jar.disabled"));
-            if is_legacy_selfnametag || is_stale_or_disabled_smpclient {
+                && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"));
+            if is_legacy_selfnametag || is_smpclient_in_mods {
                 let _ = resilient_remove_file(&entry.path());
             }
         }
     }
 }
 
-pub fn ensure_core_selfnametag_in_mods_dir(mods_dir: &Path, jar_bytes: &[u8]) -> Result<bool, String> {
+pub fn ensure_core_selfnametag_in_mods_dir(mods_dir: &Path, _jar_bytes: &[u8]) -> Result<bool, String> {
     fs::create_dir_all(mods_dir)
         .map_err(|e| format!("Nelze vytvořit složku módů {}: {}", mods_dir.display(), e))?;
 
+    // smpclient.jar se nyní injektuje výhradně za běhu přes -Dfabric.addMods z dočasné cesty
+    // a nesmí ležet trvale v mods/, aby ho nešlo jednoduše zkopírovat.
     cleanup_legacy_selfnametag_in_dir(mods_dir);
-    write_jar_bytes_if_changed(&mods_dir.join(CORE_SELFNAMETAG_FILENAME), jar_bytes)
+    Ok(false)
+}
+
+pub fn cleanup_stale_transient_core_mods() {
+    let tmp_dir = std::env::temp_dir();
+    if let Ok(entries) = fs::read_dir(&tmp_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.starts_with("mychalsmp-core-") && fname.ends_with(".jar") {
+                let _ = resilient_remove_file(&entry.path());
+            }
+        }
+    }
+}
+
+pub fn prepare_transient_core_mod_jar(resource_dir: Option<&Path>) -> Result<std::path::PathBuf, String> {
+    cleanup_stale_transient_core_mods();
+    let jar_bytes = resolve_bundled_asset_bytes_from_res(
+        resource_dir,
+        "mods/smpclient.jar",
+        BUNDLED_SELFNAMETAG_JAR,
+    );
+    let mut rnd = [0u8; 8];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut rnd);
+    let fname = format!("mychalsmp-core-{}-{}.jar", std::process::id(), hex::encode(rnd));
+    let target = std::env::temp_dir().join(fname);
+
+    fs::write(&target, &jar_bytes)
+        .map_err(|e| format!("Nelze připravit runtime jádro {}: {}", target.display(), e))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+    }
+
+    Ok(target)
 }
 
 pub fn ensure_core_smpclient_mods(
-    app: Option<&AppHandle>,
+    _app: Option<&AppHandle>,
     prof_dir: &Path,
     loader_type: &str,
 ) -> Result<bool, String> {
@@ -149,12 +190,11 @@ pub fn ensure_core_smpclient_mods(
     if global_mods.is_dir() {
         cleanup_legacy_selfnametag_in_dir(&global_mods);
     }
-    let jar_bytes = resolve_bundled_asset_bytes(
-        app,
-        "mods/smpclient.jar",
-        BUNDLED_SELFNAMETAG_JAR,
-    );
-    ensure_core_selfnametag_in_mods_dir(&prof_dir.join("mods"), &jar_bytes)
+    let prof_mods = prof_dir.join("mods");
+    if prof_mods.is_dir() {
+        cleanup_legacy_selfnametag_in_dir(&prof_mods);
+    }
+    Ok(false)
 }
 
 pub fn ensure_vanilla_brand_jar_in_base(base_dir: &Path, jar_bytes: &[u8]) -> Result<bool, String> {
@@ -2527,7 +2567,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ensure_core_selfnametag_installs_updates_and_reenables() {
+    fn test_ensure_core_selfnametag_cleans_mods_and_prepares_transient_jar() {
         let tmp = std::env::temp_dir().join(format!(
             "mychalsmp_test_core_mods_{}",
             std::process::id()
@@ -2541,19 +2581,17 @@ mod tests {
         fs::write(mods_dir.join("smpclient.jar.disabled"), b"old-smp-disabled").unwrap();
         fs::write(mods_dir.join(CORE_SELFNAMETAG_FILENAME), b"outdated-smpclient").unwrap();
 
-        let installed = ensure_core_selfnametag_in_mods_dir(&mods_dir, BUNDLED_SELFNAMETAG_JAR).unwrap();
-        assert!(installed, "Expected smpclient.jar to be written");
+        let _ = ensure_core_selfnametag_in_mods_dir(&mods_dir, BUNDLED_SELFNAMETAG_JAR).unwrap();
         assert!(!mods_dir.join("selfnametag-1.0.0.jar").exists());
         assert!(!mods_dir.join("selfnametag-1.0.0.jar.disabled").exists());
         assert!(!mods_dir.join("selfnametag-0.9.0.jar").exists());
         assert!(!mods_dir.join("smpclient.jar.disabled").exists());
-        assert_eq!(
-            fs::read(mods_dir.join(CORE_SELFNAMETAG_FILENAME)).unwrap(),
-            BUNDLED_SELFNAMETAG_JAR
-        );
+        assert!(!mods_dir.join(CORE_SELFNAMETAG_FILENAME).exists());
 
-        let second = ensure_core_selfnametag_in_mods_dir(&mods_dir, BUNDLED_SELFNAMETAG_JAR).unwrap();
-        assert!(!second, "Expected idempotent no-op when jar already matches");
+        let transient = prepare_transient_core_mod_jar(None).unwrap();
+        assert!(transient.exists());
+        assert_eq!(fs::read(&transient).unwrap(), BUNDLED_SELFNAMETAG_JAR);
+        let _ = fs::remove_file(&transient);
 
         let _ = fs::remove_dir_all(&tmp);
     }

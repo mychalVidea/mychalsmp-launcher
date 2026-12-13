@@ -1769,6 +1769,10 @@
             clearModHoverTimers();
         });
 
+        modsCardsList.addEventListener('scroll', () => {
+            clearModHoverTimers();
+        }, { passive: true });
+
         modsCardsList.addEventListener('click', async (e) => {
             const delBtn = e.target.closest('.btn-catalog-delete-mod');
             if (delBtn) {
@@ -2247,9 +2251,10 @@
     // MOD DETAIL MODAL (Hover Prewarm > 100ms, Dwell Open, Modrinth Info & Gallery)
     // =========================================================================
 
-    const MOD_PREWARM_DELAY_MS = 110;
-    const MOD_HOVER_OPEN_DELAY_MS = 680;
-    const MOD_CLOSE_REOPEN_COOLDOWN_MS = 1400;
+    const MOD_PREWARM_DELAY_MS = 120;
+    const MOD_HOVER_INDICATOR_DELAY_MS = 260;
+    const MOD_HOVER_OPEN_DELAY_MS = 1500;
+    const MOD_CLOSE_REOPEN_COOLDOWN_MS = 1600;
     const MOD_PROJECT_CACHE_LIMIT = 60;
 
     const modProjectDetailsCache = new Map();
@@ -2257,8 +2262,10 @@
     const prewarmedImageCache = new Map();
 
     let modPrewarmTimer = null;
+    let modIndicatorTimer = null;
     let modHoverOpenTimer = null;
     let currentHoveredModId = null;
+    let currentHoveredRowEl = null;
     let activeDetailModId = null;
     let activeDetailOpenSeq = 0;
     let recentlyClosedModId = null;
@@ -2287,11 +2294,28 @@
     const modDetailSummaryEl = document.getElementById('modDetailSummary');
     const modDetailBodyEl = document.getElementById('modDetailBody');
 
+    function clearDwellIndicatorFromRow() {
+        if (modIndicatorTimer) {
+            clearTimeout(modIndicatorTimer);
+            modIndicatorTimer = null;
+        }
+        if (currentHoveredRowEl) {
+            currentHoveredRowEl.classList.remove('is-dwell-active');
+        }
+        if (modsCardsList) {
+            const staleRows = modsCardsList.querySelectorAll('.mod-card-row.is-dwell-active');
+            for (const r of staleRows) {
+                r.classList.remove('is-dwell-active');
+            }
+        }
+    }
+
     function clearModHoverOpenTimerOnly() {
         if (modHoverOpenTimer) {
             clearTimeout(modHoverOpenTimer);
             modHoverOpenTimer = null;
         }
+        clearDwellIndicatorFromRow();
     }
 
     function clearModHoverTimers() {
@@ -2301,6 +2325,7 @@
         }
         clearModHoverOpenTimerOnly();
         currentHoveredModId = null;
+        currentHoveredRowEl = null;
     }
 
     function findCatalogModById(modId) {
@@ -2446,10 +2471,11 @@
         if (!modId) return;
         if (modalModDetailsEl && modalModDetailsEl.classList.contains('active')) return;
         if (recentlyClosedModId === modId && Date.now() < recentlyClosedUntil) return;
-        if (currentHoveredModId === modId && (modPrewarmTimer || modHoverOpenTimer)) return;
+        if (currentHoveredModId === modId && (modPrewarmTimer || modIndicatorTimer || modHoverOpenTimer)) return;
 
         clearModHoverTimers();
         currentHoveredModId = modId;
+        currentHoveredRowEl = rowEl || null;
 
         modPrewarmTimer = setTimeout(() => {
             modPrewarmTimer = null;
@@ -2457,13 +2483,25 @@
             prewarmModDetails(modId);
         }, MOD_PREWARM_DELAY_MS);
 
+        modIndicatorTimer = setTimeout(() => {
+            modIndicatorTimer = null;
+            if (currentHoveredModId !== modId || !rowEl || !rowEl.isConnected) return;
+            if (modalModDetailsEl && modalModDetailsEl.classList.contains('active')) return;
+            if (typeof rowEl.matches === 'function' && !rowEl.matches(':hover')) return;
+            if (rowEl.querySelector('.mod-card-actions:hover, .btn-toggle-mod:hover, .btn-catalog-delete-mod:hover')) return;
+            rowEl.classList.remove('is-dwell-active');
+            void rowEl.offsetWidth;
+            rowEl.classList.add('is-dwell-active');
+        }, MOD_HOVER_INDICATOR_DELAY_MS);
+
         modHoverOpenTimer = setTimeout(() => {
             modHoverOpenTimer = null;
             if (currentHoveredModId !== modId) return;
             if (modalModDetailsEl && modalModDetailsEl.classList.contains('active')) return;
             if (recentlyClosedModId === modId && Date.now() < recentlyClosedUntil) return;
             if (rowEl && typeof rowEl.matches === 'function' && !rowEl.matches(':hover')) return;
-            if (rowEl && rowEl.querySelector('.mod-card-actions:hover')) return;
+            if (rowEl && rowEl.querySelector('.mod-card-actions:hover, .btn-toggle-mod:hover, .btn-catalog-delete-mod:hover')) return;
+            clearDwellIndicatorFromRow();
             openModDetailsModal(modId);
         }, MOD_HOVER_OPEN_DELAY_MS);
     }
