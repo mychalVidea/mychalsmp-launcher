@@ -44,17 +44,44 @@ pub fn format_dashed_uuid(raw_uuid: &str) -> String {
     }
 }
 
-pub fn create_offline_auth(username: &str) -> Result<Value, String> {
-    let clean = username.trim();
-    let valid = clean.len() >= 3
-        && clean.len() <= 16
-        && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
-        return Err("Herní nick musí mít 3–16 znaků (pouze písmena, čísla a podtržítko).".to_string());
+pub fn generate_random_offline_nick() -> String {
+    use rand::Rng;
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut rng = rand::thread_rng();
+    loop {
+        let len = rng.gen_range(6..=10);
+        let nick: String = (0..len)
+            .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+            .collect();
+        if !nick.eq_ignore_ascii_case("hrac") && !nick.eq_ignore_ascii_case("player") {
+            return nick;
+        }
     }
-    let uuid = generate_offline_uuid(clean);
+}
+
+pub fn resolve_offline_nick(username: &str) -> Result<String, String> {
+    let trimmed = username.trim();
+    if trimmed.is_empty() {
+        return Ok(generate_random_offline_nick());
+    }
+    let valid = trimmed.len() >= 3
+        && trimmed.len() <= 16
+        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        return Err(
+            "Pro offline testovací účely musí nick mít 3–16 znaků (pouze písmena, čísla a podtržítko)."
+                .to_string(),
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn create_offline_auth(username: &str) -> Result<Value, String> {
+    let clean = resolve_offline_nick(username)?;
+    let uuid = generate_offline_uuid(&clean);
     save_config(&json!({
         "authType": "offline",
+        "accountType": "offline",
         "username": clean,
         "offlineUsername": clean
     }));
@@ -65,6 +92,7 @@ pub fn create_offline_auth(username: &str) -> Result<Value, String> {
         "uuid": uuid,
         "name": clean,
         "user_properties": "{}",
+        "notice": "Pro offline testovací účely.",
         "meta": {
             "type": "offline",
             "demo": false
@@ -254,7 +282,9 @@ pub fn build_microsoft_account_record(
     let name = profile_json
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Player");
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Na Microsoft účtu nebylo nalezeno herní jméno.".to_string())?;
     let dashed_uuid = format_dashed_uuid(raw_uuid);
 
     let skins = profile_json
@@ -328,7 +358,7 @@ pub fn format_login_response_for_renderer(account: &Value) -> Value {
     let name = account
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Player");
+        .unwrap_or("");
     let skin_url = account
         .get("skinUrl")
         .and_then(|v| v.as_str())
@@ -484,9 +514,10 @@ pub async fn login_microsoft_flow(app: AppHandle) -> Result<Value, String> {
     let account_name = account
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Player");
+        .unwrap_or("");
     save_config(&json!({
         "authType": "microsoft",
+        "accountType": "microsoft",
         "username": account_name,
         "microsoftAccount": account
     }));
@@ -540,7 +571,7 @@ pub async fn refresh_microsoft_session(force: bool) -> Result<Value, String> {
                         let new_name = updated
                             .get("name")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Player");
+                            .unwrap_or("");
                         save_config(&json!({
                             "username": new_name,
                             "microsoftAccount": updated
@@ -619,7 +650,7 @@ pub async fn refresh_microsoft_session(force: bool) -> Result<Value, String> {
     let refreshed_name = refreshed
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Player");
+        .unwrap_or("");
     save_config(&json!({
         "username": refreshed_name,
         "microsoftAccount": refreshed
@@ -689,6 +720,41 @@ mod tests {
             Some("NovyNick2026")
         );
         assert!(renderer_res.pointer("/auth/accessToken").is_none());
+    }
+
+    #[test]
+    fn test_generate_random_offline_nick_is_alnum_3_to_12_and_never_default() {
+        for _ in 0..50 {
+            let nick = generate_random_offline_nick();
+            assert!(
+                (3..=12).contains(&nick.len()),
+                "nick length {} must be in 3..=12",
+                nick.len()
+            );
+            assert!(
+                nick.chars().all(|c| c.is_ascii_alphanumeric()),
+                "nick '{}' must be ASCII alphanumeric",
+                nick
+            );
+            assert!(!nick.eq_ignore_ascii_case("hrac"));
+            assert!(!nick.eq_ignore_ascii_case("player"));
+        }
+    }
+
+    #[test]
+    fn test_resolve_offline_nick_handles_empty_and_validation() {
+        let auto_nick = resolve_offline_nick("   ").expect("empty input should generate random nick");
+        assert!((3..=12).contains(&auto_nick.len()));
+        assert!(auto_nick.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(!auto_nick.eq_ignore_ascii_case("hrac"));
+        assert!(!auto_nick.eq_ignore_ascii_case("player"));
+
+        assert_eq!(
+            resolve_offline_nick("Test_User1").as_deref(),
+            Ok("Test_User1")
+        );
+        let err = resolve_offline_nick("ab").unwrap_err();
+        assert!(err.contains("offline testovací účely"));
     }
 }
 

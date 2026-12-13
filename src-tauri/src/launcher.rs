@@ -3148,10 +3148,14 @@ pub fn construct_launch_spec(
     // 9. Game Arguments Template Expansion
     let mut game_args: Vec<String> = Vec::new();
 
-    let player_name = auth
+    let player_name_owned = auth
         .get("name")
         .and_then(|n| n.as_str())
-        .unwrap_or("Player");
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(crate::auth::generate_random_offline_nick);
+    let player_name = player_name_owned.as_str();
     let player_uuid = auth
         .get("uuid")
         .and_then(|u| u.as_str())

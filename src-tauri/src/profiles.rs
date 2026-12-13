@@ -1977,6 +1977,11 @@ pub async fn upgrade_profile(
 pub fn open_profile_folder(profile_id: Option<&str>, subfolder: Option<&str>) -> bool {
     let cfg = load_config();
     let base_dir = get_default_game_dir();
+    if !crate::config::has_profiles(&cfg)
+        || crate::config::resolve_target_profile_id(&cfg, profile_id).is_none()
+    {
+        return open::that_detached(&base_dir).is_ok();
+    }
     let profile_dir = resolve_profile_dir(&cfg, profile_id);
     let mut folder = profile_dir;
 
@@ -2043,7 +2048,12 @@ pub fn update_profile_settings(profile_id: &str, updates: &Value) -> Value {
     }
 
     if !found {
-        return json!({ "success": false, "error": "Profil nebyl nalezen." });
+        let err = if profiles.is_empty() {
+            "Nejprve vytvoř nebo importuj profil."
+        } else {
+            "Profil nebyl nalezen."
+        };
+        return json!({ "success": false, "error": err });
     }
 
     if cfg.get("activeProfileId").and_then(|v| v.as_str()) == Some(profile_id) {
@@ -2077,6 +2087,9 @@ pub fn delete_profile_in_dir(base_dir: &Path, cfg: &mut Value, profile_id: &str)
         .cloned()
         .unwrap_or_default();
 
+    if profiles.is_empty() {
+        return Err("Nejprve vytvoř nebo importuj profil.".to_string());
+    }
     if profiles.len() <= 1 {
         return Err("V launcheru musí zůstat alespoň jeden profil.".to_string());
     }
@@ -2148,8 +2161,7 @@ pub fn delete_profile_in_dir(base_dir: &Path, cfg: &mut Value, profile_id: &str)
     let new_active_id = new_active_profile
         .as_ref()
         .and_then(|p| p.get("id").and_then(|v| v.as_str()))
-        .unwrap_or("minecraft-26.3")
-        .to_string();
+        .map(String::from);
 
     cfg["profiles"] = Value::Array(updated_profiles);
     cfg["activeProfileId"] = json!(new_active_id);
@@ -2206,23 +2218,32 @@ pub fn reset_launcher_data() -> Value {
 /// Generates an exportable profile seed (base64 encoded JSON starting with SMP-PACK:).
 pub fn generate_profile_seed(profile_id: &str) -> Value {
     let cfg = load_config();
+    let profiles = cfg.get("profiles").and_then(|p| p.as_array());
+    if profiles.map(|a| a.is_empty()).unwrap_or(true) || profile_id.trim().is_empty() {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
+    let profile = match profiles.and_then(|arr| {
+        arr.iter()
+            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(profile_id))
+    }) {
+        Some(p) => p,
+        None => {
+            return json!({ "success": false, "error": "Profil nebyl nalezen." });
+        }
+    };
     let game_dir = resolve_profile_dir(&cfg, Some(profile_id));
-    let profile = cfg
-        .get("profiles")
-        .and_then(|p| p.as_array())
-        .and_then(|arr| {
-            arr.iter()
-                .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(profile_id))
-        });
 
     let profile_name = profile
-        .and_then(|p| p.get("name").and_then(|v| v.as_str()))
+        .get("name")
+        .and_then(|v| v.as_str())
         .unwrap_or("Můj balíček");
     let mc_version = profile
-        .and_then(|p| p.get("version").and_then(|v| v.as_str()))
+        .get("version")
+        .and_then(|v| v.as_str())
         .unwrap_or("26.3");
     let loader = profile
-        .and_then(|p| p.get("loader").and_then(|v| v.as_str()))
+        .get("loader")
+        .and_then(|v| v.as_str())
         .unwrap_or("fabric");
 
     let mut items = Vec::new();
@@ -2338,6 +2359,9 @@ pub async fn import_profile_seed(
     profile_id: &str,
     seed_string: &str,
 ) -> Value {
+    if profile_id.trim().is_empty() {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
     if seed_string.trim().is_empty() {
         return json!({ "success": false, "error": "Zadej platný kód balíčku." });
     }
@@ -2498,6 +2522,18 @@ mod tests {
         });
         let err = delete_profile_in_dir(&base, &mut cfg, "mychalsmp-fabric").unwrap_err();
         assert!(err.contains("alespoň jeden"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_delete_profile_handles_empty_profiles_gracefully() {
+        let base = make_temp_dir("del_empty");
+        let mut cfg = json!({
+            "activeProfileId": Value::Null,
+            "profiles": []
+        });
+        let err = delete_profile_in_dir(&base, &mut cfg, "nonexistent").unwrap_err();
+        assert!(err.contains("Nejprve vytvoř nebo importuj profil"));
         let _ = fs::remove_dir_all(&base);
     }
 

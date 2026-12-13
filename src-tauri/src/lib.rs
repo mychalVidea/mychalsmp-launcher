@@ -49,8 +49,8 @@ async fn ping_server(ip: String, port: u16) -> Value {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-fn login_offline(username: String) -> Value {
-    match crate::auth::create_offline_auth(&username) {
+fn login_offline(username: Option<String>) -> Value {
+    match crate::auth::create_offline_auth(username.as_deref().unwrap_or("")) {
         Ok(v) => v,
         Err(e) => json!({ "success": false, "error": e }),
     }
@@ -89,26 +89,44 @@ async fn refresh_microsoft_profile() -> Value {
 #[tauri::command]
 async fn launch_game(
     app: AppHandle,
-    profile_id: String,
+    profile_id: Option<String>,
     server_ip: Option<String>,
 ) -> Value {
     let cfg = crate::config::load_config();
-    let base_dir = crate::config::get_default_game_dir();
-    let prof_dir = crate::config::resolve_profile_dir(&cfg, Some(&profile_id));
-    let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
+    if !crate::config::has_profiles(&cfg) {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
+    let resolved_pid = match crate::config::resolve_target_profile_id(&cfg, profile_id.as_deref()) {
+        Some(id) => id,
+        None => {
+            return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+        }
+    };
     let profile = match cfg
         .get("profiles")
         .and_then(|p| p.as_array())
         .and_then(|arr| {
             arr.iter()
-                .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(&profile_id))
+                .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(&resolved_pid))
                 .cloned()
         }) {
         Some(p) => p,
         None => {
-            return json!({ "success": false, "error": format!("Profil '{}' nebyl nalezen.", profile_id) });
+            return json!({ "success": false, "error": format!("Profil '{}' nebyl nalezen.", resolved_pid) });
         }
     };
+
+    let auth_type = cfg
+        .get("authType")
+        .or_else(|| cfg.get("accountType"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("none");
+    if auth_type.eq_ignore_ascii_case("none") || auth_type.trim().is_empty() {
+        return json!({
+            "success": false,
+            "error": "Nejprve se přihlas přes Microsoft nebo aktivuj offline testovací účet."
+        });
+    }
 
     if crate::launcher::is_game_running() {
         return json!({ "success": false, "error": "Hra již běží." });
@@ -127,10 +145,14 @@ async fn launch_game(
             "error": format!("Minecraft {} ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.", mc_ver)
         });
     }
+
+    let base_dir = crate::config::get_default_game_dir();
+    let prof_dir = crate::config::resolve_profile_dir(&cfg, Some(&resolved_pid));
+    let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
     let mc_ver_owned = mc_ver.to_string();
 
     let app_clone = app.clone();
-    let pid_clone = profile_id.clone();
+    let pid_clone = resolved_pid;
     let server_clone = server_ip.clone();
 
     tokio::spawn(async move {
@@ -319,7 +341,7 @@ async fn launch_game(
             .get("authType")
             .or_else(|| cfg.get("accountType"))
             .and_then(|v| v.as_str())
-            .unwrap_or("offline");
+            .unwrap_or("none");
 
         let auth_session = if auth_type.eq_ignore_ascii_case("microsoft") {
             let prev_ms_name = cfg
@@ -356,7 +378,17 @@ async fn launch_game(
                 let player_name = ms_account
                     .get("name")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Player");
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .or_else(|| {
+                        cfg.get("username")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                    })
+                    .unwrap_or_else(crate::auth::generate_random_offline_nick);
 
                 if is_expired {
                     // Token vypršel a Microsoft servery jsou nedostupné (např. pomalá či blokovaná školní síť).
@@ -368,7 +400,7 @@ async fn launch_game(
                     );
                     json!({
                         "name": player_name,
-                        "uuid": crate::auth::generate_offline_uuid(player_name),
+                        "uuid": crate::auth::generate_offline_uuid(&player_name),
                         "access_token": "offline",
                         "user_type": "legacy",
                     })
@@ -392,10 +424,13 @@ async fn launch_game(
                     .get("username")
                     .or_else(|| cfg.get("offlineUsername"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Player");
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(crate::auth::generate_random_offline_nick);
                 json!({
                     "name": uname,
-                    "uuid": crate::auth::generate_offline_uuid(uname),
+                    "uuid": crate::auth::generate_offline_uuid(&uname),
                     "access_token": "offline",
                     "user_type": "legacy",
                 })
@@ -405,10 +440,13 @@ async fn launch_game(
                 .get("username")
                 .or_else(|| cfg.get("offlineUsername"))
                 .and_then(|v| v.as_str())
-                .unwrap_or("Player");
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(crate::auth::generate_random_offline_nick);
             json!({
                 "name": uname,
-                "uuid": crate::auth::generate_offline_uuid(uname),
+                "uuid": crate::auth::generate_offline_uuid(&uname),
                 "access_token": "offline",
                 "user_type": "legacy",
             })
@@ -536,25 +574,37 @@ fn get_installed_versions() -> Value {
 #[tauri::command]
 async fn preload_launch_environment(_app: AppHandle, profile_id: Option<String>) -> Value {
     let cfg = crate::config::load_config();
+    if !crate::config::has_profiles(&cfg) {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
+    let resolved_pid = match crate::config::resolve_target_profile_id(&cfg, profile_id.as_deref()) {
+        Some(id) => id,
+        None => {
+            return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+        }
+    };
     let base_dir = crate::config::get_default_game_dir();
     let profile = cfg
         .get("profiles")
         .and_then(|p| p.as_array())
         .and_then(|arr| {
             arr.iter()
-                .find(|p| p.get("id").and_then(|v| v.as_str()) == profile_id.as_deref())
+                .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(&resolved_pid))
                 .cloned()
         });
+    let profile = match profile {
+        Some(p) => p,
+        None => {
+            return json!({ "success": false, "error": format!("Profil '{}' nebyl nalezen.", resolved_pid) });
+        }
+    };
     let mc_ver = profile
-        .as_ref()
-        .and_then(|p| p.get("version").and_then(|v| v.as_str()))
+        .get("version")
+        .and_then(|v| v.as_str())
         .or_else(|| cfg.get("version").and_then(|v| v.as_str()))
         .unwrap_or("26.3");
 
-    if profile
-        .as_ref()
-        .map(crate::config::is_coming_soon_profile)
-        .unwrap_or(false)
+    if crate::config::is_coming_soon_profile(&profile)
         || crate::config::is_coming_soon_version(mc_ver)
     {
         return json!({ "success": false, "comingSoon": true });
@@ -628,13 +678,17 @@ async fn check_profile_mod_updates(profile_id: Option<String>) -> Value {
 #[tauri::command]
 fn toggle_mod(mod_id: String) -> Value {
     let cfg = crate::config::load_config();
-    let active_id = cfg.get("activeProfileId").and_then(|v| v.as_str());
-    let list = crate::mods::get_profile_mods_list(active_id);
+    let active_id = crate::config::resolve_target_profile_id(&cfg, None);
+    if !crate::config::has_profiles(&cfg) || active_id.is_none() {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
+    let active_ref = active_id.as_deref();
+    let list = crate::mods::get_profile_mods_list(active_ref);
     if let Some(mods) = list.get("mods").and_then(|v| v.as_array()) {
         for m in mods {
             if m.get("id").and_then(|v| v.as_str()) == Some(&mod_id) {
                 if let Some(filename) = m.get("filename").and_then(|v| v.as_str()) {
-                    return crate::mods::toggle_profile_mod_file(active_id, filename);
+                    return crate::mods::toggle_profile_mod_file(active_ref, filename);
                 }
             }
         }
@@ -644,7 +698,17 @@ fn toggle_mod(mod_id: String) -> Value {
 
 #[tauri::command]
 async fn get_profile_mods(profile_id: Option<String>) -> Value {
-    tokio::task::spawn_blocking(move || crate::mods::get_profile_mods_list(profile_id.as_deref()))
+    let cfg = crate::config::load_config();
+    let target_id = crate::config::resolve_target_profile_id(&cfg, profile_id.as_deref());
+    if !crate::config::has_profiles(&cfg) || target_id.is_none() {
+        return json!({
+            "success": false,
+            "error": "Nejprve vytvoř nebo importuj profil.",
+            "mods": [],
+            "collisions": []
+        });
+    }
+    tokio::task::spawn_blocking(move || crate::mods::get_profile_mods_list(target_id.as_deref()))
         .await
         .unwrap_or_else(|e| json!({ "success": false, "error": format!("Chyba při načítání módů: {}", e) }))
 }
@@ -744,6 +808,9 @@ async fn import_profile_seed(
 #[tauri::command]
 fn duplicate_profile(profile_id: String) -> Value {
     let mut cfg = crate::config::load_config();
+    if !crate::config::has_profiles(&cfg) {
+        return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
+    }
     let original = match cfg
         .get("profiles")
         .and_then(|p| p.as_array())
@@ -1145,7 +1212,20 @@ async fn save_dragged_skin(file_path: Option<String>, data_base64: Option<String
 
 #[tauri::command]
 fn check_warden_probe(profile_id: Option<String>) -> Value {
-    crate::warden::scan_profile_mods_warden(profile_id.as_deref())
+    let cfg = crate::config::load_config();
+    let target_id = crate::config::resolve_target_profile_id(&cfg, profile_id.as_deref());
+    if !crate::config::has_profiles(&cfg) || target_id.is_none() {
+        return json!({
+            "clean": true,
+            "scannedCount": 0,
+            "blockedCount": 0,
+            "violations": [],
+            "illegalMods": [],
+            "noProfile": true,
+            "message": "Nejprve vytvoř nebo importuj profil."
+        });
+    }
+    crate::warden::scan_profile_mods_warden(target_id.as_deref())
 }
 
 #[tauri::command]

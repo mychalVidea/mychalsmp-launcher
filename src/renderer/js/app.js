@@ -104,13 +104,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     const networkText = document.getElementById('networkText');
 
     // Hero Stage
+    const heroSkinWrapper = document.getElementById('heroSkinWrapper');
     const heroSkinImg = document.getElementById('heroSkinImg');
     const heroSkinCanvas3D = document.getElementById('heroSkinCanvas3D');
     const heroNickLabel = document.getElementById('heroNickLabel');
+    const heroPlayerSubtitle = document.getElementById('heroPlayerSubtitle');
     const stageNickPill = document.getElementById('stageNickPill');
+    const heroAuthPromptCard = document.getElementById('heroAuthPromptCard');
+    const btnHeroLoginMicrosoft = document.getElementById('btnHeroLoginMicrosoft');
+    const btnHeroOfflineTest = document.getElementById('btnHeroOfflineTest');
     const btnEditNickFromHero = document.getElementById('btnEditNickFromHero');
     const btnManageProfiles = document.getElementById('btnManageProfiles');
     const btnAddModsShortcut = document.getElementById('btnAddModsShortcut');
+
+    function generateRandomOfflineNick(minLen = 6, maxLen = 10) {
+        const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+        const safeMin = Math.max(3, Math.min(12, minLen));
+        const safeMax = Math.max(safeMin, Math.min(12, maxLen));
+        const len = safeMin + Math.floor(Math.random() * (safeMax - safeMin + 1));
+        let nick = '';
+        for (let i = 0; i < len; i++) {
+            nick += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        return nick;
+    }
+
+    function isUserAuthenticated(cfg = currentConfig) {
+        if (!cfg) return false;
+        const authType = String(cfg.authType || cfg.accountType || 'none').toLowerCase();
+        if (!authType || authType === 'none') return false;
+        if (authType === 'microsoft') {
+            const msName = cfg.microsoftAccount?.name || cfg.microsoftAccount?.username || cfg.username;
+            return Boolean(String(msName || '').trim());
+        }
+        if (authType === 'offline') {
+            const offName = cfg.offlineUsername || cfg.username;
+            return Boolean(String(offName || '').trim());
+        }
+        return false;
+    }
 
     // Progress Bar & Global Titlebar Download Chip
     const progressContainer = document.getElementById('progressContainer');
@@ -354,11 +386,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 
 
-    // Right Column: Server Banner & Tracker
-    const serverPlayersCount = document.getElementById('serverPlayersCount');
-    const serverPingVal = document.getElementById('serverPingVal');
-    const serverVersionVal = document.getElementById('serverVersionVal');
-    const btnQuickPlayMychal = document.getElementById('btnQuickPlayMychal');
+    // Right Column: Interactive Morphing Server List
     const trackedServersList = document.getElementById('trackedServersList');
     const btnAddCustomServer = document.getElementById('btnAddCustomServer');
     const sideJavaBadge = document.getElementById('sideJavaBadge');
@@ -684,18 +712,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (tabId === 'play') {
             const cvEl = document.querySelector('.content-viewport');
             if (cvEl && cvEl.scrollTop > 0) cvEl.scrollTop = 0;
-            if (!heroSkinViewer) {
-                initHeroSkinViewer3D();
-            } else {
-                heroSkinViewer.renderPaused = false;
-                if (heroSkinNeedsSync && latestViewerSkinState.skinUrl) {
-                    updateHeroSkinViewer3D(latestViewerSkinState.skinUrl, latestViewerSkinState.capeUrl, latestViewerSkinState.isSlim);
+            if (isUserAuthenticated()) {
+                if (!heroSkinViewer) {
+                    initHeroSkinViewer3D();
                 } else {
-                    heroSkinViewer.setSize(220, 280);
-                    try { heroSkinViewer.render(); } catch (_) { }
+                    heroSkinViewer.renderPaused = false;
+                    if (heroSkinNeedsSync && latestViewerSkinState.skinUrl) {
+                        updateHeroSkinViewer3D(latestViewerSkinState.skinUrl, latestViewerSkinState.capeUrl, latestViewerSkinState.isSlim);
+                    } else {
+                        heroSkinViewer.setSize(220, 280);
+                        try { heroSkinViewer.render(); } catch (_) { }
+                    }
                 }
+                scheduleHeroReturn();
+            } else {
+                disposeSkinViewerSafely('hero');
             }
-            scheduleHeroReturn();
         }
         if (tabId === 'character' && skinViewer) {
             skinViewer.renderPaused = false;
@@ -751,19 +783,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (btnAddModsShortcut) {
         btnAddModsShortcut.addEventListener('click', () => switchTab('mods'));
     }
-    const btnOpenKeybindEditor = document.getElementById('btnOpenKeybindEditor');
-    if (btnOpenKeybindEditor) {
-        btnOpenKeybindEditor.addEventListener('click', () => {
-            try {
-                if (typeof openKeybindEditorModal === 'function') {
-                    openKeybindEditorModal();
-                }
-            } catch (err) {
-                console.error('[KEYBINDS] Chyba při otevírání modalu:', err);
-                const modal = document.getElementById('modalKeybindEditor');
-                if (modal) modal.style.display = 'flex';
-            }
-        });
+    const btnManageProfilesQuick = document.getElementById('btnManageProfilesQuick');
+    if (btnManageProfilesQuick) {
+        btnManageProfilesQuick.addEventListener('click', () => switchTab('profiles'));
     }
     const heroStatActiveProfile = document.getElementById('heroStatActiveProfile');
     if (heroStatActiveProfile) {
@@ -854,26 +876,23 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (status && status.online) {
                 if (networkDot) networkDot.classList.remove('offline');
                 if (networkText) networkText.textContent = `mychalsmp.net • ${status.players.online} online`;
-                if (serverPlayersCount) serverPlayersCount.textContent = `${status.players.online} / ${status.players.max}`;
-                if (serverPingVal) serverPingVal.textContent = `${status.latency} ms`;
-                if (serverVersionVal) serverVersionVal.textContent = formatServerBannerVersion(status.version);
             } else {
                 markOfflineStatus();
             }
+            patchTrackedCardTelemetry('mychalsmp.net:25565', false);
             if (isTabPaneVisible('servers')) {
                 renderServersFullTab();
             }
         } catch (err) {
             storeServerTelemetry({ ip: 'mychalsmp.net', port: 25565 }, null);
             markOfflineStatus();
+            patchTrackedCardTelemetry('mychalsmp.net:25565', false);
         }
     }
 
     function markOfflineStatus() {
         if (networkDot) networkDot.classList.add('offline');
         if (networkText) networkText.textContent = `Offline mód (Lokální verze)`;
-        if (serverPlayersCount) serverPlayersCount.textContent = `Offline`;
-        if (serverPingVal) serverPingVal.textContent = `-- ms`;
     }
 
     let networkStatusInterval = null;
@@ -1153,13 +1172,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             // Profile info
-            const isMs = currentConfig.authType === 'microsoft';
+            const authType = String(currentConfig.authType || currentConfig.accountType || 'none').toLowerCase();
+            const isMs = authType === 'microsoft';
             const msName = currentConfig.microsoftAccount?.name || currentConfig.microsoftAccount?.username;
             const name = isMs
-                ? (msName || currentConfig.username || 'Hráč')
-                : (currentConfig.offlineUsername || currentConfig.username || 'Hráč');
-            updateUserUI(name, currentConfig.authType || 'offline', currentConfig.customSkinPath);
-            if (isMs) {
+                ? (msName || currentConfig.username || '')
+                : (authType === 'offline' ? (currentConfig.offlineUsername || currentConfig.username || '') : '');
+            updateUserUI(name, authType, currentConfig.customSkinPath);
+            if (isMs && isUserAuthenticated(currentConfig)) {
                 syncMicrosoftProfileInBackground();
             }
 
@@ -1781,29 +1801,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function updateUserUI(name, type, customSkin) {
-        const isMicrosoft = type === 'microsoft';
+        const normalizedType = String(type || currentConfig?.authType || currentConfig?.accountType || 'none').toLowerCase();
+        const isMicrosoft = normalizedType === 'microsoft';
         const msName = currentConfig.microsoftAccount?.name || currentConfig.microsoftAccount?.username;
-        const displayName = isMicrosoft
-            ? (msName || name || 'Hráč')
-            : (currentConfig.offlineUsername || name || 'Hráč');
+        const resolvedName = isMicrosoft
+            ? String(msName || name || currentConfig.username || '').trim()
+            : (normalizedType === 'offline'
+                ? String(name || currentConfig.offlineUsername || currentConfig.username || '').trim()
+                : '');
+        const isLoggedIn = normalizedType !== 'none' && Boolean(resolvedName);
+        const displayName = isLoggedIn ? resolvedName : 'Nepřihlášen';
 
         if (greetingNick) greetingNick.textContent = displayName;
         if (heroNickLabel) heroNickLabel.textContent = displayName;
         const heroPlayerNick = document.getElementById('heroPlayerNick');
         if (heroPlayerNick) heroPlayerNick.textContent = displayName;
+        if (heroPlayerSubtitle) {
+            heroPlayerSubtitle.textContent = isLoggedIn
+                ? 'Vyber profil a vyraz na server.'
+                : 'Přihlas se přes Microsoft nebo spusť offline testování.';
+        }
         const heroAccountTypeBadge = document.getElementById('heroAccountTypeBadge');
         if (heroAccountTypeBadge) {
-            heroAccountTypeBadge.textContent = isMicrosoft ? 'Microsoft účet připojen' : 'Offline profil připraven';
+            heroAccountTypeBadge.textContent = !isLoggedIn
+                ? 'Nepřihlášen'
+                : (isMicrosoft ? 'Microsoft účet připojen' : 'Offline testování připraveno');
         }
         if (inputNick) {
-            inputNick.value = displayName;
-            inputNick.readOnly = isMicrosoft;
-            inputNick.disabled = isMicrosoft;
+            inputNick.value = isLoggedIn ? resolvedName : '';
+            inputNick.readOnly = isMicrosoft && isLoggedIn;
+            inputNick.disabled = isMicrosoft && isLoggedIn;
         }
 
         const nickLockBadge = document.getElementById('nickLockBadge');
         if (nickLockBadge) {
-            nickLockBadge.style.display = isMicrosoft ? 'inline-block' : 'none';
+            nickLockBadge.style.display = (isMicrosoft && isLoggedIn) ? 'inline-block' : 'none';
         }
 
         const panelMs = document.getElementById('panelMicrosoftSkin');
@@ -1811,14 +1843,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         const skinPathLabel = document.getElementById('offlineSkinPathLabel');
         const capePathLabel = document.getElementById('offlineCapePathLabel');
 
-        if (isMicrosoft) {
+        if (isMicrosoft && isLoggedIn) {
             authMicrosoftBtn?.classList.add('active');
             authOfflineBtn?.classList.remove('active');
             if (panelMs) panelMs.style.display = 'flex';
             if (panelOff) panelOff.style.display = 'none';
             loadMojangCapes();
         } else {
-            authOfflineBtn?.classList.add('active');
+            authOfflineBtn?.classList.toggle('active', normalizedType === 'offline' && isLoggedIn);
             authMicrosoftBtn?.classList.remove('active');
             if (panelMs) panelMs.style.display = 'none';
             if (panelOff) panelOff.style.display = 'flex';
@@ -1827,6 +1859,31 @@ document.addEventListener('DOMContentLoaded', async () => {
             const equippedBadge = document.getElementById('equippedCapeBadge');
             if (equippedBadge) equippedBadge.style.display = 'none';
             activeMojangCapeUrl = null;
+        }
+
+        // Hero unauthenticated vs authenticated visibility
+        if (heroAuthPromptCard) {
+            heroAuthPromptCard.style.display = isLoggedIn ? 'none' : 'flex';
+        }
+        if (heroSkinWrapper) {
+            heroSkinWrapper.style.display = isLoggedIn ? '' : 'none';
+        }
+        if (heroSkinCanvas3D) {
+            heroSkinCanvas3D.style.display = isLoggedIn ? '' : 'none';
+        }
+        if (heroSkinImg) {
+            if (!isLoggedIn) {
+                heroSkinImg.classList.add('is-hidden');
+                heroSkinImg.style.display = 'none';
+            } else {
+                heroSkinImg.style.display = '';
+            }
+        }
+        if (stageNickPill) {
+            stageNickPill.style.display = isLoggedIn ? '' : 'none';
+        }
+        if (!isLoggedIn) {
+            disposeSkinViewerSafely('hero');
         }
 
         // Labels for offline paths
@@ -1852,27 +1909,30 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Effective skin resolution
         const effectiveSkin = customSkin || currentConfig.customSkinPath || (isMicrosoft && currentConfig.microsoftAccount ? currentConfig.microsoftAccount.skinUrl : null);
-        const avatarUrl = (displayName.toLowerCase() === 'steve' || displayName.toLowerCase() === 'alex' || displayName === 'Hráč')
-            ? (isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png')
-            : `https://minotar.net/avatar/${encodeURIComponent(displayName)}/24.png`;
+        const defaultSkinAsset = isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png';
+        const avatarUrl = (!isLoggedIn || resolvedName.toLowerCase() === 'steve' || resolvedName.toLowerCase() === 'alex')
+            ? defaultSkinAsset
+            : `https://minotar.net/avatar/${encodeURIComponent(resolvedName)}/24.png`;
 
         if (greetingAvatar) greetingAvatar.src = avatarUrl;
-        if (skinCaption) skinCaption.textContent = `3D Náhled: ${displayName}`;
+        if (skinCaption) skinCaption.textContent = isLoggedIn ? `3D Náhled: ${resolvedName}` : '3D Náhled (Nepřihlášen)';
 
         const effectiveCape = getEffectiveCape();
 
         let skinSrc;
         if (effectiveSkin) {
             skinSrc = toAssetSafeUrl(effectiveSkin);
-        } else if (displayName.toLowerCase() === 'steve' || displayName.toLowerCase() === 'alex' || displayName === 'Hráč') {
-            skinSrc = isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png';
+        } else if (!isLoggedIn || resolvedName.toLowerCase() === 'steve' || resolvedName.toLowerCase() === 'alex') {
+            skinSrc = defaultSkinAsset;
         } else {
-            skinSrc = `https://minotar.net/skin/${encodeURIComponent(displayName)}`;
+            skinSrc = `https://minotar.net/skin/${encodeURIComponent(resolvedName)}`;
         }
 
         drawSkinToCanvas(skinSrc, isSlim);
         updateSkinViewer3D(skinSrc, effectiveCape, isSlim);
-        updateHeroSkinViewer3D(skinSrc, effectiveCape, isSlim);
+        if (isLoggedIn) {
+            updateHeroSkinViewer3D(skinSrc, effectiveCape, isSlim);
+        }
     }
 
     // ── Version Statuses & Interactivity ──────────────────────────────────
@@ -2047,7 +2107,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    function handleQuickJoinServer(srv) {
+    async function handleQuickJoinServer(srv) {
         if (isRunning) {
             showToast('Hra již běží. Před připojením k serveru nejprve ukonči běžící instanci.', 'error');
             return;
@@ -2057,14 +2117,153 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         const targetProfileId = resolveLaunchProfileId();
-        const targetProf = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
+        const targetProf = targetProfileId ? (currentConfig.profiles || []).find(p => p.id === targetProfileId) : null;
+        if (!targetProfileId || !targetProf) {
+            showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+            openCreateProfileModal();
+            return;
+        }
         if (isComingSoonProfile(targetProf)) {
             showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Vyber jiný profil pro připojení na server.', 'info');
             return;
         }
-        recordServerJoin(srv);
+        if (!isUserAuthenticated()) {
+            showToast('Nejprve se přihlas přes Microsoft nebo aktivuj offline testování.', 'info');
+            switchTab('play');
+            return;
+        }
         selectActiveProfile(targetProfileId);
+
+        const cleanSrv = String(srv || '').toLowerCase().trim();
+        if (cleanSrv.includes('mychalsmp')) {
+            try {
+                const scan = await window.api.checkWardenProbe(targetProfileId);
+                if (scan && !scan.clean) {
+                    currentIllegalMods = scan.illegalMods || [];
+                    showToast('Quick Play zablokován: V profilu jsou nepovolené módy pro MYCHAL SMP.', 'error');
+                    openWardenModal();
+                    return;
+                }
+            } catch (e) {
+                console.warn('[MOD CHECK] Warden check selhal při quick-joinu:', e);
+            }
+        }
+
+        recordServerJoin(srv);
         startLaunch(targetProfileId, srv);
+    }
+
+    function isMainMychalServer(s) {
+        const lowerIp = String(s?.ip || '').toLowerCase().trim();
+        return s?.id === 'mychalsmp' || lowerIp === 'mychalsmp.net' || lowerIp === 'mychalsmp.xyz';
+    }
+
+    function formatServerTitleHtml(name, server) {
+        const raw = String(name || '').trim();
+        if (isMainMychalServer(server) || raw.toUpperCase() === 'MYCHAL SMP') {
+            return '<span class="brand-mychal-blue">MYCHAL</span> <span class="brand-smp-white">SMP</span>';
+        }
+        return escapeHtml(raw);
+    }
+
+    const SERVER_HOVER_EXPAND_DELAY_MS = 480;
+    const SERVER_HOVER_COLLAPSE_DELAY_MS = 2200;
+    let activeMorphedServerKey = null;
+    let pendingHoverExpandKey = null;
+    let serverHoverExpandTimer = null;
+    let serverHoverCollapseTimer = null;
+
+    function buildTrackedTelemetryHtml(server, isPinging) {
+        const tel = liveServerTelemetry.get(getServerTelemetryKey(server));
+        let playersHtml = '<span class="stat-val">-- / --</span>';
+        let pingText = '-- ms';
+        let versionText = '---';
+
+        if (isPinging) {
+            playersHtml = '<span class="stat-val">Ověřuji…</span>';
+            pingText = '…';
+            versionText = '…';
+        } else if (tel && tel.online) {
+            playersHtml = `<span class="stat-val stat-green">${tel.playersOnline} / ${tel.playersMax}</span>`;
+            pingText = typeof tel.latency === 'number' ? `${tel.latency} ms` : '-- ms';
+            versionText = formatServerBannerVersion(tel.version);
+        } else if ((tel && tel.online === false) || server?.online === false) {
+            playersHtml = '<span class="stat-val stat-red">Offline</span>';
+        }
+
+        return `
+            <div class="banner-stat">
+                <span class="stat-lbl">HRÁČI</span>
+                ${playersHtml}
+            </div>
+            <div class="banner-stat">
+                <span class="stat-lbl">ODEZVA</span>
+                <span class="stat-val">${escapeHtml(pingText)}</span>
+            </div>
+            <div class="banner-stat">
+                <span class="stat-lbl">VERZE</span>
+                <span class="stat-val stat-blue">${escapeHtml(versionText)}</span>
+            </div>
+        `;
+    }
+
+    function patchTrackedCardTelemetry(key, isPinging = false) {
+        if (!trackedServersList || !key) return;
+        const card = trackedServersList.querySelector(`.tracked-server-item[data-server-key="${CSS.escape(key)}"]`);
+        if (!card) return;
+        const server = (currentConfig.servers || []).find(s => getServerTelemetryKey(s) === key);
+        if (!server) return;
+
+        const telRow = card.querySelector('.tracked-telemetry-row');
+        if (telRow) {
+            telRow.innerHTML = buildTrackedTelemetryHtml(server, isPinging);
+        }
+        const iconEl = card.querySelector('.item-server-icon');
+        if (iconEl && !isMainMychalServer(server) && server.icon) {
+            iconEl.src = server.icon;
+        }
+    }
+
+    function setTrackedServerExpanded(key) {
+        activeMorphedServerKey = key;
+        if (!trackedServersList) return;
+        trackedServersList.querySelectorAll('.tracked-server-item').forEach(el => {
+            el.classList.toggle('is-expanded', !!key && el.dataset.serverKey === key);
+        });
+    }
+
+    async function pingTrackedServerLive(server) {
+        if (!server || !server.ip || !window.api || !window.api.pingServer) return;
+        const key = getServerTelemetryKey(server);
+        const existing = liveServerTelemetry.get(key);
+        if (existing && (Date.now() - existing.checkedAt) < 4000) {
+            patchTrackedCardTelemetry(key, false);
+            return;
+        }
+
+        patchTrackedCardTelemetry(key, !existing);
+        try {
+            const res = await window.api.pingServer(server.ip, Number(server.port) || 25565);
+            storeServerTelemetry(server, res);
+            let changed = false;
+            if (res && res.online) {
+                if (server.online !== true || (res.favicon && server.icon !== res.favicon)) {
+                    server.online = true;
+                    if (res.favicon && !isMainMychalServer(server)) server.icon = res.favicon;
+                    changed = true;
+                }
+            } else if (server.online !== false) {
+                server.online = false;
+                changed = true;
+            }
+            patchTrackedCardTelemetry(key, false);
+            if (changed) {
+                try { await window.api.saveConfig({ servers: currentConfig.servers }); } catch (_) { }
+            }
+        } catch (_) {
+            storeServerTelemetry(server, null);
+            patchTrackedCardTelemetry(key, false);
+        }
     }
 
     function renderServerTracker() {
@@ -2072,7 +2271,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const servers = getSortedServers();
 
         trackedServersList.innerHTML = servers.map(s => {
-            const isMychal = s.id === 'mychalsmp' || s.ip === 'mychalsmp.net' || s.ip === 'mychalsmp.xyz';
+            const isMychal = isMainMychalServer(s);
+            const rawIp = String(s.ip || '').trim();
+            const port = Number(s.port) || 25565;
+            const joinAddr = (port !== 25565 && !rawIp.includes(':')) ? `${rawIp}:${port}` : rawIp;
+            const key = getServerTelemetryKey(s);
+            const isExpanded = activeMorphedServerKey === key;
             const iconSrc = isMychal ? 'assets/server-icon.png' : (s.icon || 'assets/server-icon.png');
             const offlineCross = (!isMychal && s.online === false)
                 ? '<span class="server-offline-cross-badge" title="Server neodpovídá / je offline"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></span>'
@@ -2088,31 +2292,49 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             const playMeta = `<span class="server-play-meta">• ${metaParts.join(' • ')}</span>`;
             return `
-                <div class="tracked-server-item">
-                    <div style="position: relative; flex-shrink: 0;">
-                        <img src="${escapeHtml(iconSrc)}" class="item-server-icon" onerror="this.src='assets/server-icon.png'">
-                        ${offlineCross}
-                    </div>
-                    <div class="item-info">
-                        <div class="item-name-row">
-                            <span class="item-name">${escapeHtml(s.name)}</span>
-                            ${!isMychal ? `<button class="btn-del-server" data-server-id="${escapeHtml(s.id)}" title="Odebrat server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>` : ''}
+                <div class="tracked-server-item ${isExpanded ? 'is-expanded' : ''}" data-server-key="${escapeHtml(key)}">
+                    <div class="tracked-server-main">
+                        <div style="position: relative; flex-shrink: 0;">
+                            <img src="${escapeHtml(iconSrc)}" class="item-server-icon" onerror="this.src='assets/server-icon.png'">
+                            ${offlineCross}
                         </div>
-                        <div class="item-ip">${escapeHtml(s.ip)} ${playMeta}</div>
+                        <div class="item-info">
+                            <div class="item-name-row">
+                                <span class="item-name">${formatServerTitleHtml(s.name, s)}</span>
+                                ${!isMychal ? `<button class="btn-del-server" data-server-id="${escapeHtml(s.id)}" title="Odebrat server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>` : ''}
+                            </div>
+                            <div class="item-ip">${escapeHtml(joinAddr)} ${playMeta}</div>
+                        </div>
+                        <div class="tracked-server-actions">
+                            <button class="btn-quick-join" data-server="${escapeHtml(joinAddr)}" title="Připojit se">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                                <span>Hrát</span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="tracked-server-actions">
-                        <button class="btn-quick-join" data-server="${escapeHtml(s.ip)}" title="Připojit se">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                            <span>Hrát</span>
-                        </button>
+                    <div class="tracked-server-morph-drawer">
+                        <div class="tracked-server-morph-inner">
+                            <div class="tracked-telemetry-row">
+                                ${buildTrackedTelemetryHtml(s, false)}
+                            </div>
+                            <button type="button" class="mc-btn mc-btn-quickplay btn-morph-join" data-server="${escapeHtml(joinAddr)}">
+                                <span>
+                                    <svg class="ui-icon-svg ui-icon-svg--sm btn-quickplay-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                                    PŘIPOJIT SE
+                                </span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             `;
         }).join('');
 
-        // Bind quick join buttons
-        trackedServersList.querySelectorAll('.btn-quick-join').forEach(btn => {
-            btn.addEventListener('click', () => handleQuickJoinServer(btn.dataset.server));
+        // Bind quick join & morphed join buttons
+        trackedServersList.querySelectorAll('.btn-quick-join, .btn-morph-join').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                handleQuickJoinServer(btn.dataset.server);
+            });
         });
 
         // Bind delete buttons
@@ -2121,6 +2343,58 @@ document.addEventListener('DOMContentLoaded', async () => {
                 e.stopPropagation();
                 const sid = btn.dataset.serverId;
                 deleteServer(sid);
+            });
+        });
+
+        // Bind intentional hover-dwell morph & live ping
+        trackedServersList.querySelectorAll('.tracked-server-item').forEach(itemEl => {
+            const key = itemEl.dataset.serverKey;
+            const serverObj = servers.find(s => getServerTelemetryKey(s) === key);
+
+            itemEl.addEventListener('pointerenter', () => {
+                if (serverHoverCollapseTimer) {
+                    clearTimeout(serverHoverCollapseTimer);
+                    serverHoverCollapseTimer = null;
+                }
+                const activePid = resolveLaunchProfileId();
+                const targetProf = activePid ? (currentConfig.profiles || []).find(p => p.id === activePid) : null;
+                if (targetProf && !isRunning && !isLaunching && !isComingSoonProfile(targetProf) && typeof prewarmLaunchEnvironment === 'function') {
+                    prewarmLaunchEnvironment(activePid);
+                }
+
+                if (activeMorphedServerKey === key) {
+                    pingTrackedServerLive(serverObj);
+                    return;
+                }
+
+                if (serverHoverExpandTimer) {
+                    clearTimeout(serverHoverExpandTimer);
+                    serverHoverExpandTimer = null;
+                }
+                pendingHoverExpandKey = key;
+                serverHoverExpandTimer = setTimeout(() => {
+                    serverHoverExpandTimer = null;
+                    pendingHoverExpandKey = null;
+                    setTrackedServerExpanded(key);
+                    pingTrackedServerLive(serverObj);
+                }, SERVER_HOVER_EXPAND_DELAY_MS);
+            });
+
+            itemEl.addEventListener('pointerleave', () => {
+                if (pendingHoverExpandKey === key && serverHoverExpandTimer) {
+                    clearTimeout(serverHoverExpandTimer);
+                    serverHoverExpandTimer = null;
+                    pendingHoverExpandKey = null;
+                }
+                if (activeMorphedServerKey === key) {
+                    if (serverHoverCollapseTimer) clearTimeout(serverHoverCollapseTimer);
+                    serverHoverCollapseTimer = setTimeout(() => {
+                        serverHoverCollapseTimer = null;
+                        if (activeMorphedServerKey === key) {
+                            setTrackedServerExpanded(null);
+                        }
+                    }, SERVER_HOVER_COLLAPSE_DELAY_MS);
+                }
             });
         });
     }
@@ -2171,7 +2445,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     </div>
                     <div class="server-arch-info">
                         <div class="server-arch-head">
-                            <span class="server-full-name">${escapeHtml(s.name)}</span>
+                            <span class="server-full-name">${formatServerTitleHtml(s.name, s)}</span>
                             ${isOfficial ? '<span class="server-official-kicker">Oficiální</span>' : ''}
                         </div>
                         <div class="server-spec-bar">
@@ -2520,7 +2794,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function checkWardenProbe() {
         const banner = document.getElementById('wardenBlockedAlert');
         const countText = document.getElementById('wardenBlockedCountText');
-        const btnQuick = document.getElementById('btnQuickPlayMychal');
+
+        const profiles = currentConfig.profiles || [];
+        if (profiles.length === 0 || !currentConfig.activeProfileId) {
+            currentIllegalMods = [];
+            if (banner) banner.style.display = 'none';
+            return;
+        }
 
         try {
             const scan = await window.api.checkWardenProbe(currentConfig.activeProfileId);
@@ -2530,17 +2810,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (countText) {
                     countText.textContent = `${scan.blockedCount} nepovolených módů v profilu`;
                 }
-                if (btnQuick) {
-                    btnQuick.classList.add('mc-btn-blocked');
-                    btnQuick.title = 'Quick Play zablokován: Nalezeny nepovolené módy.';
-                }
             } else {
                 currentIllegalMods = [];
                 if (banner) banner.style.display = 'none';
-                if (btnQuick) {
-                    btnQuick.classList.remove('mc-btn-blocked');
-                    btnQuick.title = 'Rychlé připojení na MYCHAL SMP';
-                }
             }
         } catch (e) {
             console.error('[MOD CHECK] Kontrola selhala:', e);
@@ -2616,6 +2888,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             appendLog('[PROFIL] Spouštím hru bez připojení k serveru MYCHAL SMP (módy povoleny pro singleplayer a jiné servery)...');
             showToast('Spouštím hru bez připojení k SMP – módy povoleny.', 'info');
             const targetProfileId = resolveLaunchProfileId(currentConfig.activeProfileId);
+            if (!targetProfileId) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                openCreateProfileModal();
+                return;
+            }
             startLaunch(targetProfileId, null);
         });
     }
@@ -2640,43 +2917,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // ── Quick Play MYCHAL SMP Banner ────────────────────────────────────────
-    if (btnQuickPlayMychal) {
-        btnQuickPlayMychal.addEventListener('pointerenter', () => {
-            const targetProf = (currentConfig.profiles || []).find(p => p.id === resolveLaunchProfileId());
-            if (!isRunning && !isLaunching && !isComingSoonProfile(targetProf) && typeof prewarmLaunchEnvironment === 'function') {
-                prewarmLaunchEnvironment();
-            }
-        }, { passive: true });
-
-        btnQuickPlayMychal.addEventListener('click', async () => {
-            if (isRunning) {
-                showToast('Hra již běží. Před připojením k serveru nejprve ukonči běžící instanci.', 'error');
-                return;
-            }
-            if (isLaunching) {
-                showToast('Probíhá spouštění nebo stahování verze. Počkej prosím na dokončení.', 'warning');
-                return;
-            }
-            const targetProfileId = resolveLaunchProfileId();
-            const targetProf = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
-            if (isComingSoonProfile(targetProf)) {
-                showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Vyber jiný profil pro spuštění hry.', 'info');
-                return;
-            }
-            selectActiveProfile(targetProfileId);
-
-            const scan = await window.api.checkWardenProbe(targetProfileId);
-            if (scan && !scan.clean) {
-                currentIllegalMods = scan.illegalMods || [];
-                showToast('Quick Play zablokován: V profilu jsou nepovolené módy pro MYCHAL SMP.', 'error');
-                openWardenModal();
-                return;
-            }
-            recordServerJoin('mychalsmp.net');
-            startLaunch(targetProfileId, 'mychalsmp.net');
-        });
-    }
+    // ── Quick Play MYCHAL SMP handled via tracked server cards & handleQuickJoinServer ──
 
     // ── GitHub Auto-Update Service ──────────────────────────────────────────
     let pendingUpdateData = null;
@@ -3075,7 +3316,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function resolveLaunchProfileId(preferredId) {
         const profiles = currentConfig.profiles || [];
-        if (profiles.length === 0) return 'minecraft-26.3';
+        if (profiles.length === 0) return null;
 
         if (preferredId) {
             const foundPref = profiles.find(p => p.id === preferredId);
@@ -3371,27 +3612,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function syncPrimaryActionButtonsForProfile(profile) {
         const isComingSoon = isComingSoonProfile(profile);
-        if (btnQuickPlayMychal && !isRunning && !isLaunching) {
-            if (!btnQuickPlayMychal.dataset.defaultHtml) {
-                btnQuickPlayMychal.dataset.defaultHtml = btnQuickPlayMychal.innerHTML;
-            }
-            if (isComingSoon) {
-                btnQuickPlayMychal.disabled = true;
-                btnQuickPlayMychal.classList.add('mc-btn-disabled', 'is-coming-soon-btn');
-                btnQuickPlayMychal.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> COMING SOON (26.4)</span>';
-                btnQuickPlayMychal.title = 'Minecraft 26.4 ještě nevyšel (Coming Soon). Vyber jiný profil pro spuštění hry.';
-            } else {
-                btnQuickPlayMychal.disabled = false;
-                btnQuickPlayMychal.classList.remove('mc-btn-disabled', 'is-coming-soon-btn');
-                if (btnQuickPlayMychal.dataset.defaultHtml) {
-                    btnQuickPlayMychal.innerHTML = btnQuickPlayMychal.dataset.defaultHtml;
-                }
-                const loaderTag = (profile && profile.loader && profile.loader !== 'vanilla') ? ` • ${profile.loader}` : '';
-                btnQuickPlayMychal.title = profile
-                    ? `Rychlé připojení na MYCHAL SMP (${profile.name}${loaderTag})`
-                    : 'Rychlé připojení na MYCHAL SMP';
-            }
-        }
         if (sidebarPlayBtn && !isRunning && !isLaunching) {
             if (isComingSoon) {
                 sidebarPlayBtn.disabled = true;
@@ -3584,14 +3804,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         const activeId = resolveLaunchProfileId();
         currentConfig.activeProfileId = activeId;
 
-        const activeProfile = profiles.find(p => p.id === activeId);
+        const activeProfile = activeId ? profiles.find(p => p.id === activeId) : null;
         const heroActiveProfileEl = document.getElementById('heroActiveProfileName');
-        if (heroActiveProfileEl && activeProfile) {
-            heroActiveProfileEl.textContent = formatHeroProfileName(activeProfile);
+        if (heroActiveProfileEl) {
+            heroActiveProfileEl.textContent = activeProfile ? formatHeroProfileName(activeProfile) : 'Žádný profil';
         }
         syncPrimaryActionButtonsForProfile(activeProfile);
-        if (sideConsoleStatus && activeProfile && !isRunning && !isLaunching) {
-            if (isComingSoonProfile(activeProfile)) {
+        if (sideConsoleStatus && !isRunning && !isLaunching) {
+            if (!activeProfile) {
+                sideConsoleStatus.textContent = 'Nejprve vytvoř nebo importuj profil.';
+            } else if (isComingSoonProfile(activeProfile)) {
                 sideConsoleStatus.textContent = `Minecraft ${activeProfile.version} ještě nevyšel (Coming Soon).`;
             } else {
                 const activeInst = Array.isArray(installedVersions) && installedVersions.includes(activeProfile.version);
@@ -3601,7 +3823,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        updateHeroKeyart(activeProfile ? activeProfile.version : currentConfig.version);
+        updateHeroKeyart(activeProfile ? activeProfile.version : (currentConfig.version || '26.4'));
 
         const totalSec = profiles.reduce((acc, p) => acc + (p.playtimeSeconds || 0), 0);
         const heroPlaytimeEl = document.getElementById('heroTotalPlaytimeVal');
@@ -3609,16 +3831,63 @@ document.addEventListener('DOMContentLoaded', async () => {
             heroPlaytimeEl.textContent = totalSec >= 60 ? formatPlaytime(totalSec) : 'Zatím nehráno';
         }
 
-        const hasAnyPlayed = profiles.some(p => p.lastPlayed);
-        const headingTitle = document.getElementById('profilesSectionTitle');
-        const headingIcon = document.getElementById('profilesSectionIcon');
-        if (headingTitle) {
-            headingTitle.textContent = hasAnyPlayed ? 'Naposledy hrané profily' : 'Dostupné herní profily';
-        }
-        if (headingIcon) {
-            headingIcon.innerHTML = hasAnyPlayed
-                ? '<svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>'
-                : '<svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"></rect><line x1="6" y1="12" x2="10" y2="12"></line><line x1="8" y1="10" x2="8" y2="14"></line><line x1="15" y1="11" x2="15.01" y2="11"></line><line x1="18" y1="13" x2="18.01" y2="13"></line></svg>';
+        if (profiles.length === 0) {
+            const buildEmptyStateHtml = (useIds) => `
+                <div class="profiles-empty-state">
+                    <div class="profiles-empty-icon" aria-hidden="true">
+                        <svg class="ui-icon-svg ui-icon-svg--xl ui-icon-svg--blue" viewBox="0 0 24 24">
+                            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                            <polyline points="2 17 12 22 22 17"></polyline>
+                            <polyline points="2 12 12 17 22 12"></polyline>
+                        </svg>
+                    </div>
+                    <h3 class="profiles-empty-title">Zatím nemáš žádný profil</h3>
+                    <p class="profiles-empty-desc">Vytvoř si první profil nebo importuj existující instalaci.</p>
+                    <div class="profiles-empty-actions">
+                        <button type="button" class="mc-btn mc-btn-primary" ${useIds ? 'id="btnEmptyCreateProfile"' : 'data-empty-action="create"'}>
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                <line x1="12" y1="5" x2="12" y2="19"></line>
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                            </svg>
+                            <span>Vytvořit profil</span>
+                        </button>
+                        <button type="button" class="mc-btn mc-btn-secondary" ${useIds ? 'id="btnEmptyImportProfile"' : 'data-empty-action="import"'}>
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="7 10 12 15 17 10"></polyline>
+                                <line x1="12" y1="15" x2="12" y2="3"></line>
+                            </svg>
+                            <span>Importovat profil</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            if (list) {
+                list.innerHTML = buildEmptyStateHtml(true);
+                const btnEmptyCreate = document.getElementById('btnEmptyCreateProfile');
+                if (btnEmptyCreate) {
+                    btnEmptyCreate.addEventListener('click', () => {
+                        if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                    });
+                }
+                const btnEmptyImport = document.getElementById('btnEmptyImportProfile');
+                if (btnEmptyImport) {
+                    btnEmptyImport.addEventListener('click', () => {
+                        if (typeof openImportProfileModal === 'function') openImportProfileModal();
+                    });
+                }
+            }
+            if (tabList) {
+                tabList.innerHTML = buildEmptyStateHtml(false);
+                tabList.querySelector('[data-empty-action="create"]')?.addEventListener('click', () => {
+                    if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                });
+                tabList.querySelector('[data-empty-action="import"]')?.addEventListener('click', () => {
+                    if (typeof openImportProfileModal === 'function') openImportProfileModal();
+                });
+            }
+            return;
         }
 
         const sortedProfiles = getSortedProfiles();
@@ -4013,6 +4282,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (hoverPreloadTimer) clearTimeout(hoverPreloadTimer);
         hoverPreloadTimer = setTimeout(() => {
             const targetPid = profileId || resolveLaunchProfileId();
+            if (!targetPid) return;
             if (targetPid === lastHoverPreloadedPid) return;
             lastHoverPreloadedPid = targetPid;
             if (window.api && window.api.preloadLaunchEnvironment) {
@@ -4036,7 +4306,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
             const targetProfileId = resolveLaunchProfileId();
-            const targetProf = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
+            const targetProf = targetProfileId ? (currentConfig.profiles || []).find(p => p.id === targetProfileId) : null;
+            if (!targetProfileId || !targetProf) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                return;
+            }
             if (isComingSoonProfile(targetProf)) {
                 showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.', 'info');
                 return;
@@ -4045,9 +4320,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             startLaunch(targetProfileId, null);
         });
         sidebarPlayBtn.addEventListener('pointerenter', () => {
-            const targetProf = (currentConfig.profiles || []).find(p => p.id === resolveLaunchProfileId());
-            if (!isRunning && !isLaunching && !isComingSoonProfile(targetProf)) {
-                prewarmLaunchEnvironment();
+            const targetPid = resolveLaunchProfileId();
+            const targetProf = targetPid ? (currentConfig.profiles || []).find(p => p.id === targetPid) : null;
+            if (targetProf && !isRunning && !isLaunching && !isComingSoonProfile(targetProf)) {
+                prewarmLaunchEnvironment(targetPid);
             }
         }, { passive: true });
     }
@@ -4057,8 +4333,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         btn.addEventListener('pointerenter', () => {
             if (btn.disabled || isRunning || isLaunching) return;
             const ver = btn.dataset.version;
-            const pid = currentConfig.activeProfileId || `minecraft-${ver}`;
-            prewarmLaunchEnvironment(pid);
+            const profiles = currentConfig.profiles || [];
+            if (profiles.length === 0) return;
+            const matched = profiles.find(p => p.id === currentConfig.activeProfileId && p.version === ver) || profiles.find(p => p.version === ver);
+            const pid = matched ? matched.id : resolveLaunchProfileId();
+            if (pid) prewarmLaunchEnvironment(pid);
         }, { passive: true });
         btn.addEventListener('click', async () => {
             if (btn.disabled) return;
@@ -4072,11 +4351,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             const ver = btn.dataset.version;
             const profiles = currentConfig.profiles || [];
+            if (profiles.length === 0) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                return;
+            }
             let matchedProfile = profiles.find(p => p.id === currentConfig.activeProfileId && p.version === ver);
             if (!matchedProfile) {
                 matchedProfile = profiles.find(p => p.version === ver);
             }
-            const pid = matchedProfile ? matchedProfile.id : (currentConfig.activeProfileId || `minecraft-${ver}`);
+            const pid = matchedProfile ? matchedProfile.id : resolveLaunchProfileId();
+            if (!pid) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                return;
+            }
             selectActiveProfile(pid);
             appendLog(`[PROFIL] Spouštím verzi ${ver}...`);
             refreshVersionStatuses();
@@ -4212,10 +4501,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
 
-        const targetPid = profileId || currentConfig.activeProfileId || 'minecraft-26.3';
-        const targetProf = (currentConfig.profiles || []).find(x => x.id === targetPid);
-        if (isComingSoonProfile(targetProf) || (!targetProf && isComingSoonVersion(currentConfig.version))) {
+        const profiles = currentConfig.profiles || [];
+        if (profiles.length === 0) {
+            showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+            if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+            return;
+        }
+
+        const targetPid = profileId || resolveLaunchProfileId();
+        const targetProf = targetPid ? profiles.find(x => x.id === targetPid) : null;
+        if (!targetPid || !targetProf) {
+            showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+            if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+            return;
+        }
+        if (isComingSoonProfile(targetProf)) {
             showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.', 'info');
+            return;
+        }
+        if (!isUserAuthenticated()) {
+            showToast('Nejprve se přihlas přes Microsoft nebo aktivuj offline testování.', 'info');
+            switchTab('play');
             return;
         }
 
@@ -4620,15 +4926,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             btn.classList.remove('mc-btn-red', 'mc-btn-green', 'is-coming-soon-btn', 'mc-btn-disabled');
             btn.classList.add('mc-btn-primary');
         });
-        const activeP = (currentConfig.profiles || []).find(x => x.id === (currentConfig.activeProfileId || 'minecraft-26.3'));
+        const activeP = currentConfig.activeProfileId
+            ? (currentConfig.profiles || []).find(x => x.id === currentConfig.activeProfileId)
+            : null;
         syncPrimaryActionButtonsForProfile(activeP);
         const activeInst = activeP && !isComingSoonProfile(activeP) && Array.isArray(installedVersions) && installedVersions.includes(activeP.version);
         if (sideConsoleStatus) {
-            sideConsoleStatus.textContent = (activeP && isComingSoonProfile(activeP))
-                ? `Minecraft ${activeP.version} ještě nevyšel (Coming Soon).`
-                : (activeInst
-                    ? 'Klient je připraven ke spuštění.'
-                    : `Verze ${activeP ? activeP.version : ''} není nainstalována.`);
+            if (!activeP) {
+                sideConsoleStatus.textContent = 'Nejprve vytvoř nebo importuj profil.';
+            } else {
+                sideConsoleStatus.textContent = isComingSoonProfile(activeP)
+                    ? `Minecraft ${activeP.version} ještě nevyšel (Coming Soon).`
+                    : (activeInst
+                        ? 'Klient je připraven ke spuštění.'
+                        : `Verze ${activeP.version} není nainstalována.`);
+            }
         }
         document.querySelectorAll('.v-card-progress').forEach(p => p.style.display = 'none');
         refreshVersionStatuses();
@@ -4698,9 +5010,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (profiles.length === 0) {
             selectedModsProfileId = null;
             syncModFilterToProfile(null);
-            select.innerHTML = '<option value="" disabled selected>Žádný dostupný profil pro Modrinth</option>';
+            select.innerHTML = '<option value="" disabled selected>Žádný profil — nejprve vytvoř nebo importuj profil</option>';
+            select.disabled = true;
             return;
         }
+        select.disabled = false;
 
         if (!selectedModsProfileId || !profiles.some(p => p.id === selectedModsProfileId)) {
             const activeCandidate = profiles.find(p => p.id === currentConfig.activeProfileId);
@@ -4731,9 +5045,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (btnOpenSelectedProfileModsFolder) {
         btnOpenSelectedProfileModsFolder.addEventListener('click', async () => {
             const profId = selectedModsProfileId || currentConfig.activeProfileId;
-            if (profId) {
-                await window.api.openProfileFolder(profId, 'mods');
+            if (!profId) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                return;
             }
+            await window.api.openProfileFolder(profId, 'mods');
         });
     }
 
@@ -4989,7 +5306,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             updateSlidingIndicator('.mods-topbar-switch', '#modsSwitchIndicator');
             updateSlidingIndicator('.catalog-subtabs', '#catalogTabIndicator');
             updateSlidingIndicator('.installed-type-tabs', '#installedTabIndicator');
-            updateSlidingIndicator('.keybind-view-toggle', '#keybindTabIndicator');
         });
     }
 
@@ -5046,7 +5362,35 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const profId = profileId || selectedModsProfileId || currentConfig.activeProfileId;
         if (!profId) {
-            listEl.innerHTML = `<div class="empty-mods-state"><p>Není vybrán žádný profil.</p></div>`;
+            currentProfileModsList = [];
+            currentProfileResourcePacksList = [];
+            currentProfileShadersList = [];
+            if (countEl) countEl.textContent = '0';
+            const subModsCount = document.getElementById('installedModsCountSub');
+            if (subModsCount) subModsCount.textContent = '0';
+            const rpCountEl = document.getElementById('installedRpCount');
+            if (rpCountEl) rpCountEl.textContent = '0';
+            const shCountEl = document.getElementById('installedShaderCount');
+            if (shCountEl) shCountEl.textContent = '0';
+            const mpCountEl = document.getElementById('installedModpackCount');
+            if (mpCountEl) mpCountEl.textContent = '0';
+            if (summaryEl) summaryEl.textContent = 'Žádný profil';
+            const modCollisionBanner = document.getElementById('modCollisionBanner');
+            if (modCollisionBanner) modCollisionBanner.style.display = 'none';
+            listEl.innerHTML = `
+                <div class="empty-mods-state">
+                    <div class="empty-mods-title">Zatím nemáš žádný profil</div>
+                    <p class="empty-mods-desc">Nejprve vytvoř nebo importuj profil, nebo si nainstaluj celý modpack z katalogu Modrinth.</p>
+                    <div class="empty-mods-actions">
+                        <button type="button" class="mc-btn mc-btn-primary" id="btnEmptyModsCreateProfile">
+                            <span>Vytvořit profil</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+            document.getElementById('btnEmptyModsCreateProfile')?.addEventListener('click', () => {
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+            });
             return;
         }
 
@@ -6507,9 +6851,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
             const targetProfileId = selectedModsProfileId || currentConfig.activeProfileId;
-            const targetProfile = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
-            const profileLoader = targetProfile?.loader || 'vanilla';
-            const profileVersion = targetProfile?.version || currentModFilter.version || '26.3';
+            const targetProfile = targetProfileId ? (currentConfig.profiles || []).find(p => p.id === targetProfileId) : null;
+            if (!targetProfileId || !targetProfile) {
+                showToast('Pro stažení módu nebo balíčku nejprve vytvoř nebo importuj profil.', 'info');
+                if (typeof openCreateProfileModal === 'function') openCreateProfileModal();
+                return;
+            }
+            const profileLoader = targetProfile.loader || 'vanilla';
+            const profileVersion = targetProfile.version || currentModFilter.version || '26.4';
 
             if (isComingSoonProfile(targetProfile) || isComingSoonVersion(profileVersion)) {
                 showToast('Tento profil je označen jako Coming Soon a není dostupný.', 'info');
@@ -6979,7 +7328,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const targetEl = sample.target instanceof Element ? sample.target : null;
 
             // 1. Zvláštní chování pro tlačítka "Hrát" a postavičku (organický jemný náklon hlavy)
-            const playBtn = targetEl?.closest?.('.btn-launch-profile, #sidebarPlayBtn, #btnQuickPlayMychal, .btn-install-v');
+            const playBtn = targetEl?.closest?.('.btn-launch-profile, #sidebarPlayBtn, .btn-quick-join, .btn-morph-join, .btn-install-v');
             const heroCanvas = targetEl?.closest?.('#heroSkinWrapper, #heroSkinCanvas3D, #stageNickPill');
 
             if (playBtn) {
@@ -7023,7 +7372,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Okamžitá reakce na najetí myši na tlačítko Hrát nebo postavičku i bez pohybu myši (jemné, decentní)
         document.addEventListener('pointerover', (e) => {
-            const playBtn = e.target?.closest?.('.btn-launch-profile, #sidebarPlayBtn, #btnQuickPlayMychal, .btn-install-v');
+            const playBtn = e.target?.closest?.('.btn-launch-profile, #sidebarPlayBtn, .btn-quick-join, .btn-morph-join, .btn-install-v');
             if (playBtn) {
                 refreshCanvasMetrics(false);
                 if (cachedCanvasRect) {
@@ -7037,7 +7386,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }, { passive: true });
 
         document.addEventListener('pointerout', (e) => {
-            if (e.target?.closest?.('.btn-launch-profile, #sidebarPlayBtn, #btnQuickPlayMychal, .btn-install-v, #heroSkinWrapper, #heroSkinCanvas3D, #stageNickPill')) {
+            if (e.target?.closest?.('.btn-launch-profile, #sidebarPlayBtn, .btn-quick-join, .btn-morph-join, .btn-install-v, #heroSkinWrapper, #heroSkinCanvas3D, #stageNickPill')) {
                 targetHeroCuriosityTilt = 0;
             }
         }, { passive: true });
@@ -7955,7 +8304,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function initHeroSkinViewer3D(force = false) {
         let canvas = document.getElementById('heroSkinCanvas3D');
         if (!canvas || !window.skinview3d) return;
-        if (!isTabPaneVisible('play')) {
+        if (!isTabPaneVisible('play') || !isUserAuthenticated()) {
             disposeSkinViewerSafely('hero');
             return;
         }
@@ -8065,10 +8414,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const isMicrosoft = currentConfig.authType === 'microsoft';
                     const effectiveSkin = currentConfig.customSkinPath || (isMicrosoft && currentConfig.microsoftAccount ? currentConfig.microsoftAccount.skinUrl : null);
                     const msName = currentConfig.microsoftAccount?.name || currentConfig.microsoftAccount?.username;
-                    const name = (isMicrosoft ? msName : currentConfig.username) || 'Hráč';
+                    const name = String((isMicrosoft ? msName : (currentConfig.offlineUsername || currentConfig.username)) || '').trim();
                     if (effectiveSkin) {
                         skinSrc = toAssetSafeUrl(effectiveSkin);
-                    } else if (name.toLowerCase() === 'steve' || name.toLowerCase() === 'alex' || name === 'Hráč') {
+                    } else if (!name || name.toLowerCase() === 'steve' || name.toLowerCase() === 'alex') {
                         skinSrc = isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png';
                     } else {
                         skinSrc = `https://minotar.net/skin/${encodeURIComponent(name)}`;
@@ -8114,6 +8463,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (skinUrl) latestViewerSkinState.skinUrl = skinUrl;
         if (capeUrl !== undefined) latestViewerSkinState.capeUrl = capeUrl;
         latestViewerSkinState.isSlim = !!isSlim;
+
+        if (!isUserAuthenticated()) {
+            disposeSkinViewerSafely('hero');
+            return;
+        }
 
         if (!isTabPaneVisible('play')) {
             heroSkinNeedsSync = true;
@@ -8293,19 +8647,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         const effectiveCape = getEffectiveCape();
         const isSlim = currentConfig.customSkinVariant === 'slim';
         const msName = currentConfig.microsoftAccount?.name || currentConfig.microsoftAccount?.username;
-        const name = (isMicrosoft ? msName : currentConfig.username) || 'Hráč';
+        const name = isUserAuthenticated()
+            ? String((isMicrosoft ? msName : (currentConfig.offlineUsername || currentConfig.username)) || '').trim()
+            : '';
 
         let skinSrc;
         if (effectiveSkin) {
             skinSrc = toAssetSafeUrl(effectiveSkin);
-        } else if (name.toLowerCase() === 'steve' || name.toLowerCase() === 'alex' || name === 'Hráč') {
+        } else if (!name || name.toLowerCase() === 'steve' || name.toLowerCase() === 'alex') {
             skinSrc = isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png';
         } else {
             skinSrc = `https://minotar.net/skin/${encodeURIComponent(name)}`;
         }
 
         updateSkinViewer3D(skinSrc, effectiveCape, isSlim);
-        updateHeroSkinViewer3D(skinSrc, effectiveCape, isSlim);
+        if (isUserAuthenticated()) {
+            updateHeroSkinViewer3D(skinSrc, effectiveCape, isSlim);
+        }
         drawSkinToCanvas(skinSrc, isSlim);
         if (isMicrosoft) {
             loadMojangCapes();
@@ -8655,22 +9013,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (inputNick) {
         inputNick.addEventListener('input', (e) => {
             clearTimeout(nickDebounce);
-            const val = e.target.value.trim() || 'Hráč';
-            // Save immediately in config for offline players
-            if (currentConfig.authType !== 'microsoft') {
+            const val = e.target.value.trim();
+            if (currentConfig.authType !== 'microsoft' && val) {
                 currentConfig.offlineUsername = val;
-                currentConfig.username = val;
+                if (currentConfig.authType === 'offline') {
+                    currentConfig.username = val;
+                }
             }
             nickDebounce = setTimeout(() => {
-                if (skinCaption) skinCaption.textContent = `3D Náhled: ${val}`;
+                if (skinCaption) skinCaption.textContent = val ? `3D Náhled: ${val}` : '3D Náhled';
                 if (!currentConfig.customSkinPath && currentConfig.authType !== 'microsoft') {
                     const isSlim = currentConfig.customSkinVariant === 'slim';
-                    const skinToDraw = (val.toLowerCase() === 'steve' || val.toLowerCase() === 'alex' || val === 'Hráč')
+                    const skinToDraw = (!val || val.toLowerCase() === 'steve' || val.toLowerCase() === 'alex')
                         ? (isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png')
                         : `https://minotar.net/skin/${encodeURIComponent(val)}`;
                     drawSkinToCanvas(skinToDraw, isSlim);
                     updateSkinViewer3D(skinToDraw, getEffectiveCape(), isSlim);
-                    updateHeroSkinViewer3D(skinToDraw, getEffectiveCape(), isSlim);
+                    if (isUserAuthenticated()) {
+                        updateHeroSkinViewer3D(skinToDraw, getEffectiveCape(), isSlim);
+                    }
                 }
             }, 300);
         });
@@ -8836,7 +9197,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     : picked.filePath;
                 currentConfig.customSkinPath = savedPath;
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                updateUserUI(currentConfig.username, 'offline', picked.dataUrl || savedPath);
+                updateUserUI(currentConfig.username, currentConfig.authType || 'none', picked.dataUrl || savedPath);
                 showToast('Skin byl uložen.', 'success');
                 appendLog(`[SKIN] Vlastní offline skin nastaven: ${savedPath}`);
             } catch (err) {
@@ -8898,7 +9259,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         variant: currentConfig.customSkinVariant || 'classic'
                     });
                     if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                    updateUserUI(currentConfig.username, currentConfig.authType || 'offline', res.dataUrl || savedPath);
+                    updateUserUI(currentConfig.username, currentConfig.authType || 'none', res.dataUrl || savedPath);
                     showToast('Skin byl nahrán.', 'success');
                     appendLog(`[SKIN] Skin úspěšně nahrán přes Drag & Drop: ${file.name}`);
                 } else {
@@ -8930,7 +9291,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     : picked.filePath;
                 currentConfig.customCapePath = savedCape;
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                updateUserUI(currentConfig.username, 'offline', currentConfig.customSkinPath);
+                updateUserUI(currentConfig.username, currentConfig.authType || 'none', currentConfig.customSkinPath);
                 loadOfflinePresetCapes();
                 showToast('Plášť byl uložen.', 'success');
                 appendLog(`[CAPE] Vlastní offline plášť nastaven: ${savedCape}`);
@@ -8946,22 +9307,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         btnRemoveOfflineCape.addEventListener('click', async () => {
             currentConfig.customCapePath = null;
             await window.api.saveOfflineSkin({ capePath: null });
-            updateUserUI(currentConfig.username, 'offline', currentConfig.customSkinPath);
+            updateUserUI(currentConfig.username, currentConfig.authType || 'none', currentConfig.customSkinPath);
             loadOfflinePresetCapes();
             showToast('Offline plášť byl odebrán.', 'info');
         });
     }
 
-    // Offline / Warez: Save character nick & config
+    // Offline Testing: Save character nick & activate offline test session
     if (btnSaveCharacter) {
         btnSaveCharacter.addEventListener('click', async () => {
-            const nick = inputNick.value.trim() || 'Hráč';
+            let nick = inputNick ? inputNick.value.trim() : '';
+            if (!nick) {
+                nick = generateRandomOfflineNick();
+                if (inputNick) inputNick.value = nick;
+            }
             // Pokud hráč zadá nick svého přihlášeného Microsoft účtu, automaticky přepneme na Microsoft
             const msName = currentConfig.microsoftAccount?.name || currentConfig.microsoftAccount?.username;
             if (msName && nick.toLowerCase() === msName.toLowerCase()) {
                 currentConfig.authType = 'microsoft';
+                currentConfig.accountType = 'microsoft';
                 currentConfig.username = msName;
-                await window.api.saveConfig({ authType: 'microsoft', username: msName });
+                await window.api.saveConfig({ authType: 'microsoft', accountType: 'microsoft', username: msName });
                 updateUserUI(msName, 'microsoft', currentConfig.microsoftAccount.skinUrl);
                 temporaryButtonText(btnSaveCharacter, '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>');
                 showToast(`Nick "${msName}" patří tvému oficiálnímu účtu. Přepnuto na Microsoft přihlášení.`, 'success');
@@ -8972,13 +9338,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentConfig.username = nick;
             const res = await window.api.loginOffline(nick);
             if (res && res.success) {
-                currentConfig.username = nick;
-                currentConfig.offlineUsername = nick;
+                const finalNick = (res.username && String(res.username).trim()) || nick;
+                currentConfig.username = finalNick;
+                currentConfig.offlineUsername = finalNick;
                 currentConfig.authType = 'offline';
-                // Note: customSkinPath is kept!
-                updateUserUI(nick, 'offline', currentConfig.customSkinPath);
+                currentConfig.accountType = 'offline';
+                if (inputNick) inputNick.value = finalNick;
+                updateUserUI(finalNick, 'offline', currentConfig.customSkinPath);
                 temporaryButtonText(btnSaveCharacter, '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>');
-                showToast(`Účet "${nick}" uložen.`, 'success');
+                showToast(`Offline testovací účet "${finalNick}" aktivován.`, 'success');
             }
         });
     }
@@ -9033,23 +9401,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Microsoft Account Interactive Login
     if (window.api && window.api.onAuthStatus) {
         window.api.onAuthStatus((statusText) => {
+            const loadingHtml = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>${escapeHtml(statusText)}</span>`;
             if (authMicrosoftBtn && authMicrosoftBtn.disabled) {
-                authMicrosoftBtn.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>${escapeHtml(statusText)}</span>`;
+                authMicrosoftBtn.innerHTML = loadingHtml;
+            }
+            if (btnHeroLoginMicrosoft && btnHeroLoginMicrosoft.disabled) {
+                btnHeroLoginMicrosoft.innerHTML = loadingHtml;
             }
             appendLog(`[AUTH] ${statusText}`);
         });
     }
 
     async function loginWithMicrosoft() {
-        if (!authMicrosoftBtn) return;
-        authMicrosoftBtn.disabled = true;
-        const originalHtml = authMicrosoftBtn.innerHTML;
-        authMicrosoftBtn.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Čekám na okno Microsoftu...</span>';
+        const msButtons = [authMicrosoftBtn, btnHeroLoginMicrosoft].filter(Boolean);
+        if (msButtons.length === 0) return;
+        const savedHtml = msButtons.map(btn => [btn, btn.innerHTML]);
+        const waitingHtml = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Čekám na okno Microsoftu...</span>';
+        msButtons.forEach(btn => {
+            btn.disabled = true;
+            btn.innerHTML = waitingHtml;
+        });
         appendLog('[AUTH] Otevírám oficiální Microsoft přihlašovací okno...');
 
         try {
             const res = await window.api.loginMicrosoft();
             if (res && res.success && res.profile) {
+                currentConfig.accountType = 'microsoft';
                 applyMicrosoftProfileToRenderer(res);
                 appendLog(`[AUTH] Microsoft účet přihlášen: ${res.profile.name}`);
                 showToast(`Microsoft účet přihlášen: ${res.profile.name}`, 'success');
@@ -9061,23 +9438,89 @@ document.addEventListener('DOMContentLoaded', async () => {
             appendLog(`[AUTH] Chyba při přihlašování: ${err.message}`);
             showToast(`Chyba: ${err.message}`, 'error');
         } finally {
-            authMicrosoftBtn.disabled = false;
-            authMicrosoftBtn.innerHTML = originalHtml;
+            savedHtml.forEach(([btn, origHtml]) => {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            });
         }
+    }
+
+    async function activateOfflineTestAccount(preferredNick = null) {
+        let nick = String(preferredNick || '').trim();
+        if (!nick) {
+            const typedNick = (inputNick && currentConfig.authType !== 'microsoft') ? inputNick.value.trim() : '';
+            nick = typedNick || currentConfig.offlineUsername || generateRandomOfflineNick();
+        }
+        if (inputNick) inputNick.value = nick;
+
+        const res = await window.api.loginOffline(nick);
+        if (res && (res.success || res.name || res.username)) {
+            const finalNick = String(res.username || res.name || nick).trim() || generateRandomOfflineNick();
+            currentConfig.username = finalNick;
+            currentConfig.offlineUsername = finalNick;
+            currentConfig.authType = 'offline';
+            currentConfig.accountType = 'offline';
+            if (inputNick) inputNick.value = finalNick;
+            await window.api.saveConfig({
+                authType: 'offline',
+                accountType: 'offline',
+                username: finalNick,
+                offlineUsername: finalNick
+            });
+            updateUserUI(finalNick, 'offline', currentConfig.customSkinPath);
+            appendLog(`[AUTH] Aktivován offline testovací režim pro nick: ${finalNick}`);
+            showToast(`Aktivován offline testovací účet: ${finalNick}`, 'info');
+            return true;
+        }
+        if (res && res.error) {
+            showToast(res.error, 'error');
+        }
+        return false;
+    }
+
+    if (btnHeroLoginMicrosoft) {
+        btnHeroLoginMicrosoft.addEventListener('click', async () => {
+            const msAcc = currentConfig.microsoftAccount;
+            const msName = msAcc?.name || msAcc?.username;
+            if (msAcc && msName) {
+                currentConfig.authType = 'microsoft';
+                currentConfig.accountType = 'microsoft';
+                currentConfig.username = msName;
+                await window.api.saveConfig({
+                    authType: 'microsoft',
+                    accountType: 'microsoft',
+                    username: msName
+                });
+                updateUserUI(msName, 'microsoft', msAcc.skinUrl);
+                syncMicrosoftProfileInBackground();
+                appendLog(`[AUTH] Přihlášeno k Microsoft účtu: ${msName}`);
+                showToast(`Přihlášeno jako ${msName}`, 'success');
+                return;
+            }
+            await loginWithMicrosoft();
+        });
+    }
+
+    if (btnHeroOfflineTest) {
+        btnHeroOfflineTest.addEventListener('click', async () => {
+            await activateOfflineTestAccount();
+        });
     }
 
     if (authMicrosoftBtn) {
         authMicrosoftBtn.addEventListener('click', async () => {
-            if (currentConfig.authType === 'microsoft') {
+            if (currentConfig.authType === 'microsoft' && isUserAuthenticated(currentConfig)) {
                 return;
             }
             const msAcc = currentConfig.microsoftAccount;
             const msName = msAcc?.name || msAcc?.username;
             if (msAcc && msName) {
                 currentConfig.authType = 'microsoft';
+                currentConfig.accountType = 'microsoft';
                 currentConfig.username = msName;
                 await window.api.saveConfig({
                     authType: 'microsoft',
+                    accountType: 'microsoft',
                     username: msName
                 });
                 updateUserUI(msName, 'microsoft', msAcc.skinUrl);
@@ -9095,30 +9538,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         btnSwitchMicrosoftAccount.addEventListener('click', loginWithMicrosoft);
     }
 
-    // Offline Account Switcher
+    // Offline Testing Switcher
     if (authOfflineBtn) {
         authOfflineBtn.addEventListener('click', async () => {
-            if (currentConfig.authType === 'offline') {
+            if (currentConfig.authType === 'offline' && isUserAuthenticated(currentConfig)) {
                 return;
             }
-            const nick = (inputNick ? inputNick.value.trim() : null) || currentConfig.offlineUsername || currentConfig.username || 'Hráč';
-            if (inputNick) inputNick.value = nick;
-            const res = await window.api.loginOffline(nick);
-            if (res && (res.success || res.name)) {
-                currentConfig.username = nick;
-                currentConfig.offlineUsername = nick;
-                currentConfig.authType = 'offline';
-                await window.api.saveConfig({
-                    authType: 'offline',
-                    username: nick,
-                    offlineUsername: nick
-                });
-                updateUserUI(nick, 'offline', currentConfig.customSkinPath);
-                appendLog(`[AUTH] Přepnuto na offline mód pro nick: ${nick}`);
-                showToast(`Přepnuto na offline mód: ${nick}`, 'info');
-            } else if (res && res.error) {
-                showToast(res.error, 'error');
-            }
+            await activateOfflineTestAccount();
         });
     }
 
@@ -9976,6 +10402,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (btnOpenScreenshotsFolder) {
         btnOpenScreenshotsFolder.addEventListener('click', async () => {
             const profId = currentConfig.activeProfileId;
+            if (!profId) {
+                showToast('Nejprve vytvoř nebo importuj profil.', 'info');
+                return;
+            }
             await window.api.openProfileFolder(profId, 'screenshots');
         });
     }
@@ -9987,1006 +10417,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
     }
-
-    // ═════════════════════════════════════════════════════════════════════════
-    // ⌨️ KEYBIND EDITOR & VISUAL KEYBOARD CONTROLLER (MYCHAL SMP STANDARDS)
-    // ═════════════════════════════════════════════════════════════════════════
-    const modalKeybindEditor = document.getElementById('modalKeybindEditor');
-    const btnCloseKeybindEditorModal = document.getElementById('btnCloseKeybindEditorModal');
-    const btnKeybindToggleKeyboard = document.getElementById('btnKeybindToggleKeyboard');
-    const btnKeybindToggleList = document.getElementById('btnKeybindToggleList');
-    const keybindKeyboardView = document.getElementById('keybindKeyboardView');
-    const keybindListView = document.getElementById('keybindListView');
-    const keybindFilterToolbar = document.getElementById('keybindFilterToolbar');
-    const keyboardStage = document.getElementById('keyboardStage');
-    const mouseButtonsRow = document.getElementById('mouseButtonsRow');
-    const keybindCategoriesContainer = document.getElementById('keybindCategoriesContainer');
-    const keybindSearchInput = document.getElementById('keybindSearchInput');
-    const btnClearKeybindSearch = document.getElementById('btnClearKeybindSearch');
-    const keybindCategoryChips = document.getElementById('keybindCategoryChips');
-    const chipOnlyConflicts = document.getElementById('chipOnlyConflicts');
-    const keybindConflictPill = document.getElementById('keybindConflictPill');
-    const keybindConflictText = document.getElementById('keybindConflictText');
-    const btnResetKeybinds = document.getElementById('btnResetKeybinds');
-    const keybindInspectorCard = document.getElementById('keybindInspectorCard');
-    const inspectorEmptyState = document.getElementById('inspectorEmptyState');
-    const inspectorActiveContent = document.getElementById('inspectorActiveContent');
-    const inspectorKeyBadge = document.getElementById('inspectorKeyBadge');
-    const inspectorKeyTitle = document.getElementById('inspectorKeyTitle');
-    const inspectorKeySubtitle = document.getElementById('inspectorKeySubtitle');
-    const inspectorBindingsList = document.getElementById('inspectorBindingsList');
-    const btnInspectorAssignNew = document.getElementById('btnInspectorAssignNew');
-    const keybindAutoSaveIndicator = document.getElementById('keybindAutoSaveIndicator');
-    const keybindAutoSaveText = document.getElementById('keybindAutoSaveText');
-
-    // Recorder dialog elements
-    const modalKeybindRecorder = document.getElementById('modalKeybindRecorder');
-    const recorderActionTitle = document.getElementById('recorderActionTitle');
-    const recorderActionSubtitle = document.getElementById('recorderActionSubtitle');
-    const recorderKeyPreview = document.getElementById('recorderKeyPreview');
-    const btnRecorderUnbind = document.getElementById('btnRecorderUnbind');
-    const btnRecorderCancel = document.getElementById('btnRecorderCancel');
-
-    let keybindState = {
-        binds: [],
-        stats: { total: 0, conflicts: 0, bound: 0, unbound: 0 },
-        keyDefinitions: {}
-    };
-    let keybindSelectedKey = null;
-    let keybindActiveCategory = 'all';
-    let keybindSearchQuery = '';
-    let keybindRecordingActionId = null;
-
-    const KEYBOARD_LAYOUT = [
-        // Row 0: F-row
-        [
-            { key: 'key.keyboard.escape', label: 'Esc', class: 'key-f' },
-            { gap: 'sm' },
-            { key: 'key.keyboard.f1', label: 'F1', class: 'key-f' },
-            { key: 'key.keyboard.f2', label: 'F2', class: 'key-f' },
-            { key: 'key.keyboard.f3', label: 'F3', class: 'key-f' },
-            { key: 'key.keyboard.f4', label: 'F4', class: 'key-f' },
-            { gap: 'sm' },
-            { key: 'key.keyboard.f5', label: 'F5', class: 'key-f' },
-            { key: 'key.keyboard.f6', label: 'F6', class: 'key-f' },
-            { key: 'key.keyboard.f7', label: 'F7', class: 'key-f' },
-            { key: 'key.keyboard.f8', label: 'F8', class: 'key-f' },
-            { gap: 'sm' },
-            { key: 'key.keyboard.f9', label: 'F9', class: 'key-f' },
-            { key: 'key.keyboard.f10', label: 'F10', class: 'key-f' },
-            { key: 'key.keyboard.f11', label: 'F11', class: 'key-f' },
-            { key: 'key.keyboard.f12', label: 'F12', class: 'key-f' },
-            { gap: 'md' },
-            { key: 'key.keyboard.print.screen', label: 'PrtSc', class: 'key-f' },
-            { key: 'key.keyboard.scroll.lock', label: 'ScrLk', class: 'key-f' },
-            { key: 'key.keyboard.pause', label: 'Pause', class: 'key-f' }
-        ],
-        // Row 1: Numbers
-        [
-            { key: 'key.keyboard.grave.accent', label: '~' },
-            { key: 'key.keyboard.1', label: '1' },
-            { key: 'key.keyboard.2', label: '2' },
-            { key: 'key.keyboard.3', label: '3' },
-            { key: 'key.keyboard.4', label: '4' },
-            { key: 'key.keyboard.5', label: '5' },
-            { key: 'key.keyboard.6', label: '6' },
-            { key: 'key.keyboard.7', label: '7' },
-            { key: 'key.keyboard.8', label: '8' },
-            { key: 'key.keyboard.9', label: '9' },
-            { key: 'key.keyboard.0', label: '0' },
-            { key: 'key.keyboard.minus', label: '-' },
-            { key: 'key.keyboard.equal', label: '=' },
-            { key: 'key.keyboard.backspace', label: 'Backspace', class: 'key-backspace' },
-            { gap: 'md' },
-            { key: 'key.keyboard.insert', label: 'Ins', class: 'key-nav' },
-            { key: 'key.keyboard.home', label: 'Home', class: 'key-nav' },
-            { key: 'key.keyboard.page.up', label: 'PgUp', class: 'key-nav' }
-        ],
-        // Row 2: QWERTY
-        [
-            { key: 'key.keyboard.tab', label: 'Tab', class: 'key-tab' },
-            { key: 'key.keyboard.q', label: 'Q' },
-            { key: 'key.keyboard.w', label: 'W' },
-            { key: 'key.keyboard.e', label: 'E' },
-            { key: 'key.keyboard.r', label: 'R' },
-            { key: 'key.keyboard.t', label: 'T' },
-            { key: 'key.keyboard.y', label: 'Y' },
-            { key: 'key.keyboard.u', label: 'U' },
-            { key: 'key.keyboard.i', label: 'I' },
-            { key: 'key.keyboard.o', label: 'O' },
-            { key: 'key.keyboard.p', label: 'P' },
-            { key: 'key.keyboard.left.bracket', label: '[' },
-            { key: 'key.keyboard.right.bracket', label: ']' },
-            { key: 'key.keyboard.backslash', label: '\\' },
-            { gap: 'md' },
-            { key: 'key.keyboard.delete', label: 'Del', class: 'key-nav' },
-            { key: 'key.keyboard.end', label: 'End', class: 'key-nav' },
-            { key: 'key.keyboard.page.down', label: 'PgDn', class: 'key-nav' }
-        ],
-        // Row 3: Home row
-        [
-            { key: 'key.keyboard.caps.lock', label: 'Caps', class: 'key-caps' },
-            { key: 'key.keyboard.a', label: 'A' },
-            { key: 'key.keyboard.s', label: 'S' },
-            { key: 'key.keyboard.d', label: 'D' },
-            { key: 'key.keyboard.f', label: 'F' },
-            { key: 'key.keyboard.g', label: 'G' },
-            { key: 'key.keyboard.h', label: 'H' },
-            { key: 'key.keyboard.j', label: 'J' },
-            { key: 'key.keyboard.k', label: 'K' },
-            { key: 'key.keyboard.l', label: 'L' },
-            { key: 'key.keyboard.semicolon', label: ';' },
-            { key: 'key.keyboard.apostrophe', label: '\'' },
-            { key: 'key.keyboard.enter', label: 'Enter', class: 'key-enter' }
-        ],
-        // Row 4: Shift row
-        [
-            { key: 'key.keyboard.left.shift', label: 'Shift', class: 'key-shift-l' },
-            { key: 'key.keyboard.z', label: 'Z' },
-            { key: 'key.keyboard.x', label: 'X' },
-            { key: 'key.keyboard.c', label: 'C' },
-            { key: 'key.keyboard.v', label: 'V' },
-            { key: 'key.keyboard.b', label: 'B' },
-            { key: 'key.keyboard.n', label: 'N' },
-            { key: 'key.keyboard.m', label: 'M' },
-            { key: 'key.keyboard.comma', label: ',' },
-            { key: 'key.keyboard.period', label: '.' },
-            { key: 'key.keyboard.slash', label: '/' },
-            { key: 'key.keyboard.right.shift', label: 'Shift', class: 'key-shift-r' },
-            { gap: 'md' },
-            { spacer: true, class: 'key-nav' },
-            { key: 'key.keyboard.up', label: '↑', class: 'key-nav' },
-            { spacer: true, class: 'key-nav' }
-        ],
-        // Row 5: Bottom row
-        [
-            { key: 'key.keyboard.left.control', label: 'Ctrl', class: 'key-mod' },
-            { key: 'key.keyboard.left.win', label: 'Win', class: 'key-mod' },
-            { key: 'key.keyboard.left.alt', label: 'Alt', class: 'key-mod' },
-            { key: 'key.keyboard.space', label: 'SPACE', class: 'key-space' },
-            { key: 'key.keyboard.right.alt', label: 'Alt', class: 'key-mod' },
-            { key: 'key.keyboard.right.win', label: 'Win', class: 'key-mod' },
-            { key: 'key.keyboard.right.control', label: 'Ctrl', class: 'key-mod' },
-            { gap: 'md' },
-            { key: 'key.keyboard.left', label: '←', class: 'key-nav' },
-            { key: 'key.keyboard.down', label: '↓', class: 'key-nav' },
-            { key: 'key.keyboard.right', label: '→', class: 'key-nav' }
-        ]
-    ];
-
-    const MOUSE_BUTTONS = [
-        { key: 'key.mouse.left', label: 'Levé tl. myši', defaultDesc: 'Útok / Ničení' },
-        { key: 'key.mouse.right', label: 'Pravé tl. myši', defaultDesc: 'Použít / Položit' },
-        { key: 'key.mouse.middle', label: 'Kolečko myši', defaultDesc: 'Vybrat blok (Pick)' },
-        { key: 'key.mouse.4', label: 'Boční tlačítko 4', defaultDesc: 'Zpět / Vlastní akce' },
-        { key: 'key.mouse.5', label: 'Boční tlačítko 5', defaultDesc: 'Vpřed / Vlastní akce' }
-    ];
-
-    function getKeyDisplay(mcKey) {
-        if (!mcKey || mcKey === 'key.keyboard.unknown') return '—';
-        if (keybindState.keyDefinitions && keybindState.keyDefinitions[mcKey]) {
-            const def = keybindState.keyDefinitions[mcKey];
-            return typeof def === 'object' && def !== null ? (def.label || def.code || mcKey) : def;
-        }
-        if (mcKey.startsWith('key.keyboard.')) {
-            return mcKey.replace('key.keyboard.', '').toUpperCase();
-        }
-        if (mcKey.startsWith('key.mouse.')) {
-            return mcKey.replace('key.mouse.', 'Myš ').toUpperCase();
-        }
-        return mcKey;
-    }
-
-    function isDebugKeyAction(action) {
-        if (!action) return false;
-        if (action.isDebug) return true;
-        const id = (action.id || '').toLowerCase();
-        return id.includes('.debug.') || id.includes('debug_') || id.startsWith('key_debug') || id.startsWith('key.debug');
-    }
-
-    function recalculateKeybindStats() {
-        const normalCounts = {};
-        const debugCounts = {};
-
-        for (const b of keybindState.binds) {
-            if (b.key && b.key !== 'key.keyboard.unknown') {
-                const isDbg = isDebugKeyAction(b);
-                b.isDebug = isDbg;
-                if (isDbg) {
-                    debugCounts[b.key] = (debugCounts[b.key] || 0) + 1;
-                } else {
-                    normalCounts[b.key] = (normalCounts[b.key] || 0) + 1;
-                }
-            }
-        }
-        let conflicts = 0;
-        let bound = 0;
-        let unbound = 0;
-
-        for (const b of keybindState.binds) {
-            if (!b.key || b.key === 'key.keyboard.unknown') {
-                b.isConflict = false;
-                unbound++;
-            } else {
-                bound++;
-                // F3 debug zkratky vyžadují držení F3, proto nekolidují s běžnými klávesami
-                const count = b.isDebug ? (debugCounts[b.key] || 0) : (normalCounts[b.key] || 0);
-                b.isConflict = count > 1;
-                if (b.isConflict) conflicts++;
-            }
-        }
-
-        keybindState.stats = {
-            total: keybindState.binds.length,
-            conflicts,
-            bound,
-            unbound
-        };
-
-        if (keybindConflictPill && keybindConflictText) {
-            if (conflicts > 0) {
-                keybindConflictPill.className = 'keybind-conflict-chip has-conflicts';
-                keybindConflictText.textContent = `${conflicts} ${conflicts === 1 ? 'konflikt' : (conflicts < 5 ? 'konflikty' : 'konfliktů')}`;
-                if (chipOnlyConflicts) chipOnlyConflicts.style.display = 'inline-block';
-            } else {
-                keybindConflictPill.className = 'keybind-conflict-chip clean';
-                keybindConflictText.textContent = '0 konfliktů';
-                if (chipOnlyConflicts) {
-                    chipOnlyConflicts.style.display = 'none';
-                    if (keybindActiveCategory === 'conflicts') {
-                        keybindActiveCategory = 'all';
-                        updateCategoryChipsUI();
-                    }
-                }
-            }
-        }
-    }
-
-    function updateCategoryChipsUI() {
-        if (!keybindCategoryChips) return;
-        const chips = keybindCategoryChips.querySelectorAll('.cat-chip');
-        chips.forEach(c => {
-            const cat = c.dataset.category;
-            if (cat === keybindActiveCategory) {
-                c.classList.add('active');
-            } else {
-                c.classList.remove('active');
-            }
-        });
-    }
-
-    async function autoSaveKeybinds() {
-        try {
-            const map = {};
-            for (const b of keybindState.binds) {
-                map[b.id] = b.key;
-            }
-            if (keybindAutoSaveIndicator && keybindAutoSaveText) {
-                keybindAutoSaveIndicator.style.opacity = '0.5';
-                keybindAutoSaveText.textContent = 'Ukládám bindy...';
-            }
-            await window.api.saveKeybinds(map);
-            if (keybindAutoSaveIndicator && keybindAutoSaveText) {
-                keybindAutoSaveIndicator.style.opacity = '1';
-                keybindAutoSaveText.textContent = 'Všechny bindy uloženy globálně pro všechny profily';
-            }
-        } catch (err) {
-            console.error('Chyba při ukládání kláves:', err);
-            if (keybindAutoSaveText) keybindAutoSaveText.textContent = 'Chyba ukládání';
-        }
-    }
-
-    function renderKeyboardStage() {
-        if (!keyboardStage) return;
-        keyboardStage.innerHTML = '';
-
-        KEYBOARD_LAYOUT.forEach(row => {
-            const rowEl = document.createElement('div');
-            rowEl.className = 'keyboard-row';
-
-            row.forEach(item => {
-                if (item.gap) {
-                    const gapEl = document.createElement('div');
-                    gapEl.className = `keyboard-gap-${item.gap}`;
-                    rowEl.appendChild(gapEl);
-                    return;
-                }
-                if (item.spacer) {
-                    const spEl = document.createElement('div');
-                    spEl.className = `keycap ${item.class || ''}`;
-                    spEl.style.visibility = 'hidden';
-                    rowEl.appendChild(spEl);
-                    return;
-                }
-
-                const keycap = document.createElement('div');
-                keycap.className = `keycap ${item.class || ''}`;
-                keycap.dataset.key = item.key;
-
-                const boundActions = keybindState.binds.filter(b => b.key === item.key);
-                const normalBound = boundActions.filter(b => !b.isDebug);
-                const debugBound = boundActions.filter(b => b.isDebug);
-                const isConflict = normalBound.length > 1 || debugBound.length > 1;
-                const isBound = boundActions.length > 0;
-
-                if (isConflict) keycap.classList.add('conflict');
-                else if (isBound) keycap.classList.add('bound');
-
-                if (keybindSelectedKey === item.key) {
-                    keycap.classList.add('selected');
-                }
-
-                // Subtitle preview
-                let subText = '';
-                if (isConflict) {
-                    const conflictCount = (normalBound.length > 1 ? normalBound.length : 0) + (debugBound.length > 1 ? debugBound.length : 0);
-                    subText = `${conflictCount} akce`;
-                } else if (isBound) {
-                    subText = normalBound.length > 0 ? normalBound[0].label : debugBound[0].label;
-                }
-
-                keycap.innerHTML = `
-                    <span class="keycap-label">${escapeHtml(item.label)}</span>
-                    <span class="keycap-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</span>
-                    ${isConflict ? `<span class="keycap-conflict-badge">${normalBound.length > 1 ? normalBound.length : debugBound.length}</span>` : ''}
-                `;
-
-                keycap.addEventListener('click', () => {
-                    selectKeyboardKey(item.key, item.label);
-                });
-
-                rowEl.appendChild(keycap);
-            });
-
-            keyboardStage.appendChild(rowEl);
-        });
-
-        renderMouseButtonsRow();
-    }
-
-    function renderMouseButtonsRow() {
-        if (!mouseButtonsRow) return;
-        mouseButtonsRow.innerHTML = '';
-
-        MOUSE_BUTTONS.forEach(btn => {
-            const keycap = document.createElement('div');
-            keycap.className = 'keycap mouse-keycap';
-            keycap.dataset.key = btn.key;
-
-            const boundActions = keybindState.binds.filter(b => b.key === btn.key);
-            const normalBound = boundActions.filter(b => !b.isDebug);
-            const debugBound = boundActions.filter(b => b.isDebug);
-            const isConflict = normalBound.length > 1 || debugBound.length > 1;
-            const isBound = boundActions.length > 0;
-
-            if (isConflict) keycap.classList.add('conflict');
-            else if (isBound) keycap.classList.add('bound');
-
-            if (keybindSelectedKey === btn.key) {
-                keycap.classList.add('selected');
-            }
-
-            let subText = btn.defaultDesc;
-            if (isConflict) {
-                subText = 'Konflikt';
-            } else if (isBound) {
-                subText = boundActions.map(a => a.label).join(', ');
-            }
-
-            keycap.innerHTML = `
-                <span class="keycap-label">${escapeHtml(btn.label)}</span>
-                <span class="keycap-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</span>
-                ${isConflict ? `<span class="keycap-conflict-badge">${boundActions.length}</span>` : ''}
-            `;
-
-            keycap.addEventListener('click', () => {
-                selectKeyboardKey(btn.key, btn.label);
-            });
-
-            mouseButtonsRow.appendChild(keycap);
-        });
-    }
-
-    function selectKeyboardKey(mcKey, label) {
-        keybindSelectedKey = mcKey;
-
-        // Aktualizujeme třídu selected na všech klávesách
-        if (keyboardStage) {
-            keyboardStage.querySelectorAll('.keycap').forEach(k => {
-                k.classList.toggle('selected', k.dataset.key === mcKey);
-            });
-        }
-        if (mouseButtonsRow) {
-            mouseButtonsRow.querySelectorAll('.keycap').forEach(k => {
-                k.classList.toggle('selected', k.dataset.key === mcKey);
-            });
-        }
-
-        renderKeyInspector(mcKey, label);
-    }
-
-    function renderKeyInspector(mcKey, label) {
-        if (!keybindInspectorCard || !inspectorEmptyState || !inspectorActiveContent) return;
-
-        if (!mcKey) {
-            inspectorEmptyState.style.display = 'flex';
-            inspectorActiveContent.style.display = 'none';
-            return;
-        }
-
-        inspectorEmptyState.style.display = 'none';
-        inspectorActiveContent.style.display = 'block';
-
-        const boundActions = keybindState.binds.filter(b => b.key === mcKey);
-        const normalBound = boundActions.filter(b => !b.isDebug);
-        const debugBound = boundActions.filter(b => b.isDebug);
-        const hasConflict = normalBound.length > 1 || debugBound.length > 1;
-        const displayLabel = label || getKeyDisplay(mcKey);
-
-        inspectorKeyBadge.textContent = displayLabel;
-        inspectorKeyTitle.textContent = `Klávesa: ${displayLabel}`;
-
-        if (boundActions.length === 0) {
-            inspectorKeySubtitle.textContent = 'Volná klávesa (žádná přiřazená akce)';
-            inspectorKeySubtitle.style.color = 'var(--text-muted)';
-        } else if (hasConflict) {
-            inspectorKeySubtitle.textContent = 'Konflikt: více akcí používá tuto klávesu současně';
-            inspectorKeySubtitle.style.color = 'var(--brand-red)';
-        } else if (normalBound.length === 1 && debugBound.length === 1) {
-            inspectorKeySubtitle.textContent = `1 herní akce + 1 F3 debug zkratka (bez konfliktu)`;
-            inspectorKeySubtitle.style.color = 'var(--brand-gray)';
-        } else {
-            inspectorKeySubtitle.textContent = `${boundActions.length} ${boundActions.length === 1 ? 'přiřazená akce' : (boundActions.length < 5 ? 'přiřazené akce' : 'přiřazených akcí')}`;
-            inspectorKeySubtitle.style.color = 'var(--brand-gray)';
-        }
-
-        inspectorBindingsList.innerHTML = '';
-
-        if (boundActions.length === 0) {
-            const emptyNotice = document.createElement('div');
-            emptyNotice.style.padding = '10px 0';
-            emptyNotice.style.color = 'var(--text-muted)';
-            emptyNotice.style.fontSize = '0.84rem';
-            emptyNotice.textContent = 'K této klávese zatím není přiřazena žádná herní akce.';
-            inspectorBindingsList.appendChild(emptyNotice);
-        } else {
-            boundActions.forEach(action => {
-                const row = document.createElement('div');
-                row.className = `inspector-binding-row ${action.isConflict ? 'is-conflict' : ''}`;
-
-                const tagText = action.isDebug
-                    ? `F3 Debug zkratka • ${action.id}`
-                    : `${action.modName || action.category} • ${action.id}`;
-
-                row.innerHTML = `
-                    <div class="inspector-binding-info">
-                        <span class="inspector-binding-title">${escapeHtml(action.label)}</span>
-                        <span class="inspector-binding-tag">${escapeHtml(tagText)}</span>
-                    </div>
-                    <div class="inspector-binding-controls">
-                        <button type="button" class="mc-btn mc-btn-primary btn-sm btn-rebind-action">
-                            Změnit klávesu
-                        </button>
-                        <button type="button" class="mc-btn mc-btn-secondary btn-sm btn-unbind-action" title="Zrušit přiřazení">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                        </button>
-                    </div>
-                `;
-
-                row.querySelector('.btn-rebind-action').addEventListener('click', () => {
-                    startRecordingKeybind(action.id);
-                });
-                row.querySelector('.btn-unbind-action').addEventListener('click', async () => {
-                    action.key = 'key.keyboard.unknown';
-                    recalculateKeybindStats();
-                    renderKeyboardStage();
-                    renderKeyInspector(mcKey, label);
-                    renderKeybindListView();
-                    await autoSaveKeybinds();
-                });
-
-                inspectorBindingsList.appendChild(row);
-            });
-        }
-
-        // Tlačítko přiřadit novou akci
-        btnInspectorAssignNew.onclick = () => {
-            showAssignActionPicker(mcKey);
-        };
-    }
-
-    function showAssignActionPicker(targetMcKey) {
-        // Zobrazíme rychlý dialog se všemi akcemi, které lze přiřadit k této klávese
-        const availableActions = keybindState.binds.filter(b => b.key !== targetMcKey);
-        if (availableActions.length === 0) {
-            showToast('Všechny akce jsou již k této klávese přiřazeny.', 'info');
-            return;
-        }
-
-        const pickerModal = document.createElement('div');
-        pickerModal.className = 'launcher-modal-overlay';
-        pickerModal.style.display = 'flex';
-        pickerModal.style.zIndex = '99999';
-
-        pickerModal.innerHTML = `
-            <div class="launcher-modal-card" style="max-width: 520px; width: 90%; max-height: 80vh; display: flex; flex-direction: column;">
-                <div class="modal-header">
-                    <div class="modal-title-box">
-                        <h3>Přiřadit akci ke klávese ${escapeHtml(getKeyDisplay(targetMcKey))}</h3>
-                    </div>
-                    <button class="modal-close-btn btn-picker-close" aria-label="Zavřít"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-                </div>
-                <div style="padding: 12px 18px; border-bottom: 1px solid var(--surface-border);">
-                    <input type="text" class="keybind-search-input picker-search" placeholder="Hledat akci (např. Skok, Útok, Zoom)..." style="width: 100%;">
-                </div>
-                <div class="picker-list" style="overflow-y: auto; flex: 1; padding: 12px 18px; display: flex; flex-direction: column; gap: 6px;">
-                </div>
-            </div>
-        `;
-
-        document.body.appendChild(pickerModal);
-
-        const pickerList = pickerModal.querySelector('.picker-list');
-        const pickerSearch = pickerModal.querySelector('.picker-search');
-        const btnClose = pickerModal.querySelector('.btn-picker-close');
-
-        function renderPickerList(filter = '') {
-            pickerList.innerHTML = '';
-            const q = filter.toLowerCase().trim();
-            const filtered = availableActions.filter(a => {
-                if (!q) return true;
-                return a.label.toLowerCase().includes(q) || a.id.toLowerCase().includes(q);
-            });
-
-            if (filtered.length === 0) {
-                pickerList.innerHTML = '<div style="color: var(--text-muted); padding: 10px; text-align: center;">Žádná akce nenalezena.</div>';
-                return;
-            }
-
-            filtered.forEach(action => {
-                const item = document.createElement('div');
-                item.className = 'inspector-binding-row';
-                item.style.cursor = 'pointer';
-
-                item.innerHTML = `
-                    <div class="inspector-binding-info">
-                        <span class="inspector-binding-title">${escapeHtml(action.label)}</span>
-                        <span class="inspector-binding-tag">Aktuální klávesa: ${escapeHtml(getKeyDisplay(action.key))}</span>
-                    </div>
-                    <button type="button" class="mc-btn mc-btn-primary btn-sm">Přiřadit</button>
-                `;
-
-                item.addEventListener('click', async () => {
-                    action.key = targetMcKey;
-                    document.body.removeChild(pickerModal);
-                    recalculateKeybindStats();
-                    renderKeyboardStage();
-                    renderKeyInspector(targetMcKey);
-                    renderKeybindListView();
-                    await autoSaveKeybinds();
-                    showToast(`Klávesa ${getKeyDisplay(targetMcKey)} přiřazena k "${action.label}".`, 'success');
-                });
-
-                pickerList.appendChild(item);
-            });
-        }
-
-        renderPickerList();
-        pickerSearch.addEventListener('input', (e) => renderPickerList(e.target.value));
-        pickerSearch.focus();
-
-        btnClose.addEventListener('click', () => {
-            if (document.body.contains(pickerModal)) document.body.removeChild(pickerModal);
-        });
-        pickerModal.addEventListener('click', (e) => {
-            if (e.target === pickerModal && document.body.contains(pickerModal)) {
-                document.body.removeChild(pickerModal);
-            }
-        });
-    }
-
-    function renderKeybindListView() {
-        if (!keybindCategoriesContainer) return;
-        keybindCategoriesContainer.innerHTML = '';
-
-        const CATEGORY_NAMES = {
-            'movement': 'Pohyb',
-            'gameplay': 'Hratelnost & Boj',
-            'inventory': 'Inventář & Rychlá lišta',
-            'multiplayer': 'Multiplayer & Komunikace',
-            'misc': 'Různé & Rozhraní',
-            'mods': 'Módy & Doplňky'
-        };
-
-        const categories = ['movement', 'gameplay', 'inventory', 'multiplayer', 'misc', 'mods'];
-        const q = keybindSearchQuery.toLowerCase().trim();
-
-        categories.forEach(catKey => {
-            if (keybindActiveCategory !== 'all' && keybindActiveCategory !== 'conflicts' && keybindActiveCategory !== catKey) {
-                return;
-            }
-
-            let actions = keybindState.binds.filter(b => b.category === catKey);
-
-            if (keybindActiveCategory === 'conflicts') {
-                actions = actions.filter(b => b.isConflict);
-            }
-
-            if (q) {
-                actions = actions.filter(b => {
-                    const labelMatch = b.label.toLowerCase().includes(q);
-                    const idMatch = b.id.toLowerCase().includes(q);
-                    const keyMatch = getKeyDisplay(b.key).toLowerCase().includes(q);
-                    return labelMatch || idMatch || keyMatch;
-                });
-            }
-
-            if (actions.length === 0) return;
-
-            const card = document.createElement('div');
-            card.className = 'keybind-category-card';
-
-            const header = document.createElement('div');
-            header.className = 'keybind-category-header';
-            header.innerHTML = `
-                <span>${CATEGORY_NAMES[catKey] || catKey}</span>
-                <span class="keybind-category-count">${actions.length} ${actions.length === 1 ? 'akce' : (actions.length < 5 ? 'akce' : 'akcí')}</span>
-            `;
-            card.appendChild(header);
-
-            const body = document.createElement('div');
-            body.className = 'keybind-category-body';
-
-            actions.forEach(action => {
-                const row = document.createElement('div');
-                row.className = `keybind-action-row ${action.isConflict ? 'is-conflict' : ''}`;
-
-                let conflictNotice = '';
-                if (action.isConflict) {
-                    const others = keybindState.binds.filter(b => b.key === action.key && b.id !== action.id);
-                    const names = others.map(o => o.label).join(', ');
-                    conflictNotice = `<div class="action-conflict-warn"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> Konflikt s: ${escapeHtml(names)}</div>`;
-                }
-
-                row.innerHTML = `
-                    <div class="action-row-left">
-                        <span class="action-label-main">${escapeHtml(action.label)}</span>
-                        <span class="action-id-sub">${escapeHtml(action.modName ? `${action.modName} • ` : '')}${escapeHtml(action.id)}</span>
-                        ${conflictNotice}
-                    </div>
-                    <div class="action-row-right">
-                        <button type="button" class="key-record-btn ${action.isConflict ? 'is-conflict' : ''}">
-                            ${escapeHtml(getKeyDisplay(action.key))}
-                        </button>
-                        <button type="button" class="key-unbind-btn" title="Zrušit bind">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                        </button>
-                    </div>
-                `;
-
-                const recordBtn = row.querySelector('.key-record-btn');
-                const unbindBtn = row.querySelector('.key-unbind-btn');
-
-                recordBtn.addEventListener('click', () => {
-                    startRecordingKeybind(action.id);
-                });
-
-                unbindBtn.addEventListener('click', async () => {
-                    action.key = 'key.keyboard.unknown';
-                    recalculateKeybindStats();
-                    renderKeyboardStage();
-                    renderKeybindListView();
-                    if (keybindSelectedKey) renderKeyInspector(keybindSelectedKey);
-                    await autoSaveKeybinds();
-                });
-
-                body.appendChild(row);
-            });
-
-            card.appendChild(body);
-            keybindCategoriesContainer.appendChild(card);
-        });
-
-        if (keybindCategoriesContainer.children.length === 0) {
-            keybindCategoriesContainer.innerHTML = `
-                <div style="text-align: center; color: var(--text-muted); padding: 40px;">
-                    Žádné klávesy neodpovídají zadanému filtru.
-                </div>
-            `;
-        }
-    }
-
-    function convertBrowserCodeToMcKey(code) {
-        if (!code) return 'key.keyboard.unknown';
-        const directMap = {
-            'Space': 'key.keyboard.space',
-            'ShiftLeft': 'key.keyboard.left.shift',
-            'ShiftRight': 'key.keyboard.right.shift',
-            'ControlLeft': 'key.keyboard.left.control',
-            'ControlRight': 'key.keyboard.right.control',
-            'AltLeft': 'key.keyboard.left.alt',
-            'AltRight': 'key.keyboard.right.alt',
-            'MetaLeft': 'key.keyboard.left.win',
-            'MetaRight': 'key.keyboard.right.win',
-            'Tab': 'key.keyboard.tab',
-            'CapsLock': 'key.keyboard.caps.lock',
-            'Enter': 'key.keyboard.enter',
-            'Backspace': 'key.keyboard.backspace',
-            'Escape': 'key.keyboard.escape',
-            'ArrowUp': 'key.keyboard.up',
-            'ArrowDown': 'key.keyboard.down',
-            'ArrowLeft': 'key.keyboard.left',
-            'ArrowRight': 'key.keyboard.right',
-            'Insert': 'key.keyboard.insert',
-            'Delete': 'key.keyboard.delete',
-            'Home': 'key.keyboard.home',
-            'End': 'key.keyboard.end',
-            'PageUp': 'key.keyboard.page.up',
-            'PageDown': 'key.keyboard.page.down',
-            'PrintScreen': 'key.keyboard.print.screen',
-            'ScrollLock': 'key.keyboard.scroll.lock',
-            'Pause': 'key.keyboard.pause',
-            'Backquote': 'key.keyboard.grave.accent',
-            'Minus': 'key.keyboard.minus',
-            'Equal': 'key.keyboard.equal',
-            'BracketLeft': 'key.keyboard.left.bracket',
-            'BracketRight': 'key.keyboard.right.bracket',
-            'Backslash': 'key.keyboard.backslash',
-            'Semicolon': 'key.keyboard.semicolon',
-            'Quote': 'key.keyboard.apostrophe',
-            'Comma': 'key.keyboard.comma',
-            'Period': 'key.keyboard.period',
-            'Slash': 'key.keyboard.slash'
-        };
-        if (directMap[code]) return directMap[code];
-        if (code.startsWith('Key')) {
-            return `key.keyboard.${code.slice(3).toLowerCase()}`;
-        }
-        if (code.startsWith('Digit')) {
-            return `key.keyboard.${code.slice(5)}`;
-        }
-        if (code.startsWith('F') && /^F\d+$/.test(code)) {
-            return `key.keyboard.${code.toLowerCase()}`;
-        }
-        if (code.startsWith('Numpad')) {
-            return `key.keyboard.keypad.${code.slice(6).toLowerCase()}`;
-        }
-        return 'key.keyboard.unknown';
-    }
-
-    function convertMouseButtonToMcKey(button) {
-        if (button === 0) return 'key.mouse.left';
-        if (button === 1) return 'key.mouse.middle';
-        if (button === 2) return 'key.mouse.right';
-        if (button === 3) return 'key.mouse.4';
-        if (button === 4) return 'key.mouse.5';
-        return 'key.keyboard.unknown';
-    }
-
-    function startRecordingKeybind(actionId) {
-        keybindRecordingActionId = actionId;
-        const action = keybindState.binds.find(b => b.id === actionId);
-        if (!action) return;
-
-        recorderActionTitle.textContent = `Přiřazení klávesy: ${action.label}`;
-        recorderActionSubtitle.textContent = action.modName
-            ? `Mód: ${action.modName}`
-            : `Minecraft akce (${action.id})`;
-        recorderKeyPreview.textContent = '[ Stiskni klávesu nebo tlačítko myši ]';
-        modalKeybindRecorder.style.display = 'flex';
-
-        window.addEventListener('keydown', onRecordingKeyDown, { capture: true });
-        window.addEventListener('mousedown', onRecordingMouseDown, { capture: true });
-    }
-
-    function stopRecordingKeybind() {
-        modalKeybindRecorder.style.display = 'none';
-        keybindRecordingActionId = null;
-        window.removeEventListener('keydown', onRecordingKeyDown, { capture: true });
-        window.removeEventListener('mousedown', onRecordingMouseDown, { capture: true });
-    }
-
-    async function applyRecordedKey(mcKey) {
-        if (!keybindRecordingActionId) return;
-        const action = keybindState.binds.find(b => b.id === keybindRecordingActionId);
-        if (action) {
-            action.key = mcKey;
-            stopRecordingKeybind();
-            recalculateKeybindStats();
-            renderKeyboardStage();
-            renderKeybindListView();
-            if (keybindSelectedKey) renderKeyInspector(keybindSelectedKey);
-            await autoSaveKeybinds();
-            showToast(`Klávesa ${getKeyDisplay(mcKey)} přiřazena k "${action.label}".`, 'success');
-        } else {
-            stopRecordingKeybind();
-        }
-    }
-
-    function onRecordingKeyDown(e) {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if (e.code === 'Escape') {
-            stopRecordingKeybind();
-            return;
-        }
-
-        const mcKey = convertBrowserCodeToMcKey(e.code);
-        applyRecordedKey(mcKey);
-    }
-
-    function onRecordingMouseDown(e) {
-        // Zkontrolujeme zda nekliká na zrušení nebo unbind
-        if (btnRecorderCancel && btnRecorderCancel.contains(e.target)) return;
-        if (btnRecorderUnbind && btnRecorderUnbind.contains(e.target)) return;
-
-        // Jinak zachytíme tlačítko myši jako bind!
-        e.preventDefault();
-        e.stopPropagation();
-
-        const mcKey = convertMouseButtonToMcKey(e.button);
-        applyRecordedKey(mcKey);
-    }
-
-    if (btnRecorderCancel) {
-        btnRecorderCancel.addEventListener('click', stopRecordingKeybind);
-    }
-    if (btnRecorderUnbind) {
-        btnRecorderUnbind.addEventListener('click', () => {
-            applyRecordedKey('key.keyboard.unknown');
-        });
-    }
-
-    // Modal switch view buttons
-    if (btnKeybindToggleKeyboard) {
-        btnKeybindToggleKeyboard.addEventListener('click', () => {
-            btnKeybindToggleKeyboard.classList.add('active');
-            btnKeybindToggleList.classList.remove('active');
-            updateSlidingIndicator('.keybind-view-toggle', '#keybindTabIndicator', btnKeybindToggleKeyboard);
-            keybindKeyboardView.style.display = 'flex';
-            keybindListView.style.display = 'none';
-        });
-    }
-    if (btnKeybindToggleList) {
-        btnKeybindToggleList.addEventListener('click', () => {
-            btnKeybindToggleList.classList.add('active');
-            btnKeybindToggleKeyboard.classList.remove('active');
-            updateSlidingIndicator('.keybind-view-toggle', '#keybindTabIndicator', btnKeybindToggleList);
-            keybindKeyboardView.style.display = 'none';
-            keybindListView.style.display = 'block';
-            renderKeybindListView();
-        });
-    }
-
-    // Category chips
-    if (keybindCategoryChips) {
-        keybindCategoryChips.addEventListener('click', (e) => {
-            const chip = e.target.closest('.cat-chip');
-            if (!chip) return;
-            keybindActiveCategory = chip.dataset.category;
-            updateCategoryChipsUI();
-            renderKeybindListView();
-        });
-    }
-
-    // Search bar
-    if (keybindSearchInput) {
-        keybindSearchInput.addEventListener('input', (e) => {
-            keybindSearchQuery = e.target.value;
-            if (btnClearKeybindSearch) {
-                btnClearKeybindSearch.style.display = keybindSearchQuery ? 'block' : 'none';
-            }
-            renderKeybindListView();
-        });
-    }
-    if (btnClearKeybindSearch) {
-        btnClearKeybindSearch.addEventListener('click', () => {
-            keybindSearchInput.value = '';
-            keybindSearchQuery = '';
-            btnClearKeybindSearch.style.display = 'none';
-            renderKeybindListView();
-        });
-    }
-
-    // Modal open / close controller & reset logic
-    async function openKeybindEditorModal() {
-        if (!modalKeybindEditor) return;
-        try {
-            const activeProfileId = (typeof resolveLaunchProfileId === 'function')
-                ? resolveLaunchProfileId()
-                : (currentConfig?.activeProfileId || null);
-
-            if (window.api && window.api.getKeybinds) {
-                const bindsData = await window.api.getKeybinds(activeProfileId);
-                if (bindsData && Array.isArray(bindsData.binds)) {
-                    keybindState.binds = bindsData.binds;
-                    keybindState.keyDefinitions = bindsData.keyDefinitions || {};
-                }
-            }
-
-            keybindSelectedKey = null;
-            keybindActiveCategory = 'all';
-            keybindSearchQuery = '';
-            if (keybindSearchInput) keybindSearchInput.value = '';
-            if (btnClearKeybindSearch) btnClearKeybindSearch.style.display = 'none';
-
-            recalculateKeybindStats();
-            updateCategoryChipsUI();
-            renderKeyboardStage();
-            renderKeybindListView();
-            renderKeyInspector(null);
-
-            // Výchozí zobrazení virtuální klávesnice
-            if (btnKeybindToggleKeyboard) btnKeybindToggleKeyboard.classList.add('active');
-            if (btnKeybindToggleList) btnKeybindToggleList.classList.remove('active');
-            if (keybindKeyboardView) keybindKeyboardView.style.display = 'flex';
-            if (keybindListView) keybindListView.style.display = 'none';
-
-            modalKeybindEditor.style.display = 'flex';
-            setTimeout(() => {
-                updateSlidingIndicator('.keybind-view-toggle', '#keybindTabIndicator', btnKeybindToggleKeyboard);
-            }, 30);
-        } catch (err) {
-            console.error('[KEYBINDS] Chyba při otevírání editoru kláves:', err);
-            showToast('Nepodařilo se načíst konfiguraci kláves.', 'error');
-            if (modalKeybindEditor) modalKeybindEditor.style.display = 'flex';
-        }
-    }
-
-    function closeKeybindEditorModal() {
-        if (!modalKeybindEditor) return;
-        modalKeybindEditor.style.display = 'none';
-        stopRecordingKeybind();
-    }
-
-    if (btnCloseKeybindEditorModal) {
-        btnCloseKeybindEditorModal.addEventListener('click', closeKeybindEditorModal);
-    }
-
-    if (modalKeybindEditor) {
-        modalKeybindEditor.addEventListener('click', (e) => {
-            if (e.target === modalKeybindEditor) {
-                closeKeybindEditorModal();
-            }
-        });
-    }
-
-    if (btnResetKeybinds) {
-        btnResetKeybinds.addEventListener('click', async () => {
-            const confirmed = confirm('Opravdu chceš resetovat všechny herní klávesy na výchozí nastavení Minecraftu?');
-            if (!confirmed) return;
-            try {
-                if (window.api && window.api.resetKeybindsDefault) {
-                    const res = await window.api.resetKeybindsDefault();
-                    if (res && Array.isArray(res.binds)) {
-                        keybindState.binds = res.binds;
-                    }
-                    recalculateKeybindStats();
-                    renderKeyboardStage();
-                    renderKeybindListView();
-                    renderKeyInspector(keybindSelectedKey);
-                    showToast('Klávesy byly resetovány na výchozí hodnoty.', 'success');
-                }
-            } catch (err) {
-                console.error('[KEYBINDS] Chyba při resetu kláves:', err);
-                showToast('Resetování kláves selhalo.', 'error');
-            }
-        });
-    }
-
-    window.openKeybindEditorModal = openKeybindEditorModal;
-    window.closeKeybindEditorModal = closeKeybindEditorModal;
-
-    window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && modalKeybindEditor && modalKeybindEditor.style.display === 'flex') {
-            if (modalKeybindRecorder && modalKeybindRecorder.style.display === 'flex') {
-                stopRecordingKeybind();
-            } else {
-                closeKeybindEditorModal();
-            }
-        }
-    });
 
     // ==========================================
     // CRASH ANALYZER & AUTONOMOUS REPAIR
@@ -11516,26 +10946,61 @@ document.addEventListener('DOMContentLoaded', async () => {
     const newProfileNameInput = document.getElementById('newProfileNameInput');
     const newProfileRamSlider = document.getElementById('newProfileRamSlider');
     const newProfileRamValueBadge = document.getElementById('newProfileRamValueBadge');
+    const createVersionGrid = document.getElementById('createVersionGrid');
+    const createLoaderGrid = document.getElementById('createLoaderGrid');
+    const createProfileAdvancedDetails = document.getElementById('createProfileAdvancedDetails');
     let newProfileSelectedIcon = 'sword';
+    let selectedCreateVersion = '26.4';
+    let selectedCreateLoader = 'fabric';
 
-    const dropdownNewLoader = setupCustomDropdown('dropdownNewProfileLoader');
+    function setCreateProfileLoader(loader) {
+        selectedCreateLoader = loader || 'fabric';
+        if (!createLoaderGrid) return;
+        createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
+            const isActive = card.dataset.loader === selectedCreateLoader;
+            card.classList.toggle('active', isActive);
+            card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        });
+    }
 
-    function syncNewProfileVersionState(selectedVersion) {
-        const isCs = isComingSoonVersion(selectedVersion);
-        const loaderContainer = document.getElementById('dropdownNewProfileLoader');
-        const hintEl = document.getElementById('newProfileComingSoonLoaderHint');
+    function setCreateProfileVersion(version) {
+        selectedCreateVersion = version || '26.4';
+        if (createVersionGrid) {
+            createVersionGrid.querySelectorAll('.cp-version-card[data-version]').forEach(card => {
+                const isActive = card.dataset.version === selectedCreateVersion;
+                card.classList.toggle('active', isActive);
+                card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+            });
+        }
+        const isCs = isComingSoonVersion(selectedCreateVersion);
         if (isCs) {
-            dropdownNewLoader?.setValue('vanilla');
+            setCreateProfileLoader('vanilla');
         }
-        if (loaderContainer) {
-            loaderContainer.classList.toggle('is-locked', isCs);
-        }
-        if (hintEl) {
-            hintEl.style.display = isCs ? 'flex' : 'none';
+        if (createLoaderGrid) {
+            createLoaderGrid.classList.toggle('is-locked', isCs);
         }
     }
 
-    const dropdownNewVersion = setupCustomDropdown('dropdownNewProfileVersion', syncNewProfileVersionState);
+    if (createVersionGrid) {
+        createVersionGrid.querySelectorAll('.cp-version-card[data-version]').forEach(card => {
+            card.setAttribute('role', 'radio');
+            card.setAttribute('aria-checked', card.classList.contains('active') ? 'true' : 'false');
+            card.addEventListener('click', () => {
+                setCreateProfileVersion(card.dataset.version);
+            });
+        });
+    }
+
+    if (createLoaderGrid) {
+        createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
+            card.setAttribute('role', 'radio');
+            card.setAttribute('aria-checked', card.classList.contains('active') ? 'true' : 'false');
+            card.addEventListener('click', () => {
+                if (isComingSoonVersion(selectedCreateVersion)) return;
+                setCreateProfileLoader(card.dataset.loader);
+            });
+        });
+    }
 
     if (newProfileRamSlider && newProfileRamValueBadge) {
         newProfileRamSliderController = setupSmoothSnapSlider(newProfileRamSlider, newProfileRamValueBadge);
@@ -11550,23 +11015,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     });
 
-    const btnToggleNewProfileJvm = document.getElementById('btnToggleNewProfileJvm');
-    const newProfileJvmCollapse = document.getElementById('newProfileJvmCollapse');
-    function setNewProfileJvmExpanded(expanded) {
-        if (btnToggleNewProfileJvm) {
-            btnToggleNewProfileJvm.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        }
-        if (newProfileJvmCollapse) {
-            newProfileJvmCollapse.classList.toggle('is-open', !!expanded);
-        }
-    }
-    if (btnToggleNewProfileJvm) {
-        btnToggleNewProfileJvm.addEventListener('click', () => {
-            const isOpen = btnToggleNewProfileJvm.getAttribute('aria-expanded') === 'true';
-            setNewProfileJvmExpanded(!isOpen);
-        });
-    }
-
     function openCreateProfileModal() {
         if (!modalCreateProfile) return;
         const count = currentConfig.profiles?.length ? currentConfig.profiles.length + 1 : 1;
@@ -11579,12 +11027,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             newProfileRamSlider.value = 4;
             updateSliderVisuals(newProfileRamSlider, newProfileRamValueBadge);
         }
-        dropdownNewVersion?.setValue('26.3');
-        dropdownNewLoader?.setValue('vanilla');
-        syncNewProfileVersionState('26.3');
+        setCreateProfileVersion('26.4');
+        setCreateProfileLoader('fabric');
         const newJvmInput = document.getElementById('newProfileJvmArgsInput');
         if (newJvmInput) newJvmInput.value = '';
-        setNewProfileJvmExpanded(false);
+        if (createProfileAdvancedDetails) {
+            createProfileAdvancedDetails.open = false;
+        }
         newProfileSelectedIcon = 'sword';
         iconButtons.forEach(b => b.classList.toggle('active', b.dataset.icon === 'sword'));
         modalCreateProfile.style.display = 'flex';
@@ -11631,8 +11080,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btnImportProfileFromProfilesTab = document.getElementById('btnImportProfileFromProfilesTab');
     if (btnImportProfileFromProfilesTab) {
         btnImportProfileFromProfilesTab.addEventListener('click', () => {
-            const impBtn = document.getElementById('btnActionImportProfile') || document.getElementById('btnOpenImportModal');
-            if (impBtn) impBtn.click();
+            openImportProfileModal();
         });
     }
     if (btnCloseCreateProfileModal) btnCloseCreateProfileModal.addEventListener('click', closeCreateProfileModal);
@@ -11646,9 +11094,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
 
-            const ver = dropdownNewVersion ? dropdownNewVersion.getValue() : '26.3';
+            const ver = selectedCreateVersion || '26.4';
             const isCs = isComingSoonVersion(ver);
-            const ldr = isCs ? 'vanilla' : (dropdownNewLoader ? dropdownNewLoader.getValue() : 'vanilla');
+            const ldr = isCs ? 'vanilla' : (selectedCreateLoader || 'fabric');
             const ram = newProfileRamSliderController ? newProfileRamSliderController.getTarget() : parseInt(newProfileRamSlider?.value || '4', 10);
             const rawJvm = document.getElementById('newProfileJvmArgsInput')?.value?.trim() || '';
             const newId = 'profile-' + Date.now();
@@ -11682,6 +11130,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             closeCreateProfileModal();
             renderProfilesList();
+            renderModsProfileDropdown();
+            refreshVersionStatuses();
             showToast(
                 isCs
                     ? `Profil "${rawName}" (${ver} • Coming Soon) byl vytvořen.`
@@ -11952,17 +11402,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    function openImportProfileModal() {
+        if (!modalImportProfile) return;
+        modalImportProfile.style.display = 'flex';
+        currentScannedData = null;
+        if (scannedInstancePreview) scannedInstancePreview.style.display = 'none';
+        if (importPathLabel) importPathLabel.textContent = 'Zatím nebyla vybrána žádná složka';
+        if (btnConfirmImport) btnConfirmImport.disabled = true;
+        loadDiscoveredProfiles();
+    }
+
     if (btnImportProfileModalOpen) {
-        btnImportProfileModalOpen.addEventListener('click', () => {
-            if (modalImportProfile) {
-                modalImportProfile.style.display = 'flex';
-                currentScannedData = null;
-                if (scannedInstancePreview) scannedInstancePreview.style.display = 'none';
-                if (importPathLabel) importPathLabel.textContent = 'Zatím nebyla vybrána žádná složka';
-                if (btnConfirmImport) btnConfirmImport.disabled = true;
-                loadDiscoveredProfiles();
-            }
-        });
+        btnImportProfileModalOpen.addEventListener('click', openImportProfileModal);
     }
 
     function closeImportModal() {
@@ -12808,7 +12259,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     // Okamžité pročištění profilu z paměti v rendereru
                     currentConfig.profiles = (currentConfig.profiles || []).filter(p => p.id !== targetId);
                     if (currentConfig.activeProfileId === targetId) {
-                        currentConfig.activeProfileId = res.activeProfileId || currentConfig.profiles[0]?.id || 'minecraft-26.3';
+                        currentConfig.activeProfileId = res.activeProfileId || currentConfig.profiles[0]?.id || null;
                         hasUserManuallySelectedProfile = false;
                     }
                     closeProfileSettingsModal();
@@ -12857,6 +12308,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     setTimeout(async () => {
                         await loadConfiguration();
                         renderProfilesList();
+                        renderModsProfileDropdown();
+                        refreshVersionStatuses();
                         alert('Data launcheru byla smazána.');
                     }, 500);
                 } else {

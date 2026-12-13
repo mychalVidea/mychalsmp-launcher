@@ -64,67 +64,19 @@ pub fn is_coming_soon_profile(profile: &Value) -> bool {
 }
 
 pub fn default_profiles() -> Value {
-    json!([
-        {
-            "id": "mychalsmp-fabric",
-            "name": "MYCHAL SMP (Optimalizováno)",
-            "type": "fabric",
-            "version": "26.3",
-            "loader": "fabric",
-            "icon": "assets/logo.png",
-            "badge": "DOPORUČENO",
-            "description": "Maximální FPS (Sodium, Lithium, Iris Shaders) + Simple Voice Chat pro MYCHAL SMP."
-        },
-        {
-            "id": "vanilla-26-4",
-            "name": "Vanilla 26.4",
-            "type": "release",
-            "version": "26.4",
-            "loader": "vanilla",
-            "icon": "latest",
-            "badge": "NEJNOVĚJŠÍ",
-            "description": "Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."
-        },
-        {
-            "id": "vanilla-26-3",
-            "name": "Vanilla 26.3",
-            "type": "release",
-            "version": "26.3",
-            "loader": "vanilla",
-            "icon": "grass",
-            "badge": "ČISTÁ HRA",
-            "description": "Čistý nemodovaný Minecraft 26.3 přímo od Mojangu."
-        },
-        {
-            "id": "vanilla-26-2",
-            "name": "Vanilla 26.2",
-            "type": "release",
-            "version": "26.2",
-            "loader": "vanilla",
-            "icon": "grass",
-            "badge": "ČISTÁ HRA",
-            "description": "Čistý nemodovaný Minecraft 26.2 přímo od Mojangu."
-        },
-        {
-            "id": "vanilla-26-1",
-            "name": "Vanilla 26.1.2",
-            "type": "release",
-            "version": "26.1.2",
-            "loader": "vanilla",
-            "icon": "grass",
-            "badge": "ČISTÁ HRA",
-            "description": "Čistý nemodovaný Minecraft 26.1.2 přímo od Mojangu."
-        }
-    ])
+    json!([])
 }
 
 pub fn default_config() -> Value {
     let game_dir = get_default_game_dir().to_string_lossy().to_string();
     let mut cfg = json!({
-        "authType": "offline",
-        "offlineUsername": "Player",
+        "authType": "none",
+        "accountType": "none",
+        "username": "",
+        "offlineUsername": "",
         "microsoftAccount": Value::Null,
-        "selectedProfile": "mychalsmp-fabric",
+        "activeProfileId": Value::Null,
+        "selectedProfile": Value::Null,
         "profiles": default_profiles(),
         "selectedServer": "mychalsmp-main",
         "servers": default_servers(),
@@ -201,33 +153,21 @@ pub fn default_config() -> Value {
     cfg
 }
 
-pub fn load_config() -> Value {
-    let config_path = get_config_path();
-    let backup_path = config_path.with_extension("json.bak");
+pub fn merge_and_normalize_config(saved: Option<Value>) -> Value {
     let mut base = default_config();
-
-    let parse_file = |p: &Path| -> Option<Value> {
-        if !p.exists() {
-            return None;
-        }
-        let raw = fs::read_to_string(p).ok()?;
-        if raw.trim().is_empty() {
-            return None;
-        }
-        serde_json::from_str::<Value>(&raw).ok()
-    };
-
-    let mut saved = parse_file(&config_path);
-    if saved.is_none() {
-        saved = parse_file(&backup_path);
-    }
+    let mut had_auth_type = false;
+    let mut had_account_type = false;
 
     if let Some(Value::Object(saved_map)) = saved {
+        had_auth_type = saved_map.contains_key("authType");
+        had_account_type = saved_map.contains_key("accountType");
         if let Value::Object(base_map) = &mut base {
             for (k, v) in saved_map {
                 match k.as_str() {
                     "ram" | "resolution" | "mods" | "playtime" | "selfNametag" | "offlineSkin" => {
-                        if let ( Some(Value::Object(b_sub)), Value::Object(s_sub) ) = (base_map.get_mut(&k), v) {
+                        if let (Some(Value::Object(b_sub)), Value::Object(s_sub)) =
+                            (base_map.get_mut(&k), v)
+                        {
                             for (sk, sv) in s_sub {
                                 b_sub.insert(sk, sv);
                             }
@@ -241,59 +181,67 @@ pub fn load_config() -> Value {
         }
     }
 
+    if had_auth_type && !had_account_type {
+        base["accountType"] = base["authType"].clone();
+    } else if !had_auth_type && had_account_type {
+        base["authType"] = base["accountType"].clone();
+    }
+
     // Decrypt microsoftAccount
     if let Some(ms) = base.get("microsoftAccount").cloned() {
         if ms.is_object() {
             match unprotect_account_from_disk(&ms) {
                 Some(unprotected) => {
-                    if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
-        for s in servers.iter_mut() {
-            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
-                if ip == "mychalsmp.xyz" {
-                    s["ip"] = json!("mychalsmp.net");
-                } else if ip == "pvp.mychalsmp.xyz" {
-                    s["ip"] = json!("pvp.mychalsmp.net");
-                }
-            }
-        }
-    }
-
-    base["microsoftAccount"] = unprotected;
+                    base["microsoftAccount"] = unprotected;
                 }
                 None => {
-                    if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
-        for s in servers.iter_mut() {
-            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
-                if ip == "mychalsmp.xyz" {
-                    s["ip"] = json!("mychalsmp.net");
-                } else if ip == "pvp.mychalsmp.xyz" {
-                    s["ip"] = json!("pvp.mychalsmp.net");
+                    base["microsoftAccount"] = Value::Null;
                 }
             }
         }
     }
 
-    base["microsoftAccount"] = Value::Null;
-                }
-            }
-        }
+    // Ensure offline sessions with missing/empty username get a valid random nick instead of "Player"/"Hrac"
+    if base
+        .get("authType")
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("offline"))
+        .unwrap_or(false)
+    {
+        let uname = base
+            .get("username")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let offline_uname = base
+            .get("offlineUsername")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+
+        let resolved = if !uname.is_empty() {
+            uname
+        } else if !offline_uname.is_empty() {
+            offline_uname
+        } else {
+            crate::auth::generate_random_offline_nick()
+        };
+        base["username"] = json!(resolved);
+        base["offlineUsername"] = json!(resolved);
     }
 
-    // Migrate default profiles (26.2 -> 26.3, ensure vanilla-26-3, vanilla-26-2, vanilla-26-1 exist unless deleted by user)
-    let deleted_defaults: Vec<String> = base
-        .get("deletedDefaultProfiles")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-
+    // Migrate existing saved profiles on disk (never auto-recreate default profiles when empty)
     if let Some(profiles) = base.get_mut("profiles").and_then(|v| v.as_array_mut()) {
         for p in profiles.iter_mut() {
             let pid = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let pver = p.get("version").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let pver = p
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if pid == "mychalsmp-fabric" {
                 if pver == "26.2" {
                     p["version"] = json!("26.3");
@@ -327,69 +275,37 @@ pub fn load_config() -> Value {
                 }
             }
         }
-        let has_or_deleted = |arr: &[Value], id: &str| {
-            deleted_defaults.iter().any(|d| d == id)
-                || arr.iter().any(|x| x.get("id").and_then(|v| v.as_str()) == Some(id))
-        };
-        if !has_or_deleted(profiles, "vanilla-26-4") {
-            profiles.insert(
-                (1usize).min(profiles.len()),
-                json!({
-                    "id": "vanilla-26-4",
-                    "name": "Vanilla 26.4",
-                    "type": "release",
-                    "version": "26.4",
-                    "loader": "vanilla",
-                    "icon": "latest",
-                    "badge": "NEJNOVĚJŠÍ",
-                    "description": "Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."
-                }),
-            );
-        }
-        if !has_or_deleted(profiles, "vanilla-26-3") {
-            profiles.insert(
-                (1usize).min(profiles.len()),
-                json!({
-                    "id": "vanilla-26-3",
-                    "name": "Vanilla 26.3",
-                    "type": "release",
-                    "version": "26.3",
-                    "loader": "vanilla",
-                    "icon": "grass",
-                    "badge": "ČISTÁ HRA",
-                    "description": "Čistý nemodovaný Minecraft 26.3 přímo od Mojangu."
-                }),
-            );
-        }
-        if !has_or_deleted(profiles, "vanilla-26-2") {
-            profiles.push(json!({
-                "id": "vanilla-26-2",
-                "name": "Vanilla 26.2",
-                "type": "release",
-                "version": "26.2",
-                "loader": "vanilla",
-                "icon": "grass",
-                "badge": "ČISTÁ HRA",
-                "description": "Čistý nemodovaný Minecraft 26.2 přímo od Mojangu."
-            }));
-        }
-        if !has_or_deleted(profiles, "vanilla-26-1") {
-            profiles.push(json!({
-                "id": "vanilla-26-1",
-                "name": "Vanilla 26.1.2",
-                "type": "release",
-                "version": "26.1.2",
-                "loader": "vanilla",
-                "icon": "grass",
-                "badge": "ČISTÁ HRA",
-                "description": "Čistý nemodovaný Minecraft 26.1.2 přímo od Mojangu."
-            }));
+    }
+
+    let profiles_empty = !has_profiles(&base);
+    if profiles_empty {
+        base["activeProfileId"] = Value::Null;
+        base["selectedProfile"] = Value::Null;
+    } else if base
+        .get("activeProfileId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        if let Some(sel) = base
+            .get("selectedProfile")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+        {
+            base["activeProfileId"] = json!(sel);
         }
     }
 
     if let Some(servers) = base.get_mut("servers").and_then(|v| v.as_array_mut()) {
         for s in servers.iter_mut() {
-            if let Some(ip) = s.get("ip").and_then(|v| v.as_str()).map(|x| x.trim().to_ascii_lowercase()) {
+            if let Some(ip) = s
+                .get("ip")
+                .and_then(|v| v.as_str())
+                .map(|x| x.trim().to_ascii_lowercase())
+            {
                 if ip == "mychalsmp.xyz" {
                     s["ip"] = json!("mychalsmp.net");
                 } else if ip == "pvp.mychalsmp.xyz" {
@@ -402,9 +318,34 @@ pub fn load_config() -> Value {
     base
 }
 
+pub fn load_config() -> Value {
+    let config_path = get_config_path();
+    let backup_path = config_path.with_extension("json.bak");
+
+    let parse_file = |p: &Path| -> Option<Value> {
+        if !p.exists() {
+            return None;
+        }
+        let raw = fs::read_to_string(p).ok()?;
+        if raw.trim().is_empty() {
+            return None;
+        }
+        serde_json::from_str::<Value>(&raw).ok()
+    };
+
+    let mut saved = parse_file(&config_path);
+    if saved.is_none() {
+        saved = parse_file(&backup_path);
+    }
+
+    merge_and_normalize_config(saved)
+}
+
 pub fn save_config(new_config: &Value) -> Value {
     let mut current = load_config();
     if let (Some(curr_map), Some(new_map)) = (current.as_object_mut(), new_config.as_object()) {
+        let sets_auth_type = new_map.contains_key("authType");
+        let sets_account_type = new_map.contains_key("accountType");
         for (k, v) in new_map {
             if k == "microsoftAccount" && v.is_object() {
                 let has_raw_token = v.get("accessToken").and_then(|x| x.as_str()).is_some()
@@ -424,6 +365,15 @@ pub fn save_config(new_config: &Value) -> Value {
                 }
             }
             curr_map.insert(k.clone(), v.clone());
+        }
+        if sets_auth_type && !sets_account_type {
+            if let Some(val) = curr_map.get("authType").cloned() {
+                curr_map.insert("accountType".to_string(), val);
+            }
+        } else if !sets_auth_type && sets_account_type {
+            if let Some(val) = curr_map.get("accountType").cloned() {
+                curr_map.insert("authType".to_string(), val);
+            }
         }
     }
 
@@ -464,6 +414,30 @@ pub fn get_config_for_renderer() -> Value {
         }
     }
     cfg
+}
+
+pub fn has_profiles(config: &Value) -> bool {
+    config
+        .get("profiles")
+        .and_then(|p| p.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false)
+}
+
+pub fn resolve_target_profile_id(config: &Value, profile_id: Option<&str>) -> Option<String> {
+    profile_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            config
+                .get("activeProfileId")
+                .or_else(|| config.get("selectedProfile"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
 }
 
 pub fn resolve_profile_dir(config: &Value, profile_id: Option<&str>) -> PathBuf {
@@ -529,9 +503,11 @@ pub fn sync_self_nametag_config(config: &Value) {
     };
 
     write_to(&base_dir);
-    let selected_dir = resolve_profile_dir(config, None);
-    if selected_dir != base_dir {
-        write_to(&selected_dir);
+    if has_profiles(config) && resolve_target_profile_id(config, None).is_some() {
+        let selected_dir = resolve_profile_dir(config, None);
+        if selected_dir != base_dir {
+            write_to(&selected_dir);
+        }
     }
 }
 
@@ -552,19 +528,62 @@ mod tests {
     }
 
     #[test]
-    fn test_default_profiles_include_released_26_4_profile() {
+    fn test_default_config_starts_with_empty_profiles_and_unauthenticated() {
         let profiles = default_profiles();
         let arr = profiles.as_array().expect("default_profiles should be an array");
-        let p264 = arr
-            .iter()
-            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("vanilla-26-4"))
-            .expect("vanilla-26-4 should exist in default profiles");
-        assert_eq!(p264.get("version").and_then(|v| v.as_str()), Some("26.4"));
-        assert_eq!(p264.get("loader").and_then(|v| v.as_str()), Some("vanilla"));
-        assert_ne!(p264.get("comingSoon").and_then(|v| v.as_bool()), Some(true));
-        let serialized = p264.to_string().to_lowercase();
-        assert!(!serialized.contains("deep freeze"));
-        assert!(!serialized.contains("coming soon"));
+        assert!(arr.is_empty(), "default_profiles should be empty on fresh install");
+
+        let cfg = default_config();
+        assert_eq!(cfg.get("profiles"), Some(&json!([])));
+        assert_eq!(cfg.get("activeProfileId"), Some(&Value::Null));
+        assert_eq!(cfg.get("selectedProfile"), Some(&Value::Null));
+        assert_eq!(cfg.get("authType").and_then(|v| v.as_str()), Some("none"));
+        assert_eq!(cfg.get("accountType").and_then(|v| v.as_str()), Some("none"));
+        assert_eq!(cfg.get("username").and_then(|v| v.as_str()), Some(""));
+        assert_eq!(cfg.get("offlineUsername").and_then(|v| v.as_str()), Some(""));
+
+        let normalized = merge_and_normalize_config(None);
+        assert_eq!(normalized.get("profiles"), Some(&json!([])));
+        assert_eq!(normalized.get("activeProfileId"), Some(&Value::Null));
+        assert_eq!(normalized.get("authType").and_then(|v| v.as_str()), Some("none"));
+        assert_eq!(normalized.get("username").and_then(|v| v.as_str()), Some(""));
+    }
+
+    #[test]
+    fn test_existing_saved_profiles_and_sessions_are_preserved() {
+        let saved_offline = json!({
+            "authType": "offline",
+            "offlineUsername": "KarelTester",
+            "selectedProfile": "custom-1",
+            "profiles": [
+                {
+                    "id": "custom-1",
+                    "name": "Můj profil",
+                    "version": "26.3",
+                    "loader": "fabric"
+                }
+            ]
+        });
+        let loaded = merge_and_normalize_config(Some(saved_offline));
+        assert_eq!(loaded.get("authType").and_then(|v| v.as_str()), Some("offline"));
+        assert_eq!(loaded.get("accountType").and_then(|v| v.as_str()), Some("offline"));
+        assert_eq!(loaded.get("username").and_then(|v| v.as_str()), Some("KarelTester"));
+        assert_eq!(loaded.get("activeProfileId").and_then(|v| v.as_str()), Some("custom-1"));
+        assert_eq!(loaded["profiles"].as_array().unwrap().len(), 1);
+
+        let saved_empty_offline = json!({
+            "authType": "offline",
+            "username": "",
+            "offlineUsername": "",
+            "profiles": []
+        });
+        let loaded_empty = merge_and_normalize_config(Some(saved_empty_offline));
+        let gen_nick = loaded_empty.get("username").and_then(|v| v.as_str()).unwrap_or("");
+        assert!((3..=12).contains(&gen_nick.len()));
+        assert!(gen_nick.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(!gen_nick.eq_ignore_ascii_case("hrac"));
+        assert!(!gen_nick.eq_ignore_ascii_case("player"));
+        assert_eq!(loaded_empty.get("activeProfileId"), Some(&Value::Null));
     }
 }
 

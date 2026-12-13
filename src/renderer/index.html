@@ -10,8 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.6.8">
-    <link rel="stylesheet" href="css/style.css?v=1.6.9">
+    <link rel="stylesheet" href="css/style.css?v=1.7.0">
 </head>
 
 <body>
@@ -204,7 +203,7 @@
                             <div class="stage-keyart-overlay"></div>
                             <div class="stage-bg-overlay"></div>
                             <div class="stage-caption">
-                                <h1 class="stage-title">Vítej zpět, <span id="heroPlayerNick">Hráč</span>!</h1>
+                                <h1 class="stage-title">Vítej zpět, <span id="heroPlayerNick">Nepřihlášen</span>!</h1>
                                 <p class="stage-subtitle" id="heroPlayerSubtitle">Vyber profil a vyraz na server.</p>
                                 <div class="hero-live-stats" id="heroLiveStats">
                                     <div class="hero-stat-chip" id="heroStatActiveProfile" title="Aktivní profil">
@@ -244,13 +243,39 @@
                                     </div>
                                 </div>
                                 <div class="stage-nick-pill" id="stageNickPill">
-                                    <span id="heroNickLabel">Hráč</span>
+                                    <span id="heroNickLabel">Nepřihlášen</span>
                                     <button class="stage-edit-btn" id="btnEditNickFromHero" title="Změnit postavu">
                                         <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                             <path d="M12 20h9"></path>
                                             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
                                         </svg>
                                     </button>
+                                </div>
+                                <div class="hero-auth-prompt-card" id="heroAuthPromptCard" style="display: none;">
+                                    <div class="hero-auth-prompt-icon" aria-hidden="true">
+                                        <svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--blue" viewBox="0 0 24 24">
+                                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                                            <circle cx="12" cy="7" r="4"></circle>
+                                        </svg>
+                                    </div>
+                                    <div class="hero-auth-prompt-text">
+                                        <h3 class="hero-auth-prompt-title">Připojit účet</h3>
+                                        <p class="hero-auth-prompt-desc">Přihlas se přes Microsoft nebo vyzkoušej offline testování.</p>
+                                    </div>
+                                    <div class="hero-auth-prompt-actions">
+                                        <button type="button" class="mc-btn mc-btn-primary hero-auth-ms-btn" id="btnHeroLoginMicrosoft">
+                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                                <rect x="3" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                                <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                                <rect x="3" y="13" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                                <rect x="13" y="13" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                            </svg>
+                                            <span>Přihlásit se přes Microsoft</span>
+                                        </button>
+                                        <button type="button" class="hero-auth-offline-btn" id="btnHeroOfflineTest">
+                                            Offline testování
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                             <div class="stage-showcase-spacer" aria-hidden="true"></div>
@@ -300,21 +325,14 @@
                                 </svg>
                                 <span class="action-btn-label">Screenshoty</span>
                             </button>
-                            <button class="mc-btn mc-btn-secondary dash-action-chip" id="btnOpenKeybindEditor"
-                                title="Editor herních kláves a ovládání">
+                            <button class="mc-btn mc-btn-secondary dash-action-chip" id="btnManageProfilesQuick"
+                                title="Spravovat herní profily">
                                 <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <rect x="2" y="4" width="20" height="16" rx="2.5" ry="2.5" />
-                                    <line x1="6" y1="8" x2="6.01" y2="8" />
-                                    <line x1="10" y1="8" x2="10.01" y2="8" />
-                                    <line x1="14" y1="8" x2="14.01" y2="8" />
-                                    <line x1="18" y1="8" x2="18.01" y2="8" />
-                                    <line x1="6" y1="12" x2="6.01" y2="12" />
-                                    <line x1="10" y1="12" x2="10.01" y2="12" />
-                                    <line x1="14" y1="12" x2="14.01" y2="12" />
-                                    <line x1="18" y1="12" x2="18.01" y2="12" />
-                                    <line x1="7" y1="16" x2="17" y2="16" />
+                                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                    <polyline points="2 17 12 22 22 17"></polyline>
+                                    <polyline points="2 12 12 17 22 12"></polyline>
                                 </svg>
-                                <span class="action-btn-label">Klávesy</span>
+                                <span class="action-btn-label">Spravovat profily</span>
                             </button>
                             <button class="mc-btn mc-btn-secondary dash-action-chip" id="btnImportProfileModalOpen"
                                 title="Importovat profil ze ZIP / složky">
@@ -327,175 +345,34 @@
                             </button>
                         </div>
 
-                        <!-- Last Played Profiles List (Dawn Client Inspiration) -->
+                        <!-- Profiles List -->
                         <div class="profiles-section">
-                            <div class="section-title-row">
-                                <div class="section-heading" id="profilesSectionHeading">
-                                    <span class="clock-icon" id="profilesSectionIcon">
-                                        <svg class="ui-icon-svg" viewBox="0 0 24 24">
-                                            <line x1="6" y1="12" x2="10" y2="12"></line>
-                                            <line x1="8" y1="10" x2="8" y2="14"></line>
-                                            <line x1="15" y1="13" x2="15.01" y2="13"></line>
-                                            <line x1="18" y1="11" x2="18.01" y2="11"></line>
-                                            <rect x="2" y="6" width="20" height="12" rx="6"></rect>
-                                        </svg>
-                                    </span>
-                                    <span id="profilesSectionTitle">Dostupné herní profily</span>
-                                </div>
-                            </div>
-
                             <div class="profile-cards-list" id="profileCardsList">
-                                <!-- Profile Card 1: Minecraft 26.3 -->
-                                <div class="profile-row-card active-profile" data-profile-id="minecraft-26.3">
-                                    <div class="profile-card-keyart-bg"
-                                        style="background-image: url('assets/keyarts/card-26.3.webp');"></div>
-                                    <div class="profile-card-keyart-overlay"></div>
-                                    <div class="profile-icon-box">
-                                        <img src="assets/icons/newest.png" class="profile-3d-float-icon"
-                                            alt="Minecraft 26.3" draggable="false" />
+                                <div class="profiles-empty-state">
+                                    <div class="profiles-empty-icon" aria-hidden="true">
+                                        <svg class="ui-icon-svg ui-icon-svg--xl ui-icon-svg--blue" viewBox="0 0 24 24">
+                                            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                            <polyline points="2 17 12 22 22 17"></polyline>
+                                            <polyline points="2 12 12 17 22 12"></polyline>
+                                        </svg>
                                     </div>
-                                    <div class="profile-details">
-                                        <div class="profile-title-line">
-                                            <span class="p-name">Minecraft 26.3</span>
-                                        </div>
-                                        <div class="p-meta">26.3 • Zatím nehráno</div>
-                                    </div>
-                                    <div class="profile-actions">
-                                        <button class="mc-btn mc-btn-primary btn-launch-profile"
-                                            data-profile-id="minecraft-26.3">
-                                            <span>
-                                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                                    <polyline points="7 10 12 15 17 10"></polyline>
-                                                    <line x1="12" y1="15" x2="12" y2="1"></line>
-                                                </svg>
-                                                Stáhnout
-                                            </span>
-                                        </button>
-                                        <button class="mc-btn mc-btn-secondary btn-profile-settings"
-                                            title="Nastavení profilu">
+                                    <h3 class="profiles-empty-title">Zatím nemáš žádný profil</h3>
+                                    <p class="profiles-empty-desc">Vytvoř si první profil nebo importuj existující instalaci.</p>
+                                    <div class="profiles-empty-actions">
+                                        <button type="button" class="mc-btn mc-btn-primary" id="btnEmptyCreateProfile">
                                             <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <circle cx="12" cy="12" r="3"></circle>
-                                                <path
-                                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-                                                </path>
+                                                <line x1="12" y1="5" x2="12" y2="19"></line>
+                                                <line x1="5" y1="12" x2="19" y2="12"></line>
                                             </svg>
+                                            <span>Vytvořit profil</span>
                                         </button>
-                                    </div>
-                                </div>
-
-                                <!-- Profile Card 2: Minecraft 26.2 -->
-                                <div class="profile-row-card" data-profile-id="minecraft-26.2">
-                                    <div class="profile-card-keyart-bg"
-                                        style="background-image: url('assets/keyarts/card-26.2.webp');"></div>
-                                    <div class="profile-card-keyart-overlay"></div>
-                                    <div class="profile-icon-box">
-                                        <img src="assets/icons/mostplayed.png" class="profile-3d-float-icon"
-                                            alt="Minecraft 26.2" draggable="false" />
-                                    </div>
-                                    <div class="profile-details">
-                                        <div class="profile-title-line">
-                                            <span class="p-name">Minecraft 26.2</span>
-                                        </div>
-                                        <div class="p-meta">26.2 • Zatím nehráno</div>
-                                    </div>
-                                    <div class="profile-actions">
-                                        <button class="mc-btn mc-btn-primary btn-launch-profile"
-                                            data-profile-id="minecraft-26.2">
-                                            <span>
-                                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"
-                                                    fill="currentColor">
-                                                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                                                </svg>
-                                                Hrát
-                                            </span>
-                                        </button>
-                                        <button class="mc-btn mc-btn-secondary btn-profile-settings"
-                                            title="Nastavení profilu">
+                                        <button type="button" class="mc-btn mc-btn-secondary" id="btnEmptyImportProfile">
                                             <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <circle cx="12" cy="12" r="3"></circle>
-                                                <path
-                                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-                                                </path>
+                                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                                <polyline points="7 10 12 15 17 10"></polyline>
+                                                <line x1="12" y1="15" x2="12" y2="3"></line>
                                             </svg>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <!-- Profile Card 3: Minecraft 26.1.2 -->
-                                <div class="profile-row-card" data-profile-id="minecraft-26.1.2">
-                                    <div class="profile-card-keyart-bg"
-                                        style="background-image: url('assets/keyarts/card-26.1.webp');"></div>
-                                    <div class="profile-card-keyart-overlay"></div>
-                                    <div class="profile-icon-box">
-                                        <img src="assets/icons/old.png" class="profile-3d-float-icon"
-                                            alt="Minecraft 26.1.2" draggable="false" />
-                                    </div>
-                                    <div class="profile-details">
-                                        <div class="profile-title-line">
-                                            <span class="p-name">Minecraft 26.1.2</span>
-                                        </div>
-                                        <div class="p-meta">26.1.2 • Zatím nehráno</div>
-                                    </div>
-                                    <div class="profile-actions">
-                                        <button class="mc-btn mc-btn-primary btn-launch-profile"
-                                            data-profile-id="minecraft-26.1.2">
-                                            <span>
-                                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                                    <polyline points="7 10 12 15 17 10"></polyline>
-                                                    <line x1="12" y1="15" x2="12" y2="1"></line>
-                                                </svg>
-                                                Stáhnout
-                                            </span>
-                                        </button>
-                                        <button class="mc-btn mc-btn-secondary btn-profile-settings"
-                                            title="Nastavení profilu">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <circle cx="12" cy="12" r="3"></circle>
-                                                <path
-                                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-                                                </path>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <!-- Profile Card 4: Minecraft 1.21.11 -->
-                                <div class="profile-row-card" data-profile-id="minecraft-1.21.11">
-                                    <div class="profile-card-keyart-bg"
-                                        style="background-image: url('assets/keyarts/card-1.21.11.webp');"></div>
-                                    <div class="profile-card-keyart-overlay"></div>
-                                    <div class="profile-icon-box">
-                                        <img src="assets/icons/old.png" class="profile-3d-float-icon"
-                                            alt="Minecraft 1.21.11" draggable="false" />
-                                    </div>
-                                    <div class="profile-details">
-                                        <div class="profile-title-line">
-                                            <span class="p-name">Minecraft 1.21.11</span>
-                                        </div>
-                                        <div class="p-meta">1.21.11 • Zatím nehráno</div>
-                                    </div>
-                                    <div class="profile-actions">
-                                        <button class="mc-btn mc-btn-primary btn-launch-profile"
-                                            data-profile-id="minecraft-1.21.11">
-                                            <span>
-                                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                                    <polyline points="7 10 12 15 17 10"></polyline>
-                                                    <line x1="12" y1="15" x2="12" y2="1"></line>
-                                                </svg>
-                                                Stáhnout
-                                            </span>
-                                        </button>
-                                        <button class="mc-btn mc-btn-secondary btn-profile-settings"
-                                            title="Nastavení profilu">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <circle cx="12" cy="12" r="3"></circle>
-                                                <path
-                                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-                                                </path>
-                                            </svg>
+                                            <span>Importovat profil</span>
                                         </button>
                                     </div>
                                 </div>
@@ -503,41 +380,22 @@
                         </div>
                     </div>
 
-                    <!-- Right Area: Featured Server Banner & Quick Play Tracker -->
+                    <!-- Right Area: Interactive Morphing Server List -->
                     <div class="dash-right">
-                        <!-- Featured Big Server Banner: MYCHAL SMP -->
-                        <div class="server-banner-card">
-                            <div class="server-banner-header">
-                                <img src="assets/server-icon.png" alt="Server Icon" class="banner-server-icon">
-                                <div class="banner-server-info">
-                                    <div class="banner-server-title">MYCHAL <span>SMP</span></div>
-                                    <div class="banner-server-ip">mychalsmp.net</div>
-                                </div>
-                            </div>
-                            <div class="banner-telemetry-row">
-                                <div class="banner-stat">
-                                    <span class="stat-lbl">HRÁČI</span>
-                                    <span class="stat-val stat-green" id="serverPlayersCount">-- / 100</span>
-                                </div>
-                                <div class="banner-stat">
-                                    <span class="stat-lbl">ODEZVA</span>
-                                    <span class="stat-val" id="serverPingVal">-- ms</span>
-                                </div>
-                                <div class="banner-stat">
-                                    <span class="stat-lbl">VERZE</span>
-                                    <span class="stat-val stat-blue" id="serverVersionVal">26.3</span>
-                                </div>
-                            </div>
-                            <button class="mc-btn mc-btn-quickplay" id="btnQuickPlayMychal">
-                                <span>
-                                    <svg class="ui-icon-svg ui-icon-svg--sm btn-quickplay-icon" viewBox="0 0 24 24"
-                                        fill="currentColor">
-                                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                        <!-- Server Tracker / Quick Play List -->
+                        <div class="tracker-card">
+                            <div class="tracker-header">
+                                <span>Moje servery</span>
+                                <button class="btn-text-action" id="btnAddCustomServer">
+                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                                        <line x1="5" y1="12" x2="19" y2="12"></line>
                                     </svg>
-                                    PŘIPOJIT SE
-                                </span>
-                            </button>
-                            <div id="wardenBlockedAlert" class="warden-blocked-banner" style="display: none;">
+                                    Přidat
+                                </button>
+                            </div>
+
+                            <div id="wardenBlockedAlert" class="warden-blocked-banner" style="display: none; margin-bottom: 10px;">
                                 <div class="warden-banner-content">
                                     <span class="warden-banner-icon">
                                         <svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--red" viewBox="0 0 24 24">
@@ -551,20 +409,6 @@
                                 </div>
                                 <button type="button" class="btn-warden-action" id="btnOpenWardenModal">Vyřešit</button>
                             </div>
-                        </div>
-
-                        <!-- Server Tracker / History List -->
-                        <div class="tracker-card">
-                            <div class="tracker-header">
-                                <span>Moje servery</span>
-                                <button class="btn-text-action" id="btnAddCustomServer">
-                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                        <line x1="12" y1="5" x2="12" y2="19"></line>
-                                        <line x1="5" y1="12" x2="19" y2="12"></line>
-                                    </svg>
-                                    Přidat
-                                </button>
-                            </div>
 
                             <div class="tracked-servers-list" id="trackedServersList">
                                 <!-- Official Server -->
@@ -572,7 +416,7 @@
                                     <img src="assets/server-icon.png" class="item-server-icon">
                                     <div class="item-info">
                                         <div class="item-name-row">
-                                            <span class="item-name">MYCHAL SMP</span>
+                                            <span class="item-name"><span class="brand-mychal-blue">MYCHAL</span> <span class="brand-smp-white">SMP</span></span>
                                         </div>
                                         <div class="item-ip">mychalsmp.net</div>
                                     </div>
@@ -1077,15 +921,15 @@
                                         Microsoft účet
                                     </span>
                                 </div>
-                                <input type="text" id="inputNick" class="input-text" placeholder="Zadej herní nick..."
+                                <input type="text" id="inputNick" class="input-text" placeholder="Náhodný nick (3–12 znaků)"
                                     maxlength="16">
                             </div>
 
                             <div class="form-group form-group--auth">
                                 <label>Typ účtu</label>
                                 <div class="auth-toggle-group">
-                                    <button class="btn-auth-type active" id="authOfflineBtn" type="button">
-                                        <strong>Offline</strong>
+                                    <button class="btn-auth-type" id="authOfflineBtn" type="button">
+                                        <strong>Offline testování</strong>
                                     </button>
                                     <button class="btn-auth-type" id="authMicrosoftBtn" type="button">
                                         <strong>Microsoft</strong>
@@ -1171,7 +1015,7 @@
                             </div>
                         </div>
 
-                        <!-- OFFLINE ACCOUNT PANEL -->
+                        <!-- OFFLINE TESTING PANEL -->
                         <div id="panelOfflineSkin" class="skin-account-panel">
                             <div class="offline-skin-notice">
                                 <span class="notice-icon">
@@ -1182,8 +1026,8 @@
                                     </svg>
                                 </span>
                                 <div>
-                                    <strong>Offline profil</strong><br>
-                                    Skin se uloží lokálně do launcheru.
+                                    <strong>Offline testování</strong><br>
+                                    Určeno pro lokální a offline testování.
                                 </div>
                             </div>
 
@@ -2168,247 +2012,13 @@
         </div>
     </div>
 
-    <!-- Modal: Editor herních kláves a ovládání -->
-    <div class="launcher-modal-overlay" id="modalKeybindEditor" style="display: none;">
-        <div class="launcher-modal-card modal-card-wide keybind-modal-card"
-            style="max-width: 1100px; width: 95%; max-height: 92vh; display: flex; flex-direction: column;">
-            <div class="modal-header keybind-modal-header">
-                <div class="modal-title-box">
-                    <span class="modal-icon">
-                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                            <rect x="2" y="4" width="20" height="16" rx="2.5" ry="2.5" />
-                            <line x1="6" y1="8" x2="6.01" y2="8" />
-                            <line x1="10" y1="8" x2="10.01" y2="8" />
-                            <line x1="14" y1="8" x2="14.01" y2="8" />
-                            <line x1="18" y1="8" x2="18.01" y2="8" />
-                            <line x1="6" y1="12" x2="6.01" y2="12" />
-                            <line x1="10" y1="12" x2="10.01" y2="12" />
-                            <line x1="14" y1="12" x2="14.01" y2="12" />
-                            <line x1="18" y1="12" x2="18.01" y2="12" />
-                            <line x1="7" y1="16" x2="17" y2="16" />
-                        </svg>
-                    </span>
-                    <div>
-                        <div style="display: flex; align-items: center; gap: 10px;">
-                            <h3 style="margin: 0;">Klávesy a ovládání</h3>
-                            <span class="keybind-global-badge">Globální synchronizace</span>
-                        </div>
-                        <p class="modal-subtitle"
-                            style="margin: 2px 0 0 0; font-size: 0.8rem; color: var(--text-muted);">
-                            Automaticky ukládá změny pro všechny profily a načítá bindy nainstalovaných módů
-                        </p>
-                    </div>
-                </div>
-
-                <div class="keybind-header-actions">
-                    <div id="keybindConflictPill" class="keybind-conflict-chip clean" title="Stav konfliktů kláves">
-                        <span class="conflict-dot"></span>
-                        <span id="keybindConflictText">0 konfliktů</span>
-                    </div>
-
-                    <div class="keybind-view-toggle">
-                        <div class="keybind-tab-indicator" id="keybindTabIndicator"></div>
-                        <button type="button" class="view-toggle-btn active" id="btnKeybindToggleKeyboard"
-                            title="Vizuální klávesnice">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                <rect x="2" y="4" width="20" height="16" rx="2" />
-                                <path
-                                    d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10" />
-                            </svg>
-                            <span>Klávesnice</span>
-                        </button>
-                        <button type="button" class="view-toggle-btn" id="btnKeybindToggleList"
-                            title="Kategorizovaný seznam">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                <line x1="8" y1="6" x2="21" y2="6" />
-                                <line x1="8" y1="12" x2="21" y2="12" />
-                                <line x1="8" y1="18" x2="21" y2="18" />
-                                <line x1="3" y1="6" x2="3.01" y2="6" />
-                                <line x1="3" y1="12" x2="3.01" y2="12" />
-                                <line x1="3" y1="18" x2="3.01" y2="18" />
-                            </svg>
-                            <span>Seznam</span>
-                        </button>
-                    </div>
-
-                    <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnResetKeybinds"
-                        title="Obnovit výchozí klávesy">
-                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                            <polyline points="1 4 1 10 7 10" />
-                            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-                        </svg>
-                        <span>Resetovat</span>
-                    </button>
-
-                    <button class="modal-close-btn" id="btnCloseKeybindEditorModal">
-                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                            <line x1="18" y1="6" x2="6" y2="18"></line>
-                            <line x1="6" y1="6" x2="18" y2="18"></line>
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Toolbar: Search and Category Filtering (Viditelné pouze v zobrazení Seznamu) -->
-            <div class="keybind-filter-toolbar" id="keybindFilterToolbar" style="display: none;">
-                <div class="keybind-search-box">
-                    <svg class="ui-icon-svg ui-icon-svg--xs keybind-search-icon" viewBox="0 0 24 24">
-                        <circle cx="11" cy="11" r="8"></circle>
-                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                    </svg>
-                    <input type="text" id="keybindSearchInput" class="keybind-search-input"
-                        placeholder="Hledat akci nebo klávesu (např. W, Sprint, Zoom, Voice)...">
-                    <button type="button" id="btnClearKeybindSearch" class="keybind-clear-search" style="display: none;"
-                        aria-label="Vymazat hledání">
-                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <line x1="18" y1="6" x2="6" y2="18"></line>
-                            <line x1="6" y1="6" x2="18" y2="18"></line>
-                        </svg>
-                    </button>
-                </div>
-
-                <div class="keybind-category-chips" id="keybindCategoryChips">
-                    <button type="button" class="cat-chip active" data-category="all">Vše</button>
-                    <button type="button" class="cat-chip" data-category="movement">Pohyb</button>
-                    <button type="button" class="cat-chip" data-category="gameplay">Hratelnost</button>
-                    <button type="button" class="cat-chip" data-category="inventory">Inventář</button>
-                    <button type="button" class="cat-chip" data-category="multiplayer">Multiplayer</button>
-                    <button type="button" class="cat-chip" data-category="misc">Různé</button>
-                    <button type="button" class="cat-chip" data-category="mods">Módy</button>
-                    <button type="button" class="cat-chip chip-conflicts" data-category="conflicts"
-                        id="chipOnlyConflicts" style="display: none;">
-                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                            <path
-                                d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z">
-                            </path>
-                            <line x1="12" y1="9" x2="12" y2="13"></line>
-                            <line x1="12" y1="17" x2="12.01" y2="17"></line>
-                        </svg>
-                        <span>Jen konflikty</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="modal-body keybind-modal-body" style="overflow-y: auto; flex: 1; padding: 16px 20px;">
-                <!-- 1. Keyboard View -->
-                <div class="keybind-keyboard-view" id="keybindKeyboardView">
-                    <div class="keyboard-board-wrapper">
-                        <div class="keyboard-stage" id="keyboardStage">
-                            <!-- Dynamicky vyrenderované klávesy v layoutu -->
-                        </div>
-                        <!-- Dedikovaný panel myši -->
-                        <div class="mouse-stage" id="mouseStage">
-                            <div class="mouse-panel-header">
-                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                    <rect x="6" y="3" width="12" height="18" rx="6"></rect>
-                                    <line x1="12" y1="7" x2="12" y2="11"></line>
-                                </svg>
-                                <span>Tlačítka myši</span>
-                            </div>
-                            <div class="mouse-buttons-row" id="mouseButtonsRow">
-                                <!-- Levé tl, Pravé tl, Kolečko, Myš 4, Myš 5 -->
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Inspector bar: Informace o vybrané klávese -->
-                    <div class="keybind-inspector-card" id="keybindInspectorCard">
-                        <div class="inspector-empty" id="inspectorEmptyState">
-                            <span>Klikni na libovolnou klávesu na klávesnici pro zobrazení přiřazených akcí nebo změnu
-                                bindu.</span>
-                        </div>
-                        <div class="inspector-active" id="inspectorActiveContent" style="display: none;">
-                            <div class="inspector-header">
-                                <div class="inspector-key-badge" id="inspectorKeyBadge">W</div>
-                                <div class="inspector-meta">
-                                    <h4 id="inspectorKeyTitle">Klávesa: W</h4>
-                                    <div class="inspector-sub" id="inspectorKeySubtitle">1 přiřazená akce</div>
-                                </div>
-                                <div class="inspector-actions-btn-group">
-                                    <button type="button" class="mc-btn mc-btn-primary btn-sm"
-                                        id="btnInspectorAssignNew">
-                                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                                            <line x1="12" y1="5" x2="12" y2="19"></line>
-                                            <line x1="5" y1="12" x2="19" y2="12"></line>
-                                        </svg>
-                                        <span>Přiřadit novou akci</span>
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="inspector-bindings-list" id="inspectorBindingsList">
-                                <!-- Akce přiřazené k této klávese -->
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 2. Categorized List View -->
-                <div class="keybind-list-view" id="keybindListView" style="display: none;">
-                    <div class="keybind-categories-container" id="keybindCategoriesContainer">
-                        <!-- Kategorie a jednotlivé řádky akcí -->
-                    </div>
-                </div>
-            </div>
-
-            <!-- Modal footer se stavem a rychlou nápovědou -->
-            <div class="modal-footer keybind-modal-footer">
-                <div class="keybind-footer-info">
-                    <span class="footer-legend-item"><span class="legend-dot dot-bound"></span> Přiřazená klávesa</span>
-                    <span class="footer-legend-item"><span class="legend-dot dot-conflict"></span> Konflikt (více
-                        akcí)</span>
-                    <span class="footer-legend-item"><span class="legend-dot dot-free"></span> Volná klávesa</span>
-                </div>
-                <div class="keybind-save-status" id="keybindAutoSaveIndicator">
-                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
-                        <polyline points="20 6 9 17 4 12"></polyline>
-                    </svg>
-                    <span id="keybindAutoSaveText">Všechny bindy uloženy globálně</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Mini Modal: Nahrávání klávesy / Rebind Dialog -->
-    <div class="launcher-modal-overlay" id="modalKeybindRecorder" style="display: none; z-index: 99999;">
-        <div class="launcher-modal-card recorder-modal-card"
-            style="max-width: 480px; width: 90%; text-align: center; padding: 24px;">
-            <div class="recorder-pulse-indicator">
-                <div class="recorder-dot"></div>
-                <span class="recorder-badge">ČEKÁM NA STISK KLÁVESY</span>
-            </div>
-            <h3 id="recorderActionTitle" style="margin: 14px 0 6px 0;">Přiřazení klávesy</h3>
-            <p id="recorderActionSubtitle" style="color: var(--text-muted); font-size: 0.88rem; margin-bottom: 20px;">
-                Stiskni libovolnou klávesu na klávesnici nebo tlačítko myši
-            </p>
-
-            <div class="recorder-key-preview" id="recorderKeyPreview">
-                [ Stiskni klávesu... ]
-            </div>
-
-            <div style="margin-top: 24px; display: flex; justify-content: center; gap: 10px;">
-                <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnRecorderUnbind"
-                    style="display: inline-flex; align-items: center; gap: 6px;">
-                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <line x1="18" y1="6" x2="6" y2="18"></line>
-                        <line x1="6" y1="6" x2="18" y2="18"></line>
-                    </svg>
-                    <span>Zrušit bind (Neobsazeno)</span>
-                </button>
-                <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnRecorderCancel">
-                    Zrušit (Esc)
-                </button>
-            </div>
-        </div>
-    </div>
     <div class="launcher-modal-overlay" id="modalCreateProfile" style="display: none;">
         <div class="launcher-modal-card create-profile-modal-card" role="dialog" aria-modal="true"
             aria-labelledby="createProfileModalTitle">
             <div class="modal-header cp-modal-header">
                 <div class="cp-modal-title-group">
                     <h3 id="createProfileModalTitle">Nový profil</h3>
-                    <p class="cp-modal-subtitle">Vyber verzi Minecraftu, mod loader a paměť RAM.</p>
+                    <p class="cp-modal-subtitle">Vyber verzi Minecraftu a mod loader.</p>
                 </div>
                 <button type="button" class="modal-close-btn cp-close-btn" id="btnCloseCreateProfileModal"
                     aria-label="Zavřít">
@@ -2424,7 +2034,7 @@
                     <div class="form-group cp-name-group">
                         <label for="newProfileNameInput">Název profilu</label>
                         <input type="text" class="text-input cp-text-input" id="newProfileNameInput"
-                            placeholder="Např. Survival 26.3" autocomplete="off">
+                            placeholder="Např. Survival 26.4" autocomplete="off">
                     </div>
                     <div class="form-group cp-icon-group">
                         <label>Ikona</label>
@@ -2445,245 +2055,135 @@
                     </div>
                 </div>
 
-                <div class="form-row-2 cp-select-row">
-                    <div class="form-group">
-                        <label>Verze Minecraftu</label>
-                        <div class="custom-dropdown" id="dropdownNewProfileVersion" data-value="26.3">
-                            <button type="button" class="custom-dropdown-trigger">
-                                <div class="custom-dropdown-selected">
-                                    <span class="custom-dropdown-selected-icon">
-                                        <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--gold" viewBox="0 0 24 24">
-                                            <polygon
-                                                points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2">
-                                            </polygon>
-                                        </svg>
-                                    </span>
-                                    <span class="custom-dropdown-selected-text">Minecraft 26.3</span>
-                                </div>
-                                <span class="custom-dropdown-chevron"><svg class="ui-icon-svg ui-icon-svg--xs"
-                                        viewBox="0 0 24 24">
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg></span>
-                            </button>
-                            <div class="custom-dropdown-menu">
-                                <div class="custom-dropdown-option" data-value="26.4" data-icon="latest">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                viewBox="0 0 24 24">
-                                                <circle cx="12" cy="12" r="10"></circle>
-                                                <polyline points="12 6 12 12 16 14"></polyline>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Minecraft 26.4 <span
-                                                    class="custom-option-tag">· Nejnovější</span></span>
-                                            <span class="custom-option-desc">Nejnovější vydaná verze Minecraftu</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                                <div class="custom-dropdown-option active" data-value="26.3" data-icon="latest">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--gold"
-                                                viewBox="0 0 24 24">
-                                                <polygon
-                                                    points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2">
-                                                </polygon>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Minecraft 26.3</span>
-                                            <span class="custom-option-desc">Doporučená verze pro MYCHAL SMP</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check">
-                                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24">
-                                            <polyline points="20 6 9 17 4 12"></polyline>
-                                        </svg>
-                                    </span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="26.2" data-icon="sword">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                viewBox="0 0 24 24">
-                                                <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline>
-                                                <line x1="13" y1="19" x2="19" y2="13"></line>
-                                                <line x1="16" y1="16" x2="20" y2="20"></line>
-                                                <line x1="19" y1="21" x2="21" y2="19"></line>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Minecraft 26.2</span>
-                                            <span class="custom-option-desc">Verze 26.2</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="26.1.2" data-icon="chest">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <path
-                                                    d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z">
-                                                </path>
-                                                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                                                <line x1="12" y1="22.08" x2="12" y2="12"></line>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Minecraft 26.1.2</span>
-                                            <span class="custom-option-desc">Legacy stabilní verze</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="1.21.11" data-icon="shield">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                viewBox="0 0 24 24">
-                                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Minecraft 1.21.11</span>
-                                            <span class="custom-option-desc">Verze 1.21.11</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                            </div>
-                        </div>
+                <div class="form-group cp-section-group">
+                    <label>Verze Minecraftu</label>
+                    <div class="cp-option-grid cp-version-grid" id="createVersionGrid" role="radiogroup"
+                        aria-label="Verze Minecraftu">
+                        <button type="button" class="cp-choice-card cp-version-card active" data-version="26.4">
+                            <span class="cp-choice-check" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">26.4</span>
+                            <span class="cp-choice-meta cp-choice-meta--recommended">Doporučeno</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-version-card" data-version="26.3">
+                            <span class="cp-choice-check" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">26.3</span>
+                            <span class="cp-choice-meta">Stabilní</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-version-card" data-version="26.2">
+                            <span class="cp-choice-check" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">26.2</span>
+                            <span class="cp-choice-meta">Starší</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-version-card" data-version="26.1.2">
+                            <span class="cp-choice-check" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">26.1.2</span>
+                            <span class="cp-choice-meta">Starší</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-version-card" data-version="1.21.11">
+                            <span class="cp-choice-check" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">1.21.11</span>
+                            <span class="cp-choice-meta">Legacy</span>
+                        </button>
                     </div>
+                </div>
 
-                    <div class="form-group">
-                        <label>Mod Loader</label>
-                        <div class="custom-dropdown" id="dropdownNewProfileLoader" data-value="vanilla">
-                            <button type="button" class="custom-dropdown-trigger">
-                                <div class="custom-dropdown-selected">
-                                    <span class="custom-dropdown-selected-icon">
-                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                                        </svg>
-                                    </span>
-                                    <span class="custom-dropdown-selected-text">Vanilla</span>
-                                </div>
-                                <span class="custom-dropdown-chevron"><svg class="ui-icon-svg ui-icon-svg--xs"
-                                        viewBox="0 0 24 24">
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg></span>
-                            </button>
-                            <div class="custom-dropdown-menu">
-                                <div class="custom-dropdown-option active" data-value="vanilla" data-icon="vanilla">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Vanilla</span>
-                                            <span class="custom-option-desc">Čistá neupravená hra</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check">
-                                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24">
-                                            <polyline points="20 6 9 17 4 12"></polyline>
-                                        </svg>
-                                    </span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="fabric" data-icon="fabric">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                viewBox="0 0 24 24">
-                                                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-                                                <polyline points="2 17 12 22 22 17"></polyline>
-                                                <polyline points="2 12 12 17 22 12"></polyline>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Fabric</span>
-                                            <span class="custom-option-desc">Moderní a rychlý mod loader</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="neoforge" data-icon="neoforge">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--gold"
-                                                viewBox="0 0 24 24">
-                                                <path
-                                                    d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z">
-                                                </path>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">NeoForge</span>
-                                            <span class="custom-option-desc">Moderní modding platforma</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                                <div class="custom-dropdown-option" data-value="forge" data-icon="forge">
-                                    <div class="custom-option-left">
-                                        <span class="custom-option-icon">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                                <path
-                                                    d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
-                                                </path>
-                                            </svg>
-                                        </span>
-                                        <div class="custom-option-text">
-                                            <span class="custom-option-title">Forge</span>
-                                            <span class="custom-option-desc">Tradiční mod loader</span>
-                                        </div>
-                                    </div>
-                                    <span class="custom-option-check"></span>
-                                </div>
-                            </div>
-                        </div>
-                        <div id="newProfileComingSoonLoaderHint" class="form-helper-note" style="display: none;">
-                            <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24">
-                                <circle cx="12" cy="12" r="10"></circle>
-                                <polyline points="12 6 12 12 16 14"></polyline>
+                <div class="form-group cp-section-group">
+                    <label>Mod Loader</label>
+                    <div class="cp-option-grid cp-loader-grid" id="createLoaderGrid" role="radiogroup"
+                        aria-label="Mod Loader">
+                        <button type="button" class="cp-choice-card cp-loader-card active" data-loader="fabric">
+                            <span class="cp-choice-icon" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                    <polyline points="2 17 12 22 22 17"></polyline>
+                                    <polyline points="2 12 12 17 22 12"></polyline>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">Fabric</span>
+                            <span class="cp-choice-meta cp-choice-meta--recommended">Doporučeno</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="vanilla">
+                            <span class="cp-choice-icon" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                    <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">Vanilla</span>
+                            <span class="cp-choice-meta">Čistá hra</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="forge">
+                            <span class="cp-choice-icon" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                    <path
+                                        d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
+                                    </path>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">Forge</span>
+                            <span class="cp-choice-meta">Klasický</span>
+                        </button>
+                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="neoforge">
+                            <span class="cp-choice-icon" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                    <path
+                                        d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z">
+                                    </path>
+                                </svg>
+                            </span>
+                            <span class="cp-choice-title">NeoForge</span>
+                            <span class="cp-choice-meta">Moderní</span>
+                        </button>
+                    </div>
+                </div>
+
+                <details class="create-profile-advanced" id="createProfileAdvancedDetails">
+                    <summary class="create-profile-advanced-summary">
+                        <span class="create-profile-advanced-label">Pokročilé nastavení</span>
+                        <span class="create-profile-advanced-meta">
+                            <span>RAM · JVM</span>
+                            <svg class="ui-icon-svg ui-icon-svg--xs create-profile-advanced-chevron" viewBox="0 0 24 24">
+                                <polyline points="6 9 12 15 18 9"></polyline>
                             </svg>
-                            <span>Tento profil je momentálně označen jako Coming Soon; zavaděč je uzamčen.</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="cp-ram-panel">
-                    <div class="cp-ram-panel-head">
-                        <span class="cp-section-label">Alokace RAM pro tento profil</span>
-                        <span class="slider-value-badge cp-ram-readout" id="newProfileRamValueBadge">4 GB</span>
-                    </div>
-                    <input type="range" min="2" max="16" step="any" value="4" class="slider cp-ram-slider"
-                        id="newProfileRamSlider">
-                </div>
-
-                <div class="cp-advanced-block">
-                    <button type="button" class="cp-advanced-toggle" id="btnToggleNewProfileJvm" aria-expanded="false">
-                        <span>Pokročilé nastavení JVM</span>
-                        <svg class="ui-icon-svg ui-icon-svg--xs cp-advanced-chevron" viewBox="0 0 24 24">
-                            <polyline points="6 9 12 15 18 9"></polyline>
-                        </svg>
-                    </button>
-                    <div class="cp-advanced-collapse" id="newProfileJvmCollapse">
-                        <div class="cp-advanced-collapse-inner">
-                            <div class="cp-advanced-field">
-                                <input type="text" class="text-input font-mono cp-text-input"
-                                    id="newProfileJvmArgsInput" placeholder="-XX:+UseZGC -Dcustom.prop=true"
-                                    spellcheck="false" autocomplete="off"
-                                    style="font-family: var(--font-mono); font-size: 11.5px;">
+                        </span>
+                    </summary>
+                    <div class="create-profile-advanced-body">
+                        <div class="cp-ram-panel">
+                            <div class="cp-ram-panel-head">
+                                <span class="cp-section-label">Alokace RAM pro tento profil</span>
+                                <span class="slider-value-badge cp-ram-readout" id="newProfileRamValueBadge">4 GB</span>
                             </div>
+                            <input type="range" min="2" max="16" step="any" value="4" class="slider cp-ram-slider"
+                                id="newProfileRamSlider">
+                        </div>
+
+                        <div class="cp-advanced-field">
+                            <label for="newProfileJvmArgsInput" class="cp-advanced-field-label">JVM argumenty</label>
+                            <input type="text" class="text-input font-mono cp-text-input"
+                                id="newProfileJvmArgsInput" placeholder="-XX:+UseZGC -Dcustom.prop=true"
+                                spellcheck="false" autocomplete="off">
                         </div>
                     </div>
-                </div>
+                </details>
             </div>
 
             <div class="modal-footer cp-modal-footer">
