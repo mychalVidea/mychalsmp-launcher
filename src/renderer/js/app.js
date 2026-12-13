@@ -5304,15 +5304,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentModFilter.version = targetVer;
             let vRadio = document.querySelector(`input[name="filterVersion"][value="${targetVer}"]`);
             if (!vRadio) {
-                const group = document.querySelector('input[name="filterVersion"]')?.closest('.filter-group');
+                const group = document.getElementById('catalogVersionRadioGroup') || document.querySelector('input[name="filterVersion"]')?.closest('.mods-advanced-options, .filter-group');
                 if (group) {
                     const label = document.createElement('label');
-                    label.className = 'filter-label';
+                    label.className = 'mods-adv-opt';
                     label.innerHTML = `<input type="radio" name="filterVersion" value="${escapeHtml(targetVer)}" checked><span>${escapeHtml(targetVer)}</span>`;
                     group.appendChild(label);
                     vRadio = label.querySelector('input');
                     vRadio.addEventListener('change', (e) => {
                         currentModFilter.version = e.target.value;
+                        updateCatalogAutoFilterSummary();
                         loadModrinthMods();
                     });
                 }
@@ -5324,6 +5325,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentModFilter.version = '26.3';
             const defaultRadio = document.querySelector('input[name="filterVersion"][value="26.3"]');
             if (defaultRadio) defaultRadio.checked = true;
+        }
+        updateCatalogAutoFilterSummary();
+    }
+
+    function updateCatalogAutoFilterSummary() {
+        const el = document.getElementById('catalogAutoFilterSummary');
+        if (!el) return;
+        const verLabel = currentModFilter.version === 'all' ? 'Všechny verze' : `MC ${currentModFilter.version || '26.3'}`;
+        const loaderRaw = currentModFilter.loader || 'fabric';
+        const loaderLabel = loaderRaw.charAt(0).toUpperCase() + loaderRaw.slice(1);
+        const type = currentModFilter.projectType || 'mod';
+        if (type === 'shader' || type === 'resourcepack') {
+            el.textContent = `${type === 'shader' ? 'Shadery' : 'Textury'} • všechny verze`;
+        } else {
+            el.textContent = `Pro ${verLabel} • ${loaderLabel}`;
         }
     }
 
@@ -6338,6 +6354,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 syncModFilterToProfile(selectedModsProfileId || currentConfig.activeProfileId);
             }
             prevCatalogType = modType;
+            updateCatalogAutoFilterSummary();
             loadModrinthMods();
         });
     });
@@ -6783,7 +6800,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 </div>
             `;
         } else if (isInstalled) {
-            statusPill = `<span class="mod-status-pill mod-status-installed"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Nainstalováno${currentVer ? ` (v${escapeHtml(currentVer)})` : ''}</span>`;
+            statusPill = '';
             btnHtml = `
                 <div class="mod-card-actions">
                     <button class="mc-btn btn-download-success btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="installed" title="Již nainstalováno v profilu">
@@ -6826,6 +6843,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const safeIconSrc = m.icon_url ? escapeHtml(m.icon_url) : 'assets/server-icon.png';
+        const showVersionMeta = !isCompatibleWithTarget || currentModFilter.version === 'all';
+        const subtleVer = (isInstalled && currentVer) ? ` · v${escapeHtml(currentVer)}` : '';
 
         return {
             hasUpdate,
@@ -6846,13 +6865,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                         <div class="mod-name-row">
                             <span class="mod-name-title">${escapeHtml(m.title)}</span>
                             ${statusPill}
-                            <span class="mod-author-lbl">od ${escapeHtml(m.author)}</span>
+                            <span class="mod-author-lbl">od ${escapeHtml(m.author)}${subtleVer}</span>
                         </div>
                         <div class="mod-desc-text">${escapeHtml(m.description)}</div>
                         <div class="mod-stats-row">
                             <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> ${downloadsFormatted} stažení</span>
                             <span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg> ${(m.follows || 1000).toLocaleString()} oblíbení</span>
-                            <span>Verze: MC ${escapeHtml(displayVersionTag)}</span>
+                            ${showVersionMeta ? `<span>MC ${escapeHtml(displayVersionTag)}</span>` : ''}
                         </div>
                     </div>
                     ${btnHtml}
@@ -7418,9 +7437,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    const btnToggleAdvancedModFilters = document.getElementById('btnToggleAdvancedModFilters');
+    const modsAdvancedDrawer = document.getElementById('modsAdvancedDrawer');
+    if (btnToggleAdvancedModFilters && modsAdvancedDrawer) {
+        btnToggleAdvancedModFilters.addEventListener('click', () => {
+            const isOpen = modsAdvancedDrawer.classList.toggle('is-open');
+            btnToggleAdvancedModFilters.classList.toggle('is-open', isOpen);
+        });
+    }
+
     document.querySelectorAll('input[name="filterVersion"]').forEach(radio => {
         radio.addEventListener('change', (e) => {
             currentModFilter.version = e.target.value;
+            updateCatalogAutoFilterSummary();
             loadModrinthMods();
         });
     });
@@ -7428,6 +7457,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('input[name="filterLoader"]').forEach(radio => {
         radio.addEventListener('change', (e) => {
             currentModFilter.loader = e.target.value;
+            updateCatalogAutoFilterSummary();
             loadModrinthMods();
         });
     });

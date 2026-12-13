@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.8.6">
+    <link rel="stylesheet" href="css/style.css?v=1.8.7">
 </head>
 
 <body>
@@ -477,41 +477,33 @@
                 <!-- Topbar: Profile Selector & Subview Switch -->
                 <div class="mods-pane-topbar">
                     <div class="mods-topbar-profile">
-                        <label for="modsProfileSelect" class="mods-picker-label">Spravovat profil:</label>
-                        <select id="modsProfileSelect" class="input-select mods-profile-dropdown"></select>
-                        <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnGoToProfilesTabFromMods"
-                            title="Otevřít správu všech profilů">
-                            <span>
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="2">
-                                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-                                    <polyline points="2 17 12 22 22 17"></polyline>
-                                    <polyline points="2 12 12 17 22 12"></polyline>
-                                </svg>
-                                Správa profilů
-                            </span>
+                        <select id="modsProfileSelect" class="input-select mods-profile-dropdown" aria-label="Vybrat profil"></select>
+                        <button type="button" class="mods-icon-action-btn" id="btnGoToProfilesTabFromMods"
+                            title="Správa profilů" aria-label="Správa profilů">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.9">
+                                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                <polyline points="2 17 12 22 22 17"></polyline>
+                                <polyline points="2 12 12 17 22 12"></polyline>
+                            </svg>
                         </button>
-                        <button type="button" class="mc-btn mc-btn-secondary btn-sm"
-                            id="btnOpenSelectedProfileModsFolder" title="Otevřít složku mods vybraného profilu">
-                            <span>
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <path
-                                        d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
-                                    </path>
-                                </svg>
-                                Složka módů
-                            </span>
+                        <button type="button" class="mods-icon-action-btn"
+                            id="btnOpenSelectedProfileModsFolder" title="Otevřít složku mods" aria-label="Otevřít složku mods">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.9">
+                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                            </svg>
                         </button>
-                        <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnOpenProfileSeedModal"
-                            title="Vlastní balíček">
-                            <span>
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-                                    <polyline points="2 17 12 22 22 17"></polyline>
-                                    <polyline points="2 12 12 17 22 12"></polyline>
-                                </svg>
-                                Vlastní balíček
-                            </span>
+                        <button type="button" class="mods-icon-action-btn" id="btnOpenProfileSeedModal"
+                            title="Sdílet nebo vložit kód balíčku" aria-label="Vlastní balíček">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.9">
+                                <circle cx="18" cy="5" r="3"></circle>
+                                <circle cx="6" cy="12" r="3"></circle>
+                                <circle cx="18" cy="19" r="3"></circle>
+                                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+                            </svg>
                         </button>
                     </div>
 
@@ -521,13 +513,11 @@
                             data-subview="catalog">
                             <span>
                                 <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <circle cx="12" cy="12" r="10"></circle>
-                                    <line x1="2" y1="12" x2="22" y2="12"></line>
-                                    <path
-                                        d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z">
-                                    </path>
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="7 10 12 15 17 10"></polyline>
+                                    <line x1="12" y1="15" x2="12" y2="3"></line>
                                 </svg>
-                                Katalog
+                                Přidat nové
                             </span>
                         </button>
                         <button type="button" class="mods-switch-btn" id="btnSwitchInstalledMods"
@@ -540,7 +530,7 @@
                                     <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
                                     <line x1="12" y1="22.08" x2="12" y2="12"></line>
                                 </svg>
-                                Nainstalované (<span id="installedModsCount">0</span>)
+                                Moje (<span id="installedModsCount">0</span>)
                             </span>
                         </button>
                     </div>
@@ -661,7 +651,7 @@
                                     <circle cx="8.5" cy="8.5" r="1.5" />
                                     <polyline points="21 15 16 10 5 21" />
                                 </svg>
-                                <span>Resource Packy</span>
+                                <span>Textury</span>
                             </button>
                             <button class="mod-tab-btn" data-mod-type="shader">
                                 <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
@@ -715,95 +705,65 @@
                     </div>
 
                     <div class="mods-browser-layout">
-                        <!-- Left Filter Column -->
-                        <aside class="mods-filters-col">
-                            <div class="filter-group">
-                                <div class="filter-group-title">Verze hry</div>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="all">
-                                    <span>Všechny</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="26.4">
-                                    <span>26.4</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="26.3" checked>
-                                    <span>26.3</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="26.2">
-                                    <span>26.2</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="26.1.2">
-                                    <span>26.1.2</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterVersion" value="1.21.11">
-                                    <span>1.21.11</span>
-                                </label>
-                            </div>
-
-                            <div class="filter-group">
-                                <div class="filter-group-title">Mod Loader</div>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterLoader" value="fabric" checked>
-                                    <span>Fabric</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterLoader" value="neoforge">
-                                    <span>NeoForge</span>
-                                </label>
-                                <label class="filter-label">
-                                    <input type="radio" name="filterLoader" value="forge">
-                                    <span>Forge</span>
-                                </label>
-                            </div>
-
-                            <div class="filter-group">
-                                <div class="filter-group-title">Kategorie</div>
-                                <label class="filter-label">
+                        <!-- Clean Inline Filter Bar (replaces overwhelming left sidebar) -->
+                        <div class="mods-inline-strip">
+                            <div class="mods-inline-categories" role="radiogroup" aria-label="Kategorie">
+                                <label class="mods-inline-cat">
                                     <input type="radio" name="filterCategory" value="" checked>
-                                    <span>Všechny</span>
+                                    <span>Vše</span>
                                 </label>
-                                <label class="filter-label">
+                                <span class="mods-strip-sep" aria-hidden="true"></span>
+                                <label class="mods-inline-cat">
                                     <input type="radio" name="filterCategory" value="optimization">
-                                    <span>
-                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"
-                                            fill="currentColor">
-                                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"
-                                                fill="currentColor"></polygon>
-                                        </svg>
-                                        Optimalizace
-                                    </span>
+                                    <span>FPS &amp; Výkon</span>
                                 </label>
-                                <label class="filter-label">
+                                <span class="mods-strip-sep" aria-hidden="true"></span>
+                                <label class="mods-inline-cat">
                                     <input type="radio" name="filterCategory" value="utility">
-                                    <span>
-                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                            <path
-                                                d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
-                                            </path>
-                                        </svg>
-                                        Utility & HUD
-                                    </span>
+                                    <span>Utility &amp; HUD</span>
                                 </label>
-                                <label class="filter-label">
+                                <span class="mods-strip-sep" aria-hidden="true"></span>
+                                <label class="mods-inline-cat">
                                     <input type="radio" name="filterCategory" value="adventure">
-                                    <span>
-                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
-                                            <line x1="8" y1="2" x2="8" y2="18"></line>
-                                            <line x1="16" y1="6" x2="16" y2="22"></line>
-                                        </svg>
-                                        Mapy & Svět
-                                    </span>
+                                    <span>Mapy &amp; Svět</span>
                                 </label>
                             </div>
-                        </aside>
 
-                        <!-- Right Mod Cards List -->
+                            <div class="mods-inline-right">
+                                <span class="mods-auto-summary" id="catalogAutoFilterSummary">Automaticky pro MC 26.3 • Fabric</span>
+                                <button type="button" class="mods-filter-toggle-btn" id="btnToggleAdvancedModFilters" title="Ručně změnit verzi nebo loader">
+                                    <span>Upřesnit</span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="6 9 12 15 18 9"></polyline>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Hidden by default: technical Version/Loader overrides for advanced users -->
+                        <div class="mods-advanced-drawer" id="modsAdvancedDrawer">
+                            <div class="mods-advanced-group">
+                                <span class="mods-advanced-label">Verze:</span>
+                                <div class="mods-advanced-options" id="catalogVersionRadioGroup">
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="all"><span>Všechny</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.4"><span>26.4</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.3" checked><span>26.3</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.2"><span>26.2</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.1.2"><span>26.1.2</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="1.21.11"><span>1.21.11</span></label>
+                                </div>
+                            </div>
+                            <div class="mods-advanced-group">
+                                <span class="mods-advanced-label">Loader:</span>
+                                <div class="mods-advanced-options">
+                                    <label class="mods-adv-opt"><input type="radio" name="filterLoader" value="fabric" checked><span>Fabric</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterLoader" value="neoforge"><span>NeoForge</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterLoader" value="forge"><span>Forge</span></label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Full-width Mod Cards List -->
                         <div class="mods-cards-container" id="modsCardsList">
                             <div class="mods-loading">Načítám mody z Modrinth...</div>
                         </div>
@@ -3321,7 +3281,7 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.2"></script>
-    <script src="js/app.js?v=1.8.6"></script>
+    <script src="js/app.js?v=1.8.7"></script>
 </body>
 
 </html>
