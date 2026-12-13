@@ -1,0 +1,2062 @@
+/**
+ * MYCHAL SMP Launcher - Settings, Java/Cache Cleaner & Profile Modals (Create / Import / Upgrade / Settings)
+ */
+
+    // ── Java & Settings Handlers ────────────────────────────────────────────
+    async function detectAvailableJavas() {
+        try {
+            const list = await window.api.getAvailableJavas();
+            if (javaDetectedList) {
+                if (list && list.length > 0) {
+                    javaDetectedList.innerHTML = list.map(j => `
+                        <span class="java-pill" data-path="${escapeHtml(j.path)}" title="${escapeHtml(j.path)}">
+                            ${escapeHtml(j.label)}
+                        </span>
+                    `).join('');
+
+                    javaDetectedList.querySelectorAll('.java-pill').forEach(pill => {
+                        pill.addEventListener('click', () => {
+                            if (javaPathInput) {
+                                javaPathInput.value = pill.dataset.path;
+                                autoSaveSettings(true);
+                            }
+                        });
+                    });
+
+                    if (sideJavaBadge) {
+                        sideJavaBadge.textContent = 'Java 25 (LTS)';
+                    }
+                } else {
+                    javaDetectedList.innerHTML = `<span class="java-pill">Java 25 automatická detekce</span>`;
+                }
+            }
+        } catch (e) { }
+    }
+
+    if (btnDetectJava) {
+        btnDetectJava.addEventListener('click', async () => {
+            const detected = await window.api.detectJava();
+            if (javaPathInput) {
+                javaPathInput.value = detected || '';
+                autoSaveSettings(true);
+                appendLog(`[JAVA] Detekováno: ${detected || 'žádná'}`);
+                showToast(detected ? `Detekována Java: ${detected}` : 'Java nebyla nalezena.', detected ? 'success' : 'info');
+            }
+        });
+    }
+
+    function collectCurrentSettings() {
+        const resVal = document.querySelector('input[name="res"]:checked')?.value || '1280x720';
+        const isBorderless = Boolean(document.getElementById('checkBorderlessFullscreen')?.checked);
+        let resObj;
+        if (resVal === 'fullscreen' || isBorderless) {
+            resObj = {
+                width: currentConfig?.resolution?.width || 1280,
+                height: currentConfig?.resolution?.height || 720,
+                fullscreen: true,
+                borderlessFullscreen: isBorderless
+            };
+        } else {
+            const [wStr, hStr] = resVal.split('x');
+            resObj = {
+                width: parseInt(wStr, 10) || 1280,
+                height: parseInt(hStr, 10) || 720,
+                fullscreen: false,
+                borderlessFullscreen: false
+            };
+        }
+
+        const graphicsBackend = document.querySelector('input[name="graphicsBackend"]:checked')?.value || 'default';
+        const checkWinHighPriority = document.getElementById('checkWinHighPriority');
+        const checkWinDedicatedGpu = document.getElementById('checkWinDedicatedGpu');
+        const checkGameMode = document.getElementById('checkGameMode');
+        const checkDiscreteGpu = document.getElementById('checkDiscreteGpu');
+        const checkNvidiaThreadedOpt = document.getElementById('checkNvidiaThreadedOpt');
+        const checkNvidiaBusyWait = document.getElementById('checkNvidiaBusyWait');
+        const checkZink = document.getElementById('checkZink');
+        const checkMimalloc = document.getElementById('checkMimalloc');
+        const checkDisableVsync = document.getElementById('checkDisableVsync');
+        const checkNativeWayland = document.getElementById('checkNativeWayland');
+        const checkSystemGlfw = document.getElementById('checkSystemGlfw');
+        const checkDiscordRpc = document.getElementById('checkDiscordRpc');
+        const checkAutoUpdateMods = document.getElementById('checkAutoUpdateMods');
+        const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
+        const checkShowFpsCounter = document.getElementById('checkShowFpsCounter');
+        const jvmArgsInput = document.getElementById('jvmArgsInput');
+        const customEnvVarsInput = document.getElementById('customEnvVarsInput');
+
+        return {
+            ramMax: (ramSliderController ? ramSliderController.getTarget() : parseInt(ramSlider?.value || '4', 10)),
+            javaPath: javaPathInput?.value.trim() || null,
+            autoConnectServer: false,
+            resolution: resObj,
+            graphicsBackend: graphicsBackend || 'default',
+            winHighPriority: checkWinHighPriority ? checkWinHighPriority.checked : true,
+            winDedicatedGpu: checkWinDedicatedGpu ? checkWinDedicatedGpu.checked : true,
+            enableGameMode: checkGameMode ? checkGameMode.checked : true,
+            enableDiscreteGpu: checkDiscreteGpu ? checkDiscreteGpu.checked : true,
+            enableNvidiaThreadedOpt: checkNvidiaThreadedOpt ? checkNvidiaThreadedOpt.checked : true,
+            enableNvidiaBusyWait: checkNvidiaBusyWait ? checkNvidiaBusyWait.checked : false,
+            enableZink: checkZink ? checkZink.checked : false,
+            enableMimalloc: checkMimalloc ? checkMimalloc.checked : true,
+            disableVsync: checkDisableVsync ? checkDisableVsync.checked : false,
+            enableNativeWayland: checkNativeWayland ? checkNativeWayland.checked : false,
+            preferSystemGlfw: checkSystemGlfw ? checkSystemGlfw.checked : false,
+            enableDiscordRpc: checkDiscordRpc ? checkDiscordRpc.checked : true,
+            autoUpdateMods: checkAutoUpdateMods ? checkAutoUpdateMods.checked : true,
+            screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
+            showFpsCounter: checkShowFpsCounter ? checkShowFpsCounter.checked : false,
+            borderlessFullscreen: isBorderless,
+            customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
+            customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
+        };
+    }
+
+    let autoSaveSettingsTimer = null;
+    let isSettingsDirty = false;
+
+    function markSettingsDirty() {
+        isSettingsDirty = true;
+    }
+
+    async function autoSaveSettings(instant = false, force = false) {
+        if (!force) {
+            isSettingsDirty = true;
+        } else if (!isSettingsDirty && !autoSaveSettingsTimer) {
+            return;
+        }
+
+        if (autoSaveSettingsTimer) {
+            clearTimeout(autoSaveSettingsTimer);
+            autoSaveSettingsTimer = null;
+        }
+
+        const doSave = async () => {
+            isSettingsDirty = false;
+            try {
+                const updated = collectCurrentSettings();
+                currentConfig = { ...currentConfig, ...updated };
+                lastHoverPreloadedPid = null;
+                await window.api.saveConfig(updated);
+                const saveBadge = document.getElementById('settingsAutoSaveStatus');
+                if (saveBadge) {
+                    saveBadge.style.display = 'inline-flex';
+                    saveBadge.style.opacity = '1';
+                    clearTimeout(saveBadge._fadeTimer);
+                    saveBadge._fadeTimer = setTimeout(() => {
+                        saveBadge.style.opacity = '0';
+                        setTimeout(() => {
+                            if (saveBadge.style.opacity === '0') saveBadge.style.display = 'none';
+                        }, 300);
+                    }, 1800);
+                }
+            } catch (err) {
+                console.error('[CONFIG] Chyba automatického ukládání nastavení:', err);
+            }
+        };
+
+        if (instant) {
+            await doSave();
+        } else {
+            autoSaveSettingsTimer = setTimeout(doSave, 300);
+        }
+    }
+
+    if (ramSlider && ramValueBadge) {
+        ramSliderController = setupSmoothSnapSlider(ramSlider, ramValueBadge, {
+            onFinalize: (val) => {
+                currentConfig.ramMax = val;
+                autoSaveSettings(true);
+            }
+        });
+    }
+
+    // Global listener ensuring all range sliders keep dynamic track progress updated smoothly
+    document.addEventListener('input', (e) => {
+        if (e.target && e.target.type === 'range' && e.target.classList.contains('slider') && !e.target._smoothController) {
+            updateSliderVisuals(e.target, null, false);
+        }
+    });
+
+    document.addEventListener('pointerup', (e) => {
+        if (e.target && e.target.type === 'range' && e.target.classList.contains('slider') && !e.target._smoothController) {
+            updateSliderVisuals(e.target, null, true);
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.target && e.target.type === 'range' && e.target.classList.contains('slider') && !e.target._smoothController) {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const min = parseFloat(e.target.min) || 2;
+                const max = parseFloat(e.target.max) || 16;
+                const nextVal = Math.min(max, Math.round(parseFloat(e.target.value) || min) + 1);
+                e.target.value = nextVal;
+                updateSliderVisuals(e.target, null, true);
+                e.target.dispatchEvent(new Event('input', { bubbles: true }));
+                e.target.dispatchEvent(new Event('change', { bubbles: true }));
+            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                const min = parseFloat(e.target.min) || 2;
+                const prevVal = Math.max(min, Math.round(parseFloat(e.target.value) || min) - 1);
+                e.target.value = prevVal;
+                updateSliderVisuals(e.target, null, true);
+                e.target.dispatchEvent(new Event('input', { bubbles: true }));
+                e.target.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+    });
+
+    if (btnOpenGameDir) {
+        btnOpenGameDir.addEventListener('click', () => window.api.openGameDir());
+    }
+
+    // ── Categorized Settings Navigation & Search (SKLauncher 4 Inspired) ────
+    (function initCategorizedSettings() {
+        const workbench = document.getElementById('settingsWorkbench');
+        const scrollPane = document.getElementById('settingsPanelsScroll');
+        const searchInput = document.getElementById('settingsSearchInput');
+        const emptyState = document.getElementById('settingsSearchEmpty');
+        const navBtns = Array.from(document.querySelectorAll('.settings-nav-btn[data-settings-cat]'));
+        const panels = Array.from(document.querySelectorAll('.settings-category-panel[data-settings-panel]'));
+        if (!workbench || navBtns.length === 0 || panels.length === 0) return;
+
+        const normalizeText = (s) => String(s || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+
+        const clearSearchState = () => {
+            if (searchInput && searchInput.value) searchInput.value = '';
+            workbench.classList.remove('is-searching');
+            if (emptyState) emptyState.style.display = 'none';
+            panels.forEach(p => {
+                p.classList.remove('is-search-hidden');
+                p.querySelectorAll('.settings-group-card, .console-card').forEach(c => { c.classList.remove('is-search-hidden'); });
+            });
+        };
+
+        const switchSettingsCategory = (catId) => {
+            clearSearchState();
+            navBtns.forEach(btn => {
+                const active = btn.dataset.settingsCat === catId;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            panels.forEach(panel => {
+                panel.classList.toggle('is-active', panel.dataset.settingsPanel === catId);
+            });
+            if (scrollPane) scrollPane.scrollTop = 0;
+            if (catId === 'performance' && ramSlider && ramValueBadge) {
+                updateSliderVisuals(ramSlider, ramValueBadge);
+            }
+        };
+
+        navBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cat = btn.dataset.settingsCat;
+                if (cat) switchSettingsCategory(cat);
+            });
+        });
+
+        if (searchInput) {
+            searchInput.addEventListener('input', () => {
+                const q = normalizeText(searchInput.value.trim());
+                if (!q) {
+                    clearSearchState();
+                    return;
+                }
+                workbench.classList.add('is-searching');
+                let totalMatches = 0;
+                panels.forEach(panel => {
+                    let panelMatches = 0;
+                    panel.querySelectorAll('.settings-group-card, .console-card').forEach(card => {
+                        const hit = normalizeText(card.textContent).includes(q);
+                        card.classList.toggle('is-search-hidden', !hit);
+                        if (hit) panelMatches++;
+                    });
+                    panel.classList.toggle('is-search-hidden', panelMatches === 0);
+                    totalMatches += panelMatches;
+                });
+                if (emptyState) {
+                    emptyState.style.display = totalMatches === 0 ? 'block' : 'none';
+                }
+            });
+        }
+    })();
+
+    // Auto-save listeners on all checkboxes & controls
+    document.querySelectorAll('input[name="graphicsBackend"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            applyHardwareAndSessionGating(cachedSystemInfo);
+            autoSaveSettings(true);
+        });
+    });
+
+    const winSettingCheckboxes = [
+        'checkWinHighPriority',
+        'checkWinDedicatedGpu'
+    ];
+    winSettingCheckboxes.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => autoSaveSettings(true));
+    });
+
+    const gatedLinuxCheckboxIds = [
+        'checkGameMode',
+        'checkDiscreteGpu',
+        'checkZink',
+        'checkMimalloc',
+        'checkDisableVsync',
+        'checkNativeWayland',
+        'checkSystemGlfw',
+        'checkNvidiaThreadedOpt',
+        'checkNvidiaBusyWait'
+    ];
+    gatedLinuxCheckboxIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', () => {
+            if (id === 'checkNativeWayland' || id === 'checkZink') {
+                applyHardwareAndSessionGating(cachedSystemInfo);
+            }
+            autoSaveSettings(true);
+        });
+    });
+
+    const checkDiscordRpcEl = document.getElementById('checkDiscordRpc');
+    if (checkDiscordRpcEl) checkDiscordRpcEl.addEventListener('change', () => autoSaveSettings(true));
+
+    const checkAutoUpdateModsEl = document.getElementById('checkAutoUpdateMods');
+    if (checkAutoUpdateModsEl) checkAutoUpdateModsEl.addEventListener('change', () => autoSaveSettings(true));
+
+    const checkScreenshotClipboardEl = document.getElementById('checkScreenshotClipboard');
+    if (checkScreenshotClipboardEl) checkScreenshotClipboardEl.addEventListener('change', () => autoSaveSettings(true));
+
+    const checkShowFpsCounterEl = document.getElementById('checkShowFpsCounter');
+    if (checkShowFpsCounterEl) {
+        checkShowFpsCounterEl.addEventListener('change', () => {
+            setFpsMonitorEnabled(checkShowFpsCounterEl.checked);
+            autoSaveSettings(true);
+        });
+    }
+
+    const checkBorderlessFullscreenEl = document.getElementById('checkBorderlessFullscreen');
+    if (checkBorderlessFullscreenEl) {
+        checkBorderlessFullscreenEl.addEventListener('change', () => {
+            if (checkBorderlessFullscreenEl.checked) {
+                const fullRadio = document.querySelector('input[name="res"][value="fullscreen"]');
+                if (fullRadio) fullRadio.checked = true;
+            }
+            autoSaveSettings(true);
+        });
+    }
+
+    document.querySelectorAll('input[name="res"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            if (radio.value !== 'fullscreen' && checkBorderlessFullscreenEl && checkBorderlessFullscreenEl.checked) {
+                checkBorderlessFullscreenEl.checked = false;
+            }
+            autoSaveSettings(true);
+        });
+    });
+
+    if (javaPathInput) {
+        javaPathInput.addEventListener('input', () => autoSaveSettings(false));
+        javaPathInput.addEventListener('change', () => autoSaveSettings(true));
+    }
+
+    const jvmArgsEl = document.getElementById('jvmArgsInput');
+    if (jvmArgsEl) {
+        jvmArgsEl.addEventListener('input', () => autoSaveSettings(false));
+        jvmArgsEl.addEventListener('change', () => autoSaveSettings(true));
+    }
+
+    function buildEnvVarSuggestions(info) {
+        const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
+        const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
+        if (isWindows) return [];
+
+        const list = [];
+        const hasAmdOrIntel = !!(info?.hasAmdGpu || info?.hasIntelGpu);
+        if (hasAmdOrIntel || !info?.hasNvidiaProprietary) {
+            list.push({
+                key: 'mesa_glthread',
+                value: 'true',
+                desc: 'Vícevláknový OpenGL v ovladači Mesa (vyšší FPS na multi-core CPU).'
+            });
+            list.push({
+                key: 'MESA_SHADER_CACHE_MAX_SIZE',
+                value: '2G',
+                desc: 'Rozšíří diskovou cache shaderů Mesa pro plynulejší načítání chunků.'
+            });
+        }
+        if (info?.hasAmdGpu && info?.hasVulkan) {
+            list.push({
+                key: 'RADV_PERFTEST',
+                value: 'gpl',
+                desc: 'RADV Graphics Pipeline Library — minimalizuje záseky při kompilaci shaderů.'
+            });
+        }
+        if (info?.hasNvidiaProprietary) {
+            list.push({
+                key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
+                value: '1',
+                desc: 'Zabrání ořezávání NVIDIA shader cache mezi spuštěními.'
+            });
+            list.push({
+                key: '__GL_MaxFramesAllowed',
+                value: '1',
+                desc: 'Omezí frontu předrenderovaných snímků v ovladači NVIDIA (nižší input lag).'
+            });
+        }
+        list.push({
+            key: 'PULSE_LATENCY_MSEC',
+            value: '30',
+            desc: 'Nižší latence zvuku v PipeWire/PulseAudio bez praskání.'
+        });
+        list.push({
+            key: 'MANGOHUD',
+            value: '1',
+            desc: 'Zapne MangoHud překryv s FPS a frametime grafem (je-li nainstalován).'
+        });
+        return list;
+    }
+
+    function parseEnvLinesMap(rawText) {
+        const map = new Map();
+        const lines = String(rawText || '').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            const k = trimmed.slice(0, eqIdx).trim();
+            const v = trimmed.slice(eqIdx + 1).trim();
+            map.set(k, v);
+        }
+        return map;
+    }
+
+    function toggleEnvSuggestion(key, value) {
+        const input = document.getElementById('customEnvVarsInput');
+        if (!input) return;
+        const lines = String(input.value || '').split(/\r?\n/).filter((l, idx, arr) => {
+            return !(idx === arr.length - 1 && l.trim() === '');
+        });
+        let foundIndex = -1;
+        let sameValue = false;
+        for (let i = 0; i < lines.length; i++) {
+            const trimmed = lines[i].trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            if (trimmed.slice(0, eqIdx).trim() === key) {
+                foundIndex = i;
+                sameValue = trimmed.slice(eqIdx + 1).trim() === value;
+                break;
+            }
+        }
+        if (foundIndex >= 0 && sameValue) {
+            lines.splice(foundIndex, 1);
+        } else if (foundIndex >= 0) {
+            lines[foundIndex] = `${key}=${value}`;
+        } else {
+            lines.push(`${key}=${value}`);
+        }
+        input.value = lines.filter(l => l.trim().length > 0).join('\n');
+        renderEnvVarSuggestions(cachedSystemInfo);
+        autoSaveSettings(true);
+    }
+
+    function renderEnvVarSuggestions(sysInfo) {
+        const info = sysInfo || cachedSystemInfo;
+        const grid = document.getElementById('envVarSuggestionsGrid');
+        const meta = document.getElementById('envVarSuggestionsMeta');
+        const input = document.getElementById('customEnvVarsInput');
+        if (!grid) return;
+
+        const suggestions = buildEnvVarSuggestions(info);
+        if (meta) {
+            const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
+            const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
+            if (isWindows) {
+                meta.textContent = info?.gpuName ? `Windows • ${info.gpuName}` : 'Windows';
+            } else {
+                const gpuLabel = info?.gpuName ? info.gpuName.replace(/NVIDIA Corporation\s*/i, '') : 'Linux';
+                meta.textContent = `Linux • ${gpuLabel}`;
+            }
+        }
+
+        if (suggestions.length === 0) {
+            grid.innerHTML = '<div class="env-suggestions-empty">Na Windows řídí GPU a prioritu přepínače Výkon systému výše. Vlastní KEY=VALUE můžete přidat ručně do pole výše.</div>';
+            return;
+        }
+
+        const activeMap = parseEnvLinesMap(input ? input.value : '');
+        grid.innerHTML = suggestions.map(item => {
+            const isApplied = activeMap.has(item.key) && activeMap.get(item.key) === item.value;
+            const iconSvg = isApplied
+                ? '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                : '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+            return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}"><div class="env-suggest-body"><div class="env-suggest-kv">${escapeHtml(item.key)}=${escapeHtml(item.value)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div></div>${iconSvg}</button>`;
+        }).join('');
+
+        grid.querySelectorAll('.env-suggest-card').forEach(btn => {
+            btn.addEventListener('click', () => {
+                toggleEnvSuggestion(btn.dataset.envKey, btn.dataset.envVal);
+            });
+        });
+    }
+
+    const customEnvVarsEl = document.getElementById('customEnvVarsInput');
+    if (customEnvVarsEl) {
+        customEnvVarsEl.addEventListener('input', () => {
+            renderEnvVarSuggestions(cachedSystemInfo);
+            autoSaveSettings(false);
+        });
+        customEnvVarsEl.addEventListener('change', () => {
+            renderEnvVarSuggestions(cachedSystemInfo);
+            autoSaveSettings(true);
+        });
+    }
+
+    const btnPresetZgc = document.getElementById('btnPresetZgc');
+    if (btnPresetZgc) {
+        btnPresetZgc.addEventListener('click', () => {
+            const jvmInput = document.getElementById('jvmArgsInput');
+            if (jvmInput) {
+                jvmInput.value = '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
+                autoSaveSettings(true);
+                showToast('Nastaveny parametry ZGC.', 'info');
+            }
+        });
+    }
+
+    const btnPresetG1gc = document.getElementById('btnPresetG1gc');
+    if (btnPresetG1gc) {
+        btnPresetG1gc.addEventListener('click', () => {
+            const jvmInput = document.getElementById('jvmArgsInput');
+            if (jvmInput) {
+                jvmInput.value = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
+                autoSaveSettings(true);
+                showToast('Nastaveny parametry G1GC.', 'info');
+            }
+        });
+    }
+
+    window.addEventListener('beforeunload', () => {
+        if (typeof autoSaveSettings === 'function') {
+            autoSaveSettings(true);
+        }
+    });
+
+    // ── Java & Cache Cleaner UI ─────────────────────────────────────────────
+    const btnScanCache = document.getElementById('btnScanCache');
+    const btnCleanCache = document.getElementById('btnCleanCache');
+    const cacheCleanerSummary = document.getElementById('cacheCleanerSummary');
+
+    if (btnScanCache) {
+        btnScanCache.addEventListener('click', async () => {
+            btnScanCache.disabled = true;
+            if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Probíhá skenování disku a cache...';
+            try {
+                const res = await window.api.scanLauncherCache();
+                if (cacheCleanerSummary) {
+                    cacheCleanerSummary.textContent = `Nalezeno ${res.fileCount} souborů k vyčištění (${res.formattedSize}). Staré logy: ${res.breakdown?.logs?.formatted || '0 B'}, Dočasná data: ${res.breakdown?.temps?.formatted || '0 B'}.`;
+                }
+                showToast(`Analýza dokončena: ${res.formattedSize} volného místa lze uvolnit.`, 'info');
+            } catch (err) {
+                if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Chyba při analýze: ' + err.message;
+            } finally {
+                btnScanCache.disabled = false;
+            }
+        });
+    }
+
+    if (btnCleanCache) {
+        btnCleanCache.addEventListener('click', async () => {
+            btnCleanCache.disabled = true;
+            if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Probíhá bezpečné promazávání starých logů a cache...';
+            try {
+                const res = await window.api.cleanLauncherCache();
+                const msg = (res && res.message) || (res && res.formattedFreed ? `Vyčištěno (uvolněno ${res.formattedFreed})` : 'Cache byla úspěšně vyčištěna.');
+                if (cacheCleanerSummary) {
+                    cacheCleanerSummary.textContent = msg;
+                }
+                showToast(msg, 'success');
+                appendLog(`[ČIŠTĚNÍ CACHE] ${msg}`);
+            } catch (err) {
+                if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Chyba při čištění: ' + err.message;
+                showToast('Chyba při čištění: ' + err.message, 'error');
+            } finally {
+                btnCleanCache.disabled = false;
+            }
+        });
+    }
+
+    // ── Custom Dropdown Helper ──────────────────────────────────────────────
+    function setupCustomDropdown(containerId, onSelect) {
+        const container = document.getElementById(containerId);
+        if (!container) return null;
+
+        const trigger = container.querySelector('.custom-dropdown-trigger');
+        const selectedText = container.querySelector('.custom-dropdown-selected-text') || container.querySelector('.custom-dropdown-selected span:last-child');
+        const selectedIcon = container.querySelector('.custom-dropdown-selected-icon');
+        const options = container.querySelectorAll('.custom-dropdown-option');
+
+        const closeDropdown = () => {
+            container.classList.remove('open');
+        };
+
+        if (trigger) {
+            trigger.onclick = (e) => {
+                e.stopPropagation();
+                document.querySelectorAll('.custom-dropdown.open').forEach(d => {
+                    if (d !== container) d.classList.remove('open');
+                });
+                container.classList.toggle('open');
+            };
+        }
+
+        options.forEach(opt => {
+            opt.onclick = (e) => {
+                e.stopPropagation();
+                const val = opt.dataset.value;
+                const icon = opt.dataset.icon || '';
+                const title = opt.querySelector('.custom-option-title')?.textContent || val;
+
+                container.dataset.value = val;
+                if (selectedText) selectedText.textContent = title;
+                if (selectedIcon) {
+                    const optIconEl = opt.querySelector('.custom-option-icon');
+                    if (optIconEl && optIconEl.innerHTML.trim()) {
+                        selectedIcon.innerHTML = optIconEl.innerHTML;
+                    } else if (typeof getIconSvg === 'function' && icon) {
+                        selectedIcon.innerHTML = getIconSvg(icon);
+                    } else {
+                        selectedIcon.innerHTML = '';
+                    }
+                }
+
+                options.forEach(o => {
+                    o.classList.remove('active');
+                    const check = o.querySelector('.custom-option-check');
+                    if (check) check.innerHTML = '';
+                });
+                opt.classList.add('active');
+                const check = opt.querySelector('.custom-option-check');
+                if (check) {
+                    check.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>';
+                }
+
+                closeDropdown();
+                if (typeof onSelect === 'function') onSelect(val);
+            };
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!container.contains(e.target)) {
+                closeDropdown();
+            }
+        });
+
+        return {
+            setValue: (val) => {
+                const matched = Array.from(options).find(o => o.dataset.value === val);
+                if (matched) {
+                    matched.click();
+                }
+            },
+            getValue: () => container.dataset.value
+        };
+    }
+
+    // ── Create Profile Modal Handlers ───────────────────────────────────────
+    const modalCreateProfile = document.getElementById('modalCreateProfile');
+    const btnOpenCreateProfileModal = document.getElementById('btnOpenCreateProfileModal');
+    const btnCloseCreateProfileModal = document.getElementById('btnCloseCreateProfileModal');
+    const btnCancelCreateProfile = document.getElementById('btnCancelCreateProfile');
+    const btnConfirmCreateProfile = document.getElementById('btnConfirmCreateProfile');
+    const newProfileNameInput = document.getElementById('newProfileNameInput');
+    const newProfileRamSlider = document.getElementById('newProfileRamSlider');
+    const newProfileRamValueBadge = document.getElementById('newProfileRamValueBadge');
+    const createVersionGrid = document.getElementById('createVersionGrid');
+    const createLoaderGrid = document.getElementById('createLoaderGrid');
+    const createProfileAdvancedDetails = document.getElementById('createProfileAdvancedDetails');
+    let newProfileSelectedIcon = 'sword';
+    let selectedCreateVersion = '26.4';
+    let selectedCreateLoader = 'fabric';
+
+    function setCreateProfileLoader(loader) {
+        selectedCreateLoader = loader || 'fabric';
+        if (!createLoaderGrid) return;
+        createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
+            const isActive = card.dataset.loader === selectedCreateLoader;
+            card.classList.toggle('active', isActive);
+            card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        });
+    }
+
+    function setCreateProfileVersion(version) {
+        selectedCreateVersion = version || '26.4';
+        if (createVersionGrid) {
+            createVersionGrid.querySelectorAll('.cp-version-card[data-version]').forEach(card => {
+                const isActive = card.dataset.version === selectedCreateVersion;
+                card.classList.toggle('active', isActive);
+                card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+            });
+        }
+        const isCs = isComingSoonVersion(selectedCreateVersion);
+        if (isCs) {
+            setCreateProfileLoader('vanilla');
+        }
+        if (createLoaderGrid) {
+            createLoaderGrid.classList.toggle('is-locked', isCs);
+        }
+    }
+
+    if (createVersionGrid) {
+        createVersionGrid.querySelectorAll('.cp-version-card[data-version]').forEach(card => {
+            card.setAttribute('role', 'radio');
+            card.setAttribute('aria-checked', card.classList.contains('active') ? 'true' : 'false');
+            card.addEventListener('click', () => {
+                setCreateProfileVersion(card.dataset.version);
+            });
+        });
+    }
+
+    if (createLoaderGrid) {
+        createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
+            card.setAttribute('role', 'radio');
+            card.setAttribute('aria-checked', card.classList.contains('active') ? 'true' : 'false');
+            card.addEventListener('click', () => {
+                if (isComingSoonVersion(selectedCreateVersion)) return;
+                setCreateProfileLoader(card.dataset.loader);
+            });
+        });
+    }
+
+    if (newProfileRamSlider && newProfileRamValueBadge) {
+        newProfileRamSliderController = setupSmoothSnapSlider(newProfileRamSlider, newProfileRamValueBadge);
+    }
+
+    const iconButtons = document.querySelectorAll('#newProfileIconPicker .icon-picker-item');
+    iconButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            iconButtons.forEach(b => { b.classList.remove('active'); });
+            btn.classList.add('active');
+            newProfileSelectedIcon = btn.dataset.icon || 'sword';
+        });
+    });
+
+    function openCreateProfileModal() {
+        if (!modalCreateProfile) return;
+        const count = currentConfig.profiles?.length ? currentConfig.profiles.length + 1 : 1;
+        if (newProfileNameInput) {
+            newProfileNameInput.value = `Nový profil ${count}`;
+        }
+        if (newProfileRamSliderController) {
+            newProfileRamSliderController.setValue(4, true);
+        } else if (newProfileRamSlider && newProfileRamValueBadge) {
+            newProfileRamSlider.value = 4;
+            updateSliderVisuals(newProfileRamSlider, newProfileRamValueBadge);
+        }
+        setCreateProfileVersion('26.4');
+        setCreateProfileLoader('fabric');
+        const newJvmInput = document.getElementById('newProfileJvmArgsInput');
+        if (newJvmInput) newJvmInput.value = '';
+        if (createProfileAdvancedDetails) {
+            createProfileAdvancedDetails.open = false;
+        }
+        newProfileSelectedIcon = 'sword';
+        iconButtons.forEach(b => { b.classList.toggle('active', b.dataset.icon === 'sword'); });
+        modalCreateProfile.style.display = 'flex';
+        requestAnimationFrame(() => {
+            if (newProfileNameInput) {
+                newProfileNameInput.focus();
+                newProfileNameInput.select();
+            }
+        });
+    }
+
+    function closeCreateProfileModal() {
+        if (modalCreateProfile) modalCreateProfile.style.display = 'none';
+    }
+
+    if (modalCreateProfile) {
+        modalCreateProfile.addEventListener('click', (e) => {
+            if (e.target === modalCreateProfile) closeCreateProfileModal();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && modalCreateProfile.style.display !== 'none') {
+                closeCreateProfileModal();
+            }
+        });
+    }
+    if (newProfileNameInput) {
+        newProfileNameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && btnConfirmCreateProfile) {
+                e.preventDefault();
+                btnConfirmCreateProfile.click();
+            }
+        });
+    }
+
+    if (btnOpenCreateProfileModal) btnOpenCreateProfileModal.addEventListener('click', openCreateProfileModal);
+    const btnCreateProfileFromProfilesTab = document.getElementById('btnCreateProfileFromProfilesTab');
+    if (btnCreateProfileFromProfilesTab) btnCreateProfileFromProfilesTab.addEventListener('click', openCreateProfileModal);
+
+    const btnGoToProfilesTab = document.getElementById('btnGoToProfilesTab');
+    if (btnGoToProfilesTab) {
+        btnGoToProfilesTab.addEventListener('click', () => switchTab('profiles'));
+    }
+
+    const btnImportProfileFromProfilesTab = document.getElementById('btnImportProfileFromProfilesTab');
+    if (btnImportProfileFromProfilesTab) {
+        btnImportProfileFromProfilesTab.addEventListener('click', () => {
+            openImportProfileModal();
+        });
+    }
+    if (btnCloseCreateProfileModal) btnCloseCreateProfileModal.addEventListener('click', closeCreateProfileModal);
+    if (btnCancelCreateProfile) btnCancelCreateProfile.addEventListener('click', closeCreateProfileModal);
+
+    if (btnConfirmCreateProfile) {
+        btnConfirmCreateProfile.addEventListener('click', async () => {
+            const rawName = newProfileNameInput?.value?.trim() || '';
+            if (!rawName) {
+                showToast('Zadej název profilu.', 'error');
+                return;
+            }
+
+            const ver = selectedCreateVersion || '26.4';
+            const isCs = isComingSoonVersion(ver);
+            const ldr = isCs ? 'vanilla' : (selectedCreateLoader || 'fabric');
+            const ram = newProfileRamSliderController ? newProfileRamSliderController.getTarget() : parseInt(newProfileRamSlider?.value || '4', 10);
+            const rawJvm = document.getElementById('newProfileJvmArgsInput')?.value?.trim() || '';
+            const newId = 'profile-' + Date.now();
+
+            const newProf = {
+                id: newId,
+                name: rawName,
+                version: ver,
+                loader: ldr,
+                comingSoon: isCs,
+                optimizedChosen: ldr === 'fabric' ? 'optimized' : 'vanilla',
+                desc: isCs
+                    ? `Připravovaná verze Minecraft ${ver} — Coming Soon.`
+                    : `${rawName} (${ver}${ldr !== 'vanilla' ? ' • ' + ldr : ''})`,
+                icon: newProfileSelectedIcon,
+                ramMax: ram,
+                jvmArgs: rawJvm,
+                customJvmArgs: rawJvm,
+                lastPlayed: null,
+                playtimeSeconds: 0
+            };
+
+            const existing = currentConfig.profiles || [];
+            currentConfig.profiles = [newProf, ...existing];
+            selectActiveProfile(newId, true);
+
+            await window.api.saveConfig({
+                profiles: currentConfig.profiles,
+                activeProfileId: newId
+            });
+
+            closeCreateProfileModal();
+            renderProfilesList();
+            renderModsProfileDropdown();
+            refreshVersionStatuses();
+            showToast(
+                isCs
+                    ? `Profil "${rawName}" (${ver} • Coming Soon) byl vytvořen.`
+                    : `Profil "${rawName}" vytvořen.`,
+                'success'
+            );
+        });
+    }
+
+    // ── Import Profile Modal Handlers ───────────────────────────────────────
+    const modalImportProfile = document.getElementById('modalImportProfile');
+    const btnImportProfileModalOpen = document.getElementById('btnImportProfileModalOpen');
+    const btnCloseImportModal = document.getElementById('btnCloseImportModal');
+    const btnCancelImport = document.getElementById('btnCancelImport');
+    const btnSelectImportFolder = document.getElementById('btnSelectImportFolder');
+    const importPathLabel = document.getElementById('importPathLabel');
+    const scannedInstancePreview = document.getElementById('scannedInstancePreview');
+    const importProfileNameInput = document.getElementById('importProfileNameInput');
+    const importVersionSelect = document.getElementById('importVersionSelect');
+    const importLoaderSelect = document.getElementById('importLoaderSelect');
+    const importTransferStage = document.getElementById('importTransferStage');
+    const btnConfirmImport = document.getElementById('btnConfirmImport');
+
+    const TRANSFER_STAGE_ORDER = ['settings', 'worlds', 'packs', 'mods'];
+    const TRANSFER_SPEC_ICONS = {
+        settings: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+        worlds: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+        packs: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+        mods: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>',
+        extra: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'
+    };
+
+    function renderTransferStage(container, config) {
+        if (!container || !config) return;
+        const specItems = (config.items || []).map(item => `
+            <div class="transfer-spec-item ${item.empty ? 'is-empty' : ''}" data-stage="${escapeHtml(item.key)}" data-state="pending">
+                <div class="transfer-spec-head">
+                    ${TRANSFER_SPEC_ICONS[item.key] || ''}
+                    <span>${escapeHtml(item.label)}</span>
+                </div>
+                <div class="transfer-spec-val">${escapeHtml(item.value)}</div>
+            </div>
+        `).join('');
+
+        container.innerHTML = `
+            <div class="transfer-stage is-preview">
+                <div class="transfer-stage-nodes">
+                    <div class="transfer-node is-source">
+                        <div class="transfer-node-kicker">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                            <span>${escapeHtml(config.sourceKicker || 'Původní prostředí')}</span>
+                        </div>
+                        <div class="transfer-node-title">${escapeHtml(config.sourceTitle || 'Standardní profil')}</div>
+                        <div class="transfer-node-sub">${escapeHtml(config.sourceSub || 'Běžná instance')}</div>
+                    </div>
+
+                    <div class="transfer-conduit" aria-hidden="true">
+                        <div class="transfer-conduit-arrow">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
+                        </div>
+                        <div class="transfer-conduit-rail">
+                            <div class="transfer-conduit-fill"></div>
+                            <span class="transfer-packet"></span>
+                            <span class="transfer-packet delay-1"></span>
+                            <span class="transfer-packet delay-2"></span>
+                        </div>
+                    </div>
+
+                    <div class="transfer-node is-smpclient">
+                        <div class="transfer-node-kicker">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                            <span>${escapeHtml(config.targetKicker || 'SMPClient Prostředí')}</span>
+                        </div>
+                        <div class="transfer-node-title">${escapeHtml(config.targetTitle || 'MYCHAL SMPClient')}</div>
+                        <div class="transfer-node-sub">${escapeHtml(config.targetSub || 'Sdílené světy • Optimalizované jádro')}</div>
+                    </div>
+                </div>
+
+                <div class="transfer-status-row">
+                    <div class="transfer-status-msg">${escapeHtml(config.readyText || 'Připraveno k přenosu do SMPClient')}</div>
+                    <div class="transfer-status-pct">0%</div>
+                </div>
+
+                <div class="transfer-spec-bar">
+                    ${specItems}
+                </div>
+            </div>
+        `;
+    }
+
+    function updateTransferStage(container, payload) {
+        if (!container || !payload) return;
+        const stageEl = container.querySelector('.transfer-stage');
+        if (!stageEl) return;
+
+        const stage = payload.stage || 'settings';
+        const pct = Math.max(0, Math.min(100, Number(payload.percent ?? 0)));
+        const statusMsg = payload.status || '';
+        const isDone = stage === 'done' || pct >= 100;
+
+        stageEl.classList.remove('is-preview', 'is-transferring', 'is-done');
+        stageEl.classList.add(isDone ? 'is-done' : 'is-transferring');
+
+        const fillEl = stageEl.querySelector('.transfer-conduit-fill');
+        const msgEl = stageEl.querySelector('.transfer-status-msg');
+        const pctEl = stageEl.querySelector('.transfer-status-pct');
+        if (fillEl) fillEl.style.width = `${isDone ? 100 : pct}%`;
+        if (msgEl && statusMsg) msgEl.textContent = statusMsg;
+        if (pctEl) pctEl.textContent = `${isDone ? 100 : Math.round(pct)}%`;
+
+        const activeIdx = TRANSFER_STAGE_ORDER.indexOf(stage);
+        stageEl.querySelectorAll('.transfer-spec-item').forEach(el => {
+            const key = el.dataset.stage;
+            if (isDone) {
+                el.dataset.state = 'done';
+                return;
+            }
+            if (key === 'extra') {
+                el.dataset.state = activeIdx > 0 ? 'done' : (stage === 'settings' ? 'active' : 'pending');
+                return;
+            }
+            const idx = TRANSFER_STAGE_ORDER.indexOf(key);
+            if (idx === -1) {
+                el.dataset.state = 'pending';
+            } else if (activeIdx !== -1 && idx < activeIdx) {
+                el.dataset.state = 'done';
+            } else if (idx === activeIdx) {
+                el.dataset.state = 'active';
+            } else {
+                el.dataset.state = 'pending';
+            }
+        });
+    }
+
+    function buildImportTransferConfig(scan) {
+        if (!scan) return null;
+        const targetVer = importVersionSelect ? importVersionSelect.value : (scan.detectedVersion || '26.3');
+        const targetLoader = (importLoaderSelect ? importLoaderSelect.value : (scan.detectedLoader || 'fabric')).toUpperCase();
+        const modCount = Number(scan.modCount || 0);
+        const rpCount = Number(scan.rpCount || 0);
+        const spCount = Number(scan.spCount || 0);
+        const worldsCount = Number(scan.worldsCount || 0);
+
+        const settingsParts = [];
+        if (scan.hasOptions !== false) settingsParts.push('options');
+        if (scan.hasConfig !== false) settingsParts.push('config');
+        const settingsLabel = settingsParts.length > 0 ? settingsParts.join(' + ') : 'Základ';
+
+        const packParts = [];
+        if (rpCount > 0) packParts.push(`${rpCount} RP`);
+        if (spCount > 0) packParts.push(`${spCount} Sh.`);
+        else if (scan.hasShaderpacks) packParts.push('Shadery');
+
+        const extraParts = [];
+        if (scan.hasScreenshots) extraParts.push('Screenshoty');
+        if (scan.hasMaps) extraParts.push('Mapy');
+        if (scan.hasDatapacks) extraParts.push('Datapacky');
+
+        return {
+            sourceKicker: scan.source ? `Zdroj • ${scan.source}` : 'Původní složka',
+            sourceTitle: `${scan.name || 'Instance'} (${scan.detectedVersion || targetVer})`,
+            sourceSub: `${(scan.detectedLoader || 'fabric').toUpperCase()} • Běžné prostředí`,
+            targetKicker: 'SMPClient Prostředí',
+            targetTitle: `${(importProfileNameInput?.value.trim()) || scan.name || 'SMP Profil'} (${targetVer})`,
+            targetSub: `${targetLoader} • Sdílené světy & Optimalizace`,
+            readyText: 'Připraveno k přenosu do lepšího prostředí SMPClient',
+            items: [
+                { key: 'settings', label: 'Nastavení', value: settingsLabel, empty: settingsParts.length === 0 },
+                { key: 'worlds', label: 'Světy', value: worldsCount > 0 ? `${worldsCount} → sdílené` : 'Sdílené saves/', empty: false },
+                { key: 'packs', label: 'Balíčky', value: packParts.length > 0 ? packParts.join(' · ') : 'Žádné', empty: packParts.length === 0 },
+                { key: 'mods', label: 'Módy', value: modCount > 0 ? `${modCount} .jar` : 'Pouze jádro', empty: false },
+                { key: 'extra', label: 'Extra', value: extraParts.length > 0 ? extraParts.join(', ') : 'Dle potřeby', empty: extraParts.length === 0 }
+            ]
+        };
+    }
+
+    function refreshImportTransferPreview() {
+        if (!currentScannedData || !importTransferStage) return;
+        renderTransferStage(importTransferStage, buildImportTransferConfig(currentScannedData));
+    }
+
+    let currentScannedData = null;
+    let discoveredProfilesCache = [];
+
+    async function loadDiscoveredProfiles() {
+        const discoveredSection = document.getElementById('discoveredProfilesSection');
+        const discoveredList = document.getElementById('discoveredProfilesList');
+        if (!discoveredSection || !discoveredList) return;
+
+        discoveredSection.style.display = 'block';
+        discoveredList.innerHTML = '<div style="font-size: 11.5px; color: #94a3b8; padding: 12px; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px;"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> Hledám nainstalované profily (.minecraft, Lunar, Prism, Modrinth...)...</div>';
+
+        try {
+            const discovered = await window.api.discoverInstalledProfiles();
+            discoveredProfilesCache = discovered || [];
+            if (!discovered || discovered.length === 0) {
+                discoveredSection.style.display = 'none';
+                return;
+            }
+
+            discoveredSection.style.display = 'block';
+            discoveredList.innerHTML = discovered.map((p, idx) => `
+                <div class="discovered-profile-card" data-idx="${idx}">
+                    <div class="discovered-profile-top">
+                        <span class="discovered-profile-name">${escapeHtml(p.name)}</span>
+                        <span class="discovered-profile-badge">${escapeHtml(p.source)}</span>
+                    </div>
+                    <div class="discovered-profile-meta">
+                        <span>Verze ${escapeHtml(p.version)}</span>
+                        <span>•</span>
+                        <span>${escapeHtml(p.loader.toUpperCase())}</span>
+                        ${p.modCount > 0 ? `<span>•</span><span>${p.modCount} módů</span>` : ''}
+                        <span>•</span>
+                        <span>Naposledy: ${escapeHtml(p.lastPlayedFormatted)}</span>
+                    </div>
+                </div>
+            `).join('');
+
+            discoveredList.querySelectorAll('.discovered-profile-card').forEach(card => {
+                card.addEventListener('click', () => {
+                    discoveredList.querySelectorAll('.discovered-profile-card').forEach(c => { c.classList.remove('active'); });
+                    card.classList.add('active');
+                    const idx = Number(card.dataset.idx);
+                    const p = discoveredProfilesCache[idx];
+                    if (!p) return;
+
+                    currentScannedData = {
+                        originalDir: p.gameDir,
+                        effectiveGameDir: p.gameDir,
+                        source: p.source,
+                        name: p.name,
+                        detectedVersion: p.version,
+                        detectedLoader: p.loader,
+                        modCount: p.modCount || 0,
+                        rpCount: p.rpCount || 0,
+                        spCount: p.spCount || 0,
+                        worldsCount: p.worldsCount || 0,
+                        hasConfig: p.hasConfig !== false,
+                        hasOptions: p.hasOptions !== false,
+                        hasShaderpacks: !!p.hasShaderpacks,
+                        hasScreenshots: !!p.hasScreenshots,
+                        hasDatapacks: !!p.hasDatapacks,
+                        hasMaps: !!p.hasMaps
+                    };
+
+                    if (importPathLabel) importPathLabel.textContent = p.gameDir;
+                    if (importProfileNameInput) importProfileNameInput.value = p.name;
+                    if (importVersionSelect) {
+                        if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(p.version)) {
+                            importVersionSelect.value = p.version;
+                        } else {
+                            importVersionSelect.value = '26.3';
+                        }
+                    }
+                    if (importLoaderSelect) {
+                        importLoaderSelect.value = p.loader || 'fabric';
+                    }
+
+                    refreshImportTransferPreview();
+
+                    if (scannedInstancePreview) scannedInstancePreview.style.display = 'block';
+                    if (btnConfirmImport) btnConfirmImport.disabled = false;
+                });
+            });
+        } catch (e) {
+            console.warn('[IMPORT] Chyba při načítání nalezených profilů:', e);
+            if (discoveredSection) discoveredSection.style.display = 'none';
+        }
+    }
+
+    function openImportProfileModal() {
+        if (!modalImportProfile) return;
+        modalImportProfile.style.display = 'flex';
+        currentScannedData = null;
+        if (scannedInstancePreview) scannedInstancePreview.style.display = 'none';
+        if (importPathLabel) importPathLabel.textContent = 'Zatím nebyla vybrána žádná složka';
+        if (btnConfirmImport) btnConfirmImport.disabled = true;
+        loadDiscoveredProfiles();
+    }
+
+    if (btnImportProfileModalOpen) {
+        btnImportProfileModalOpen.addEventListener('click', openImportProfileModal);
+    }
+
+    function closeImportModal() {
+        if (modalImportProfile) modalImportProfile.style.display = 'none';
+        currentScannedData = null;
+    }
+
+    if (btnCloseImportModal) btnCloseImportModal.addEventListener('click', closeImportModal);
+    if (btnCancelImport) btnCancelImport.addEventListener('click', closeImportModal);
+
+    if (btnSelectImportFolder) {
+        btnSelectImportFolder.addEventListener('click', async () => {
+            appendLog('[IMPORT] Otevírám dialog výběru složky instance...');
+            try {
+                btnSelectImportFolder.disabled = true;
+                const res = await window.api.importProfileDialog();
+                btnSelectImportFolder.disabled = false;
+                if (!res || res.canceled) {
+                    appendLog('[IMPORT] Výběr složky zrušen.');
+                    return;
+                }
+
+                if (res.error) {
+                    showToast('Chyba při čtení složky: ' + res.error, 'error');
+                    appendLog('[IMPORT] Chyba: ' + res.error);
+                    return;
+                }
+
+                const scan = res.scan;
+                if (!scan) return;
+                currentScannedData = scan;
+
+                if (importPathLabel) importPathLabel.textContent = scan.originalDir;
+                if (importProfileNameInput) importProfileNameInput.value = scan.name;
+                if (importVersionSelect) {
+                    if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(scan.detectedVersion)) {
+                        importVersionSelect.value = scan.detectedVersion;
+                    } else {
+                        importVersionSelect.value = '26.3';
+                    }
+                }
+                if (importLoaderSelect) {
+                    importLoaderSelect.value = scan.detectedLoader || 'fabric';
+                }
+
+                refreshImportTransferPreview();
+
+                if (scannedInstancePreview) scannedInstancePreview.style.display = 'block';
+                if (btnConfirmImport) btnConfirmImport.disabled = false;
+            } catch (err) {
+                btnSelectImportFolder.disabled = false;
+                showToast('Chyba dialogu výběru složky: ' + err.message, 'error');
+            }
+        });
+    }
+
+    if (importProfileNameInput) importProfileNameInput.addEventListener('input', refreshImportTransferPreview);
+    if (importVersionSelect) importVersionSelect.addEventListener('change', refreshImportTransferPreview);
+    if (importLoaderSelect) importLoaderSelect.addEventListener('change', refreshImportTransferPreview);
+
+    if (window.api && window.api.onImportProgress) {
+        window.api.onImportProgress((data) => {
+            updateTransferStage(importTransferStage, data);
+            if (data && data.status) {
+                appendLog(`[IMPORT] ${data.status}`);
+            }
+        });
+    }
+
+    if (btnConfirmImport) {
+        btnConfirmImport.addEventListener('click', async () => {
+            if (!currentScannedData) return;
+            btnConfirmImport.disabled = true;
+            btnConfirmImport.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Přenáším do SMPClient...</span>';
+            updateTransferStage(importTransferStage, {
+                stage: 'settings',
+                status: 'Zahajuji přenos do SMPClient...',
+                percent: 8
+            });
+
+            try {
+                const importPayload = {
+                    sourceDir: currentScannedData.originalDir,
+                    effectiveDir: currentScannedData.effectiveGameDir,
+                    name: (importProfileNameInput ? importProfileNameInput.value.trim() : '') || currentScannedData.name,
+                    version: importVersionSelect ? importVersionSelect.value : '26.3',
+                    loader: importLoaderSelect ? importLoaderSelect.value : 'fabric'
+                };
+
+                const res = await window.api.confirmImportProfile(importPayload);
+                if (res.success) {
+                    updateTransferStage(importTransferStage, {
+                        stage: 'done',
+                        status: 'Přenos do SMPClient dokončen!',
+                        percent: 100
+                    });
+                    await new Promise(r => setTimeout(r, 420));
+                    const worldNote = (res.importedWorldCount && res.importedWorldCount > 0)
+                        ? `, ${res.importedWorldCount} světů do sdílené složky`
+                        : '';
+                    appendLog(`[IMPORT] Profil ${res.profile.name} byl importován (${res.importedModCount} módů${worldNote}).`);
+                    closeImportModal();
+                    await loadConfiguration();
+                    renderProfilesList();
+                    showToast(`Profil importován (${res.importedModCount} módů${worldNote}).`, 'success');
+                } else {
+                    alert('Chyba při importu: ' + res.error);
+                }
+            } catch (e) {
+                alert('Chyba: ' + e.message);
+            } finally {
+                btnConfirmImport.disabled = false;
+                btnConfirmImport.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Dokončit import profilu</span>';
+            }
+        });
+    }
+
+    // ── Upgrade Profile Modal Handlers ───────────────────────────────────────
+    const modalUpgradeProfile = document.getElementById('modalUpgradeProfile');
+    const btnCloseUpgradeModal = document.getElementById('btnCloseUpgradeModal');
+    const btnCancelUpgrade = document.getElementById('btnCancelUpgrade');
+    const upgradeSourceProfileName = document.getElementById('upgradeSourceProfileName');
+    const upgradeTargetVersionSelect = document.getElementById('upgradeTargetVersionSelect');
+    const upgradeTransferStage = document.getElementById('upgradeTransferStage');
+    const btnConfirmUpgrade = document.getElementById('btnConfirmUpgrade');
+    const upgradePreviewArea = document.getElementById('upgradePreviewArea');
+    const upgradePreviewLoading = document.getElementById('upgradePreviewLoading');
+    const upgradePreviewContent = document.getElementById('upgradePreviewContent');
+    const checkUpgradeOptions = document.getElementById('checkUpgradeOptions');
+    const checkUpgradeConfig = document.getElementById('checkUpgradeConfig');
+    const checkUpgradePacks = document.getElementById('checkUpgradePacks');
+    const checkUpgradeMods = document.getElementById('checkUpgradeMods');
+
+    // Result modal
+    const modalUpgradeResult = document.getElementById('modalUpgradeResult');
+    const btnCloseResultModal = document.getElementById('btnCloseResultModal');
+    const btnFinishUpgradeResult = document.getElementById('btnFinishUpgradeResult');
+    const upgradeResultSummaryText = document.getElementById('upgradeResultSummaryText');
+    const upgradeResultModsList = document.getElementById('upgradeResultModsList');
+
+    let activeUpgradeSourceProfileId = null;
+    let activeUpgradePreviewPlan = null;
+    let upgradePreviewSeq = 0;
+
+    function getUpgradeCheckOptions() {
+        return {
+            checkOptions: checkUpgradeOptions ? checkUpgradeOptions.checked : true,
+            checkConfig: checkUpgradeConfig ? checkUpgradeConfig.checked : true,
+            checkPacks: checkUpgradePacks ? checkUpgradePacks.checked : true,
+            checkMods: checkUpgradeMods ? checkUpgradeMods.checked : true
+        };
+    }
+
+    function renderUpgradePreviewPlan(plan) {
+        if (!upgradePreviewContent) return;
+        const willNotMove = Array.isArray(plan?.willNotMove) ? plan.willNotMove : [];
+        const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
+        const targetVer = plan?.targetVersion || (upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4');
+        const extraMoved = Array.isArray(plan?.extraMoved) ? plan.extraMoved : [];
+
+        let html = '';
+
+        // 1. TOP SECTION: Items that will NOT move (incompatible)
+        if (willNotMove.length > 0) {
+            html += `
+                <div class="upgrade-preview-blocked">
+                    <div class="upgrade-preview-section-title" style="color:#f51515;">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="#f51515" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                        <span>Nepřesunou se – chybí podpora pro ${escapeHtml(targetVer)} (${willNotMove.length})</span>
+                    </div>
+                    <div class="upgrade-preview-list">
+                        ${willNotMove.map(item => `
+                            <div class="upgrade-preview-item is-blocked">
+                                <span>${escapeHtml(item.name || item.file)}</span>
+                                <span class="upgrade-preview-tag" style="color:#fca5a5;">zakázáno (.disabled)</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        } else {
+            html += `
+                <div class="upgrade-preview-section-title" style="color:#21DE00; margin-bottom:2px;">
+                    <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Všechny zkontrolované položky jsou pro ${escapeHtml(targetVer)} připravené</span>
+                </div>
+            `;
+        }
+
+        // 2. COLLAPSIBLE DROPDOWN BELOW: Items that WILL move / receive updates
+        const modCount = willMove.filter(x => x.category === 'mod').length;
+        const rpCount = willMove.filter(x => x.category === 'resourcepack').length;
+        const spCount = willMove.filter(x => x.category === 'shader').length;
+        const partsSummary = [];
+        if (modCount > 0) partsSummary.push(`${modCount} módů`);
+        if (rpCount > 0) partsSummary.push(`${rpCount} resource packů`);
+        if (spCount > 0) partsSummary.push(`${spCount} shaderů`);
+        const summaryLabel = partsSummary.length > 0 ? partsSummary.join(', ') : 'žádné soubory';
+
+        html += `
+            <details class="upgrade-preview-dropdown" id="upgradePreviewMoveDetails">
+                <summary>
+                    <span>Přesune se / aktualizuje (${escapeHtml(summaryLabel)})</span>
+                    <svg class="ui-icon-svg ui-icon-svg--xs upgrade-preview-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </summary>
+                <div class="upgrade-preview-list">
+                    ${willMove.length > 0 ? willMove.map(item => {
+            const catLabel = item.category === 'resourcepack' ? 'RP' : (item.category === 'shader' ? 'Shader' : 'Mód');
+            const isUpd = item.action === 'update';
+            const badgeText = isUpd
+                ? (item.version ? `Update → v${item.version}` : 'Aktualizuje se')
+                : 'Přesune se';
+            return `
+                            <div class="upgrade-preview-item is-ready">
+                                <span><strong style="color:#0a67e5; font-size:11px; margin-right:6px;">[${catLabel}]</strong>${escapeHtml(item.name || item.file)}</span>
+                                <span class="upgrade-preview-tag ${isUpd ? 'is-update' : ''}">${escapeHtml(badgeText)}</span>
+                            </div>
+                        `;
+        }).join('') : '<div style="font-size:12px; color:#94a3b8; padding:4px 6px;">Žádné módy ani balíčky k přesunu.</div>'}
+                    ${extraMoved.length > 0 ? `<div style="font-size:11.5px; color:#94a3b8; padding:6px 4px 2px;">+ Navíc se přenese: ${escapeHtml(extraMoved.join(', '))}</div>` : ''}
+                </div>
+            </details>
+        `;
+
+        upgradePreviewContent.innerHTML = html;
+        refreshUpgradeTransferPreview(plan);
+    }
+
+    function refreshUpgradeTransferPreview(plan) {
+        if (!upgradeTransferStage) return;
+        const profile = (currentConfig.profiles || []).find(p => p.id === activeUpgradeSourceProfileId) || currentConfig.profiles[0];
+        if (!profile) return;
+
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        const opts = getUpgradeCheckOptions();
+        const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
+        const modCount = willMove.filter(x => x.category === 'mod').length;
+        const rpCount = willMove.filter(x => x.category === 'resourcepack').length;
+        const spCount = willMove.filter(x => x.category === 'shader').length;
+        const extraMoved = Array.isArray(plan?.extraMoved) ? plan.extraMoved : [];
+
+        const settingsParts = [];
+        if (opts.checkOptions) settingsParts.push('options');
+        if (opts.checkConfig) settingsParts.push('config');
+
+        const packParts = [];
+        if (!opts.checkPacks) {
+            packParts.push('Vypnuto');
+        } else {
+            if (rpCount > 0) packParts.push(`${rpCount} RP`);
+            if (spCount > 0) packParts.push(`${spCount} Sh.`);
+        }
+
+        renderTransferStage(upgradeTransferStage, {
+            sourceKicker: 'Původní profil',
+            sourceTitle: `${profile.name || 'Profil'} (${profile.version || '26.3'})`,
+            sourceSub: `${(profile.loader || 'fabric').toUpperCase()} • Starší verze`,
+            targetKicker: 'Nové SMPClient jádro',
+            targetTitle: `${profile.name || 'Profil'} (${targetVer})`,
+            targetSub: 'Sdílené světy • Aktualizované módy & packy',
+            readyText: plan ? `Připraveno k přenosu na ${targetVer}` : 'Načítám analýzu přenosu...',
+            items: [
+                { key: 'settings', label: 'Nastavení', value: settingsParts.length ? settingsParts.join(' + ') : 'Vypnuto', empty: settingsParts.length === 0 },
+                { key: 'worlds', label: 'Světy', value: 'Sdílené saves/', empty: false },
+                { key: 'packs', label: 'Balíčky', value: packParts.length ? packParts.join(' · ') : '0 (kopie)', empty: !opts.checkPacks },
+                { key: 'mods', label: 'Módy', value: opts.checkMods ? (plan ? `${modCount} kompat.` : 'Analýza...') : 'Vypnuto', empty: !opts.checkMods },
+                { key: 'extra', label: 'Extra', value: extraMoved.length ? `${extraMoved.length} položek` : 'Mapy, screeny', empty: false }
+            ]
+        });
+    }
+
+    async function refreshUpgradePreview() {
+        if (!activeUpgradeSourceProfileId || !window.api || !window.api.previewProfileUpgrade) return;
+        const seq = ++upgradePreviewSeq;
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        activeUpgradePreviewPlan = null;
+
+        if (upgradePreviewArea) upgradePreviewArea.style.display = 'flex';
+        if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'flex';
+        if (upgradePreviewContent) upgradePreviewContent.innerHTML = '';
+        refreshUpgradeTransferPreview(null);
+
+        try {
+            const res = await window.api.previewProfileUpgrade(
+                activeUpgradeSourceProfileId,
+                targetVer,
+                getUpgradeCheckOptions()
+            );
+            if (seq !== upgradePreviewSeq) return;
+            if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'none';
+            if (res && res.success) {
+                activeUpgradePreviewPlan = res;
+                renderUpgradePreviewPlan(res);
+            } else if (upgradePreviewContent) {
+                upgradePreviewContent.innerHTML = `<div style="font-size:12px; color:#fca5a5;">Nelze načíst náhled: ${escapeHtml(res?.error || 'Neznámá chyba')}</div>`;
+            }
+        } catch (err) {
+            if (seq !== upgradePreviewSeq) return;
+            if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'none';
+            if (upgradePreviewContent) {
+                upgradePreviewContent.innerHTML = `<div style="font-size:12px; color:#fca5a5;">Chyba při načítání náhledu: ${escapeHtml(err?.message || err)}</div>`;
+            }
+        }
+    }
+
+    function openUpgradeModal(profileId) {
+        if (isRunning || isLaunching) {
+            showToast(isRunning ? 'Nelze provádět upgrade profilu během běhu hry.' : 'Nelze provádět upgrade během stahování / spouštění.', 'warning');
+            return;
+        }
+        activeUpgradeSourceProfileId = profileId;
+        activeUpgradePreviewPlan = null;
+        const profile = (currentConfig.profiles || []).find(p => p.id === profileId) || currentConfig.profiles[0];
+
+        if (upgradeSourceProfileName) {
+            upgradeSourceProfileName.textContent = `Zdrojový profil: ${profile.name} (${profile.version || '26.3'})`;
+        }
+
+        if (upgradeTargetVersionSelect) {
+            upgradeTargetVersionSelect.value = '26.4';
+        }
+
+        refreshUpgradeTransferPreview(null);
+        if (btnConfirmUpgrade) {
+            btnConfirmUpgrade.disabled = false;
+            btnConfirmUpgrade.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 12 12 8 8 12"></polyline><line x1="12" y1="16" x2="12" y2="8"></line></svg> Potvrdit a spustit upgrade</span>';
+        }
+
+        if (modalUpgradeProfile) modalUpgradeProfile.style.display = 'flex';
+        refreshUpgradePreview();
+    }
+
+    function closeUpgradeModal() {
+        if (modalUpgradeProfile) modalUpgradeProfile.style.display = 'none';
+        activeUpgradeSourceProfileId = null;
+        activeUpgradePreviewPlan = null;
+        upgradePreviewSeq++;
+    }
+
+    if (upgradeTargetVersionSelect) upgradeTargetVersionSelect.addEventListener('change', refreshUpgradePreview);
+    [checkUpgradeOptions, checkUpgradeConfig, checkUpgradePacks, checkUpgradeMods].forEach(el => {
+        if (el) el.addEventListener('change', refreshUpgradePreview);
+    });
+
+    if (btnCloseUpgradeModal) btnCloseUpgradeModal.addEventListener('click', closeUpgradeModal);
+    if (btnCancelUpgrade) btnCancelUpgrade.addEventListener('click', closeUpgradeModal);
+
+    if (window.api && window.api.onUpgradeProgress) {
+        window.api.onUpgradeProgress((data) => {
+            updateTransferStage(upgradeTransferStage, data);
+            if (data && data.status) {
+                appendLog(`[UPGRADE] ${data.status}`);
+            }
+        });
+    }
+
+    if (btnConfirmUpgrade) {
+        btnConfirmUpgrade.addEventListener('click', async () => {
+            if (!activeUpgradeSourceProfileId) return;
+            if (isRunning || isLaunching) {
+                showToast(isRunning ? 'Nelze provádět upgrade profilu během běhu hry.' : 'Nelze provádět upgrade během stahování / spouštění.', 'warning');
+                return;
+            }
+
+            const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+            const opts = {
+                ...getUpgradeCheckOptions(),
+                previewPlan: activeUpgradePreviewPlan
+            };
+            btnConfirmUpgrade.disabled = true;
+            btnConfirmUpgrade.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Probíhá přenos...</span>';
+            updateTransferStage(upgradeTransferStage, {
+                stage: 'settings',
+                status: 'Zahajuji přenos do SMPClient...',
+                percent: 6
+            });
+
+            try {
+                const res = await window.api.upgradeProfile(activeUpgradeSourceProfileId, targetVer, opts);
+                if (res && res.success) {
+                    updateTransferStage(upgradeTransferStage, {
+                        stage: 'done',
+                        status: 'Upgrade do SMPClient dokončen!',
+                        percent: 100
+                    });
+                    await new Promise(r => setTimeout(r, 420));
+                    closeUpgradeModal();
+                    await loadConfiguration();
+                    renderProfilesList();
+
+                    // Show result modal
+                    if (modalUpgradeResult) {
+                        if (upgradeResultSummaryText) {
+                            const disabledCount = (res.disabledMods || res.missingMods || []).length;
+                            const packsCount = Array.isArray(res.upgradedPacks) ? res.upgradedPacks.length : 0;
+                            upgradeResultSummaryText.innerHTML = `
+                                <strong>Vytvořen nový profil:</strong> ${escapeHtml(res.profile.name)}<br>
+                                <strong>Převedeno:</strong> options.txt, config/, datapacky, screenshoty, balíčky (${packsCount}) a sdílené světy (saves/).<br>
+                                <strong>Aktualizováno módů:</strong> Staženo ${res.upgradedMods ? res.upgradedMods.length : 0} kompatibilních módů pro verzi ${escapeHtml(targetVer)}.<br>
+                                ${disabledCount > 0 ? `<strong style="color:#f87171;">Deaktivováno:</strong> ${disabledCount} módů bylo bezpečně zakázáno (.disabled), protože pro verzi ${escapeHtml(targetVer)} zatím nevyšly.` : ''}
+                            `;
+                        }
+
+                        if (upgradeResultModsList) {
+                            let html = '';
+                            if (res.upgradedMods && res.upgradedMods.length > 0) {
+                                html += `<div style="display:flex; align-items:center; gap:6px; font-weight:700; color:#86efac; margin-top:8px;"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Aktualizované módy (${res.upgradedMods.length}):</div>`;
+                                html += res.upgradedMods.map(m => `
+                                    <div class="result-mod-tag" style="display:flex; align-items:center; gap:6px; background:#132a1e; color:#86efac;">
+                                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> ${escapeHtml(m.newFile || m.oldFile)} (v${escapeHtml(m.version || 'nová')})
+                                    </div>
+                                `).join('');
+                            }
+                            if (res.upgradedPacks && res.upgradedPacks.length > 0) {
+                                html += `<div style="display:flex; align-items:center; gap:6px; font-weight:700; color:#93c5fd; margin-top:10px;"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Resource packy a shadery (${res.upgradedPacks.length}):</div>`;
+                                html += res.upgradedPacks.map(p => `
+                                    <div class="result-mod-tag" style="display:flex; align-items:center; gap:6px; background:#111d2f; color:#93c5fd;">
+                                        <span>${escapeHtml(p.name || p.newFile || p.oldFile)} (${escapeHtml(p.version || 'přeneseno')})</span>
+                                    </div>
+                                `).join('');
+                            }
+
+                            const disabledList = res.disabledMods || (res.missingMods ? res.missingMods.map(m => ({ name: m, file: m })) : []);
+                            if (disabledList && disabledList.length > 0) {
+                                html += `<div style="display:flex; align-items:center; gap:6px; font-weight:700; color:#f87171; margin-top:12px;"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg> Zakázané módy – nepodporují verzi ${escapeHtml(targetVer)} (${disabledList.length}):</div>`;
+                                html += `<div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Tyto módy byly v novém profilu automaticky deaktivovány (.disabled), aby hra nespadla:</div>`;
+                                html += disabledList.map(m => {
+                                    const modTitle = typeof m === 'object' ? (m.name || m.file) : m;
+                                    return `
+                                    <div class="result-mod-tag" style="display:flex; align-items:center; justify-content:space-between; gap:8px; background:#291415; border:1px solid rgba(248,113,113,0.25); color:#fca5a5; padding:6px 10px; border-radius:6px; margin-bottom:4px;">
+                                        <div style="display:flex; align-items:center; gap:6px; font-weight:600;">
+                                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                                            ${escapeHtml(modTitle)}
+                                        </div>
+                                        <span style="font-size:11px; opacity:0.85; font-weight:400;">(Zakázán • čeká na aktualizaci pro ${escapeHtml(targetVer)})</span>
+                                    </div>
+                                    `;
+                                }).join('');
+                            }
+                            upgradeResultModsList.innerHTML = html;
+                        }
+
+                        modalUpgradeResult.style.display = 'flex';
+                    }
+                } else {
+                    alert('Chyba při upgradu: ' + (res ? res.error : 'Neznámá chyba'));
+                }
+            } catch (e) {
+                alert('Chyba při upgradu: ' + e.message);
+            } finally {
+                btnConfirmUpgrade.disabled = false;
+                btnConfirmUpgrade.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 12 12 8 8 12"></polyline><line x1="12" y1="16" x2="12" y2="8"></line></svg> Spustit upgrade</span>';
+            }
+        });
+    }
+
+    function closeResultModal() {
+        if (modalUpgradeResult) modalUpgradeResult.style.display = 'none';
+    }
+    if (btnCloseResultModal) btnCloseResultModal.addEventListener('click', closeResultModal);
+    if (btnFinishUpgradeResult) btnFinishUpgradeResult.addEventListener('click', closeResultModal);
+
+    // ── Profile Settings Modal Handlers ─────────────────────────────────────
+    let activeSettingsProfileId = null;
+    const modalProfileSettings = document.getElementById('modalProfileSettings');
+    const btnCloseProfileSettingsModal = document.getElementById('btnCloseProfileSettingsModal');
+    const btnCancelProfileSettings = document.getElementById('btnCancelProfileSettings');
+    const btnSaveProfileSettings = document.getElementById('btnSaveProfileSettings');
+    const profileRamSlider = document.getElementById('profileRamSlider');
+    const profileRamValueBadge = document.getElementById('profileRamValueBadge');
+    const btnDeleteCurrentProfile = document.getElementById('btnDeleteCurrentProfile');
+    const DEFAULT_DELETE_PROFILE_HTML = btnDeleteCurrentProfile ? btnDeleteCurrentProfile.innerHTML : '<span>Smazat</span>';
+
+    function resetDeleteProfileButton() {
+        if (!btnDeleteCurrentProfile) return;
+        btnDeleteCurrentProfile.disabled = false;
+        btnDeleteCurrentProfile.innerHTML = DEFAULT_DELETE_PROFILE_HTML;
+    }
+
+    if (profileRamSlider && profileRamValueBadge) {
+        profileRamSliderController = setupSmoothSnapSlider(profileRamSlider, profileRamValueBadge);
+    }
+
+    function openProfileSettingsModal(pid) {
+        const profile = (currentConfig.profiles || []).find(p => p.id === pid) || currentConfig.profiles[0];
+        if (!profile) return;
+        activeSettingsProfileId = pid;
+        resetDeleteProfileButton();
+
+        const isImported = Boolean(
+            profile.isImported ||
+            (profile.id && profile.id.startsWith('imported-')) ||
+            profile.icon === 'import' ||
+            (profile.desc && profile.desc.includes('Importováno')) ||
+            (profile.gameDir && (profile.gameDir.includes('instances') || profile.gameDir.includes('profiles')) && profile.id.includes('import'))
+        );
+        const isComingSoon = isComingSoonProfile(profile);
+
+        const titleEl = document.getElementById('profileSettingsModalTitle');
+        const nameInput = document.getElementById('profileSettingsNameInput');
+        const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
+        const deleteSec = document.getElementById('profileDeleteSection');
+        const loaderCardsContainer = document.getElementById('loaderCardsContainer');
+        const importedLoaderNotice = document.getElementById('profileImportedLoaderNotice');
+        const importedLoaderLabel = document.getElementById('profileImportedLoaderLabel');
+        const loaderLockReasonEl = document.getElementById('profileLoaderLockReason');
+        const quickOptBanner = document.getElementById('profileQuickOptBanner');
+
+        // Banner optimalizace ve výchozím stavu schováme, aby nezpůsoboval žádný UI šum
+        if (quickOptBanner) quickOptBanner.style.display = 'none';
+
+        if (titleEl) titleEl.textContent = `Nastavení profilu: ${profile.name}`;
+        if (nameInput) nameInput.value = profile.name;
+
+        const curLoader = isComingSoon ? 'vanilla' : (profile.loader || 'fabric');
+        if (loaderSelect) loaderSelect.value = curLoader;
+
+        // U importovaných a Coming Soon profilů nezobrazujeme přepínač loaderů,
+        // ale čistou uzamčenou informaci o zavaděči
+        if (isImported || isComingSoon) {
+            if (loaderCardsContainer) loaderCardsContainer.style.display = 'none';
+            if (importedLoaderNotice) {
+                importedLoaderNotice.style.display = 'flex';
+                if (importedLoaderLabel) {
+                    const loaderNames = {
+                        fabric: 'Fabric',
+                        vanilla: 'Vanilla',
+                        neoforge: 'NeoForge',
+                        forge: 'Forge',
+                        quilt: 'Quilt'
+                    };
+                    importedLoaderLabel.textContent = loaderNames[curLoader.toLowerCase()] || curLoader;
+                }
+                if (loaderLockReasonEl) {
+                    loaderLockReasonEl.textContent = isComingSoon
+                        ? '(Coming Soon — zatím dostupná pouze čistá hra)'
+                        : '(uzamčeno pro importovaný profil)';
+                }
+            }
+        } else {
+            if (loaderCardsContainer) loaderCardsContainer.style.display = 'grid';
+            if (importedLoaderNotice) importedLoaderNotice.style.display = 'none';
+
+            // Synchronizace vizuálních karet loaderů
+            document.querySelectorAll('#loaderCardsContainer .loader-card').forEach(card => {
+                if (card.dataset.loader === curLoader) {
+                    card.classList.add('active');
+                } else {
+                    card.classList.remove('active');
+                }
+            });
+        }
+
+        const pRam = profile.ramMax || currentConfig.ramMax || 4;
+        if (profileRamSliderController) {
+            profileRamSliderController.setValue(pRam, true);
+        } else if (profileRamSlider && profileRamValueBadge) {
+            profileRamSlider.value = pRam;
+            updateSliderVisuals(profileRamSlider, profileRamValueBadge);
+        }
+
+        const settingsJvmInput = document.getElementById('profileSettingsJvmArgsInput');
+        if (settingsJvmInput) {
+            settingsJvmInput.value = profile.jvmArgs || profile.customJvmArgs || '';
+        }
+
+        activeSettingsProfileIcon = profile.icon || 'sword';
+        document.querySelectorAll('#profileSettingsIconPicker .icon-picker-item').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.icon === activeSettingsProfileIcon);
+        });
+
+        const deleteContainer = document.getElementById('profileDeleteContainer');
+        if (deleteContainer) {
+            deleteContainer.style.display = ((currentConfig.profiles || []).length <= 1) ? 'none' : 'block';
+        }
+        if (deleteSec) {
+            deleteSec.style.display = ((currentConfig.profiles || []).length <= 1) ? 'none' : 'flex';
+        }
+
+        const upgradeBanner = document.getElementById('profileQuickUpgradeBanner');
+        const v = String(profile.version || '').trim().toLowerCase();
+        const canUpgrade = v && !v.startsWith('26.4') && v !== 'latest';
+        if (upgradeBanner) {
+            if (canUpgrade) {
+                upgradeBanner.style.display = 'flex';
+                const bannerTitle = document.getElementById('profileUpgradeBannerTitle');
+                const bannerDesc = document.getElementById('profileUpgradeBannerDesc');
+                if (bannerTitle) bannerTitle.textContent = `Dostupný upgrade na 26.4 (z ${profile.version || 'starší'})`;
+                if (bannerDesc) bannerDesc.textContent = `Převede nastavení, sdílené světy, resource packy i shadery a rovnou ukáže kompatibilitu módů pro 26.4.`;
+            } else {
+                upgradeBanner.style.display = 'none';
+            }
+        }
+
+        if (modalProfileSettings) modalProfileSettings.style.display = 'flex';
+
+        // Kontrola optimalizace: Pokud už profil Sodium/Lithium má (nebo jde o importovaný profil),
+        // banner vůbec nezobrazujeme (žádný text "Optimalizováno" ani zelený pruh v UI).
+        // Zobrazí se výhradně tehdy, pokud profil optimalizovaný NENÍ a lze ho optimalizovat.
+        (async () => {
+            try {
+                if (isImported || isComingSoon) {
+                    if (quickOptBanner) quickOptBanner.style.display = 'none';
+                    return;
+                }
+
+                const optStatus = await window.api.checkOptimizationStatus(pid);
+                const isAlreadyOptimized = Boolean(optStatus && (optStatus.hasSodium || optStatus.hasLithium));
+
+                if (isAlreadyOptimized) {
+                    // Už je to optimalizováno -> schovat banner, žádný UI šum!
+                    if (quickOptBanner) quickOptBanner.style.display = 'none';
+                } else {
+                    // Profil ještě není optimalizován -> nabídnout 1-klik optimalizaci
+                    if (quickOptBanner) quickOptBanner.style.display = 'flex';
+                    const btnApplyOpt = document.getElementById('btnApplyProfileOptimization');
+                    const profileQuickOptDesc = document.getElementById('profileQuickOptDesc');
+                    if (btnApplyOpt) {
+                        btnApplyOpt.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Optimalizovat</span>';
+                        btnApplyOpt.classList.remove('btn-opt-done');
+                        btnApplyOpt.classList.add('mc-btn-green');
+                        btnApplyOpt.title = 'Nainstaluje doporučené optimalizační módy';
+                    }
+                    if (profileQuickOptDesc) {
+                        profileQuickOptDesc.textContent = 'Nainstaluje Sodium, Lithium a Iris pro maximální FPS a plynulost.';
+                    }
+                }
+            } catch (e) {
+                console.warn('Nelze ověřit stav optimalizace:', e);
+                if (quickOptBanner) quickOptBanner.style.display = 'none';
+            }
+        })();
+    }
+
+    // Interaktivní klikání na karty loaderu v nastavení profilu
+    document.querySelectorAll('#loaderCardsContainer .loader-card').forEach(card => {
+        card.addEventListener('click', () => {
+            const ldr = card.dataset.loader;
+            document.querySelectorAll('#loaderCardsContainer .loader-card').forEach(c => { c.classList.remove('active'); });
+            card.classList.add('active');
+            const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
+            if (loaderSelect) loaderSelect.value = ldr;
+        });
+    });
+
+    // Tlačítko pro aplikaci doporučené optimalizace v nastavení profilu
+    const btnApplyOpt = document.getElementById('btnApplyProfileOptimization');
+    if (btnApplyOpt) {
+        btnApplyOpt.addEventListener('click', async () => {
+            if (!activeSettingsProfileId) return;
+            const quickOptBanner = document.getElementById('profileQuickOptBanner');
+            btnApplyOpt.disabled = true;
+            btnApplyOpt.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> Optimalizuji...</span>';
+            try {
+                const res = await window.api.applyProfileOptimization(activeSettingsProfileId);
+                if (res && res.success) {
+                    showToast('Profil byl úspěšně optimalizován.', 'success');
+                    const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
+                    if (loaderSelect) loaderSelect.value = 'fabric';
+                    document.querySelectorAll('#loaderCardsContainer .loader-card').forEach(c => {
+                        if (c.dataset.loader === 'fabric') c.classList.add('active');
+                        else c.classList.remove('active');
+                    });
+                    // Po úspěšné optimalizaci banner okamžitě schováme (žádný zbytečný UI šum "Optimalizováno")
+                    if (quickOptBanner) quickOptBanner.style.display = 'none';
+                } else {
+                    showToast(res?.error || 'Optimalizace selhala.', 'error');
+                    btnApplyOpt.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Optimalizovat</span>';
+                }
+            } catch (e) {
+                showToast('Chyba: ' + e.message, 'error');
+                btnApplyOpt.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Optimalizovat</span>';
+            } finally {
+                btnApplyOpt.disabled = false;
+                await loadConfiguration();
+                renderProfilesList();
+            }
+        });
+    }
+
+    function closeProfileSettingsModal() {
+        if (modalProfileSettings) modalProfileSettings.style.display = 'none';
+        const quickOptBanner = document.getElementById('profileQuickOptBanner');
+        if (quickOptBanner) quickOptBanner.style.display = 'none';
+        resetDeleteProfileButton();
+        activeSettingsProfileId = null;
+    }
+
+    if (btnCloseProfileSettingsModal) btnCloseProfileSettingsModal.addEventListener('click', closeProfileSettingsModal);
+    if (btnCancelProfileSettings) btnCancelProfileSettings.addEventListener('click', closeProfileSettingsModal);
+
+    // Quick profile subfolders
+    document.querySelectorAll('.btn-open-profile-subfolder').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!activeSettingsProfileId) return;
+            const sub = btn.dataset.subfolder || '';
+            await window.api.openProfileFolder(activeSettingsProfileId, sub);
+        });
+    });
+
+    if (btnSaveProfileSettings) {
+        btnSaveProfileSettings.addEventListener('click', async () => {
+            if (!activeSettingsProfileId) return;
+            const profile = (currentConfig.profiles || []).find(p => p.id === activeSettingsProfileId);
+            const isImported = Boolean(
+                profile && (
+                    profile.isImported ||
+                    (profile.id && profile.id.startsWith('imported-')) ||
+                    profile.icon === 'import' ||
+                    (profile.desc && profile.desc.includes('Importováno')) ||
+                    (profile.gameDir && (profile.gameDir.includes('instances') || profile.gameDir.includes('profiles')) && profile.id.includes('import'))
+                )
+            );
+
+            const isComingSoon = isComingSoonProfile(profile);
+            const nameInput = document.getElementById('profileSettingsNameInput');
+            const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
+            const newName = nameInput ? nameInput.value.trim() : '';
+            const newRam = profileRamSliderController ? profileRamSliderController.getTarget() : (profileRamSlider ? parseInt(profileRamSlider.value, 10) : 4);
+            // U importovaných a Coming Soon profilů se zavaděč nemění ani nepřepisuje
+            const newLoader = (isImported || isComingSoon) ? ((profile && profile.loader) || (isComingSoon ? 'vanilla' : 'fabric')) : (loaderSelect ? loaderSelect.value : 'fabric');
+
+            const newJvm = document.getElementById('profileSettingsJvmArgsInput')?.value?.trim() || '';
+
+            await window.api.updateProfileSettings(activeSettingsProfileId, {
+                name: newName || 'Profil',
+                ramMax: newRam,
+                loader: newLoader,
+                jvmArgs: newJvm,
+                customJvmArgs: newJvm,
+                icon: activeSettingsProfileIcon
+            });
+
+            showToast('Nastavení profilu uloženo.', 'success');
+            closeProfileSettingsModal();
+            await loadConfiguration();
+            renderProfilesList();
+        });
+    }
+
+    let activeSettingsProfileIcon = 'sword';
+    document.querySelectorAll('#profileSettingsIconPicker .icon-picker-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+            activeSettingsProfileIcon = btn.dataset.icon || 'sword';
+            document.querySelectorAll('#profileSettingsIconPicker .icon-picker-item').forEach(b => {
+                b.classList.toggle('active', b === btn);
+            });
+        });
+    });
+
+    let isDuplicatingProfile = false;
+
+    async function executeProfileDuplicate(pid) {
+        if (!pid || isDuplicatingProfile) return;
+        if (isRunning && runningProfileId === pid) {
+            showToast('Nelze duplikovat profil, který právě běží.', 'warning');
+            return;
+        }
+
+        isDuplicatingProfile = true;
+        const btnModalDup = document.getElementById('btnDuplicateCurrentProfile');
+        if (btnModalDup) {
+            btnModalDup.disabled = true;
+            btnModalDup.classList.add('mc-btn-disabled');
+        }
+        document.querySelectorAll('.btn-profile-duplicate').forEach(b => {
+            b.disabled = true;
+            b.classList.add('mc-btn-disabled');
+        });
+
+        try {
+            const res = await window.api.duplicateProfile(pid);
+            if (res && res.success) {
+                showToast(`Profil "${res.profile?.name || 'Kopie'}" byl úspěšně vytvořen.`, 'success');
+                await loadConfiguration();
+                if (res.activeProfileId) {
+                    currentConfig.activeProfileId = res.activeProfileId;
+                }
+                renderProfilesList();
+            } else {
+                showToast(res?.error || 'Duplikace profilu selhala.', 'error');
+            }
+        } catch (err) {
+            showToast('Chyba při duplikování profilu: ' + err.message, 'error');
+        } finally {
+            isDuplicatingProfile = false;
+            if (btnModalDup) {
+                btnModalDup.disabled = false;
+                btnModalDup.classList.remove('mc-btn-disabled');
+            }
+            document.querySelectorAll('.btn-profile-duplicate').forEach(b => {
+                b.disabled = false;
+                b.classList.remove('mc-btn-disabled');
+            });
+        }
+    }
+
+    const btnDuplicateCurrentProfile = document.getElementById('btnDuplicateCurrentProfile');
+    if (btnDuplicateCurrentProfile) {
+        btnDuplicateCurrentProfile.addEventListener('click', async () => {
+            if (!activeSettingsProfileId || isDuplicatingProfile) return;
+            const targetId = activeSettingsProfileId;
+            closeProfileSettingsModal();
+            await executeProfileDuplicate(targetId);
+        });
+    }
+
+    const btnShareProfileSeedFromSettings = document.getElementById('btnShareProfileSeedFromSettings');
+    if (btnShareProfileSeedFromSettings) {
+        btnShareProfileSeedFromSettings.addEventListener('click', () => {
+            if (!activeSettingsProfileId) return;
+            const targetId = activeSettingsProfileId;
+            closeProfileSettingsModal();
+            openProfileSeedModal(targetId);
+        });
+    }
+
+    if (btnDeleteCurrentProfile) {
+        btnDeleteCurrentProfile.addEventListener('click', async () => {
+            if (!activeSettingsProfileId) return;
+            const profile = (currentConfig.profiles || []).find(p => p.id === activeSettingsProfileId);
+            const pName = profile ? profile.name : activeSettingsProfileId;
+            if ((currentConfig.profiles || []).length <= 1) {
+                showToast('V launcheru musí zůstat alespoň jeden profil.', 'warning');
+                return;
+            }
+            if (isRunning && runningProfileId === activeSettingsProfileId) {
+                showToast('Nelze smazat profil, který právě běží. Nejprve ukonči hru.', 'warning');
+                return;
+            }
+            if (isLaunching && launchingProfileId === activeSettingsProfileId) {
+                showToast('Nelze smazat profil během stahování nebo spouštění.', 'warning');
+                return;
+            }
+            if (!confirm(`Opravdu chceš smazat a odinstalovat profil "${pName}"?\n\nTato akce profil trvale odstraní a odinstaluje soubory verze, které nepoužívá žádný jiný profil.`)) return;
+
+            btnDeleteCurrentProfile.disabled = true;
+            btnDeleteCurrentProfile.innerHTML = '<span>Probíhá mazání...</span>';
+
+            try {
+                const targetId = activeSettingsProfileId;
+                const res = await window.api.deleteProfile(targetId);
+                if (res && res.success) {
+                    showToast(`Profil "${pName}" byl smazán a odinstalován.`, 'success');
+                    // Okamžité pročištění profilu z paměti v rendereru
+                    currentConfig.profiles = (currentConfig.profiles || []).filter(p => p.id !== targetId);
+                    if (currentConfig.activeProfileId === targetId) {
+                        currentConfig.activeProfileId = res.activeProfileId || currentConfig.profiles[0]?.id || null;
+                        hasUserManuallySelectedProfile = false;
+                    }
+                    closeProfileSettingsModal();
+                    await loadConfiguration();
+                    renderProfilesList();
+                } else {
+                    showToast(res?.error || 'Profil se nepodařilo smazat.', 'error');
+                }
+            } catch (err) {
+                showToast('Chyba při mazání profilu: ' + err.message, 'error');
+            } finally {
+                resetDeleteProfileButton();
+            }
+        });
+    }
+
+    const btnModalUpgradeProfile = document.getElementById('btnModalUpgradeProfile');
+    if (btnModalUpgradeProfile) {
+        btnModalUpgradeProfile.addEventListener('click', () => {
+            if (!activeSettingsProfileId) return;
+            const targetId = activeSettingsProfileId;
+            closeProfileSettingsModal();
+            openUpgradeModal(targetId);
+        });
+    }
+
+    // ── Danger Zone: Reset Launcher Data ────────────────────────────────────
+    const btnResetLauncherData = document.getElementById('btnResetLauncherData');
+    if (btnResetLauncherData) {
+        btnResetLauncherData.addEventListener('click', async () => {
+            const confirmReset = confirm(
+                'VAROVÁNÍ: Opravdu chceš smazat veškerá data launcheru?\n\n' +
+                'Tato akce vymaže všechny stažené verze, instance, konfigurace a vrátí launcher do výchozího stavu.'
+            );
+            if (!confirmReset) return;
+
+            btnResetLauncherData.disabled = true;
+            btnResetLauncherData.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Probíhá mazání dat...</span>';
+            appendLog('[RESET] Zahájeno mazání dat launcheru...');
+
+            try {
+                const res = await window.api.resetLauncherData();
+                if (res && res.success) {
+                    showToast('Data launcheru byla smazána a launcher resetován.', 'success');
+                    appendLog('[RESET] Tovární reset launcheru dokončen.');
+                    setTimeout(async () => {
+                        await loadConfiguration();
+                        renderProfilesList();
+                        renderModsProfileDropdown();
+                        refreshVersionStatuses();
+                        alert('Data launcheru byla smazána.');
+                    }, 500);
+                } else {
+                    alert('Chyba při mazání dat: ' + (res.error || 'Neznámá chyba'));
+                }
+            } catch (e) {
+                alert('Chyba: ' + e.message);
+            } finally {
+                btnResetLauncherData.disabled = false;
+                btnResetLauncherData.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--red" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> <span>Smazat data launcheru</span>';
+            }
+        });
+    }

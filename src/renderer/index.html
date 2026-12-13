@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.8.7">
+    <link rel="stylesheet" href="css/style.css?v=1.9.0">
 </head>
 
 <body>
@@ -97,30 +97,27 @@
         </div>
 
         <div class="smp-boot-stage">
-            <div class="smp-boot-emblem-wrap" id="bootSplashEmblem">
-                <svg class="smp-boot-ring" viewBox="0 0 96 96" aria-hidden="true">
-                    <circle class="smp-boot-ring-track" cx="48" cy="48" r="44"></circle>
-                    <circle class="smp-boot-ring-arc" cx="48" cy="48" r="44"></circle>
-                </svg>
-                <div class="smp-boot-icon-tile">
-                    <img src="assets/logo.png" alt="SMPClient" class="smp-boot-logo" draggable="false">
+            <div class="apple-update-halo-stage smp-boot-plasma-stage" id="bootPlasmaStage" style="--update-fill: 24%; --update-glow-alpha: 0.72;">
+                <canvas id="bootPlasmaCanvas" class="apple-update-plasma-canvas" width="300" height="300" aria-hidden="true"></canvas>
+                <div class="apple-update-core">
+                    <div class="apple-update-logo-stage smp-boot-logo-stage" id="bootSplashEmblem">
+                        <img src="assets/logo.png" alt="SMPClient" class="apple-update-logo-base">
+                        <div class="apple-update-logo-fill">
+                            <img src="assets/logo.png" alt="" class="apple-update-logo-bright">
+                        </div>
+                    </div>
+                    <div class="smp-boot-brand">
+                        <span class="brand-blue">SMP</span><span class="brand-white">Client</span>
+                    </div>
+                    <div class="smp-boot-version" id="bootSplashVersion">Připravuji spuštění</div>
+                    <div class="apple-update-headline-wrap">
+                        <div class="apple-update-liquid-text smp-boot-liquid-status" id="bootSplashStatus">Kontroluji aktualizace</div>
+                    </div>
+                    <div class="apple-update-meta" id="bootSplashMeta"></div>
                 </div>
             </div>
 
-            <div class="smp-boot-brand">
-                <span class="brand-blue">SMP</span><span class="brand-white">Client</span>
-            </div>
-            <div class="smp-boot-version" id="bootSplashVersion">Připravuji spuštění</div>
-
-            <div class="smp-boot-progress-box">
-                <div class="smp-boot-progress-track">
-                    <div class="smp-boot-progress-fill is-indeterminate" id="bootSplashFill"></div>
-                </div>
-                <div class="smp-boot-status-row">
-                    <span class="smp-boot-status-text" id="bootSplashStatus">Kontroluji aktualizace...</span>
-                    <span class="smp-boot-meta-text" id="bootSplashMeta"></span>
-                </div>
-            </div>
+            <div id="bootSplashFill" style="display: none; width: 0%;"></div>
 
             <button type="button" class="smp-boot-skip-btn" id="bootSplashSkip" style="display: none;">
                 Spustit bez kontroly
@@ -3021,7 +3018,7 @@
                 <!-- APPLE HOMEVIEW VOLUMETRIC PLASMA UPDATE STAGE (zobrazí se při stahování) -->
                 <div id="updateProgressContainer" class="apple-update-stage" style="display: none; --update-fill: 0%; --update-glow-alpha: 0.45;">
                     <div class="apple-update-halo-stage">
-                        <canvas id="updatePlasmaCanvas" class="apple-update-plasma-canvas" width="560" height="560" aria-hidden="true"></canvas>
+                        <canvas id="updatePlasmaCanvas" class="apple-update-plasma-canvas" width="300" height="300" aria-hidden="true"></canvas>
                         <div class="apple-update-core">
                             <div class="apple-update-logo-stage">
                                 <img src="assets/logo.png" alt="SMPClient" class="apple-update-logo-base">
@@ -3039,40 +3036,32 @@
                 </div>
 
                 <!-- RESTART COUNTDOWN CONTAINER (zobrazí se po instalaci) -->
-                <div id="updateCountdownContainer" class="update-success-panel" style="display: none;">
-                    <div class="update-success-emblem-wrap">
-                        <div class="update-success-halo"></div>
-                        <div class="update-success-emblem">
-                            <svg class="update-success-check" viewBox="0 0 24 24">
-                                <polyline points="20 6 9 17 4 12"></polyline>
-                            </svg>
+                <div id="updateCountdownContainer" class="update-success-panel apple-restart-panel" style="display: none;">
+                    <div class="apple-update-halo-stage apple-restart-halo-stage">
+                        <canvas id="restartPlasmaCanvas" class="apple-update-plasma-canvas" width="300" height="300" aria-hidden="true"></canvas>
+                        <div class="apple-update-core">
+                            <div class="apple-update-logo-stage apple-restart-logo-stage">
+                                <img src="assets/logo.png" alt="SMPClient" class="apple-update-logo-bright">
+                            </div>
+                            <div class="update-success-title">Nová verze je připravena</div>
+                            <p class="update-success-subtitle">Restartuji SMPClient za <strong id="updateCountdownSec">3</strong> s</p>
+
+                            <div class="update-countdown-track" style="width: 150px; margin: 10px auto 12px;">
+                                <div id="updateCountdownFill" class="update-countdown-fill"></div>
+                            </div>
+
+                            <div class="update-success-action-row" style="margin-top: 2px;">
+                                <button type="button" class="btn-restart-now" id="btnRestartNow">
+                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <polyline points="1 20 1 14 7 14"></polyline>
+                                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                                    </svg>
+                                    <span>Restartovat nyní</span>
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                    <div class="update-success-title">Nová verze je připravena</div>
-                    <p class="update-success-subtitle">Aktualizace byla úspěšně nainstalována. Klient se automaticky
-                        restartuje.</p>
-
-                    <div class="update-countdown-row">
-                        <div class="update-countdown-badge">
-                            <span class="update-countdown-pulse"></span>
-                            <span>Automatický restart za <strong id="updateCountdownSec">3</strong> s</span>
-                        </div>
-                    </div>
-
-                    <div class="update-countdown-track">
-                        <div id="updateCountdownFill" class="update-countdown-fill"></div>
-                    </div>
-
-                    <div class="update-success-action-row">
-                        <button type="button" class="btn-restart-now" id="btnRestartNow">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
-                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="23 4 23 10 17 10"></polyline>
-                                <polyline points="1 20 1 14 7 14"></polyline>
-                                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                            </svg>
-                            <span>Restartovat nyní</span>
-                        </button>
                     </div>
                 </div>
             </div>
@@ -3280,8 +3269,14 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.2"></script>
-    <script src="js/app.js?v=1.8.7"></script>
+    <script src="js/tauri-bridge.js?v=1.6.3"></script>
+    <script src="js/app.js?v=1.9.0"></script>
+    <script src="js/servers-warden.js?v=1.0.0"></script>
+    <script src="js/profiles-launch.js?v=1.0.0"></script>
+    <script src="js/mods-catalog.js?v=1.0.0"></script>
+    <script src="js/skin-auth.js?v=1.0.0"></script>
+    <script src="js/settings-modals.js?v=1.0.0"></script>
+    <script src="js/plasma-updater.js?v=1.0.0"></script>
 </body>
 
 </html>

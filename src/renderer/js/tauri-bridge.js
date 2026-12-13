@@ -10,7 +10,29 @@
 
   const tauri = window.__TAURI__;
   const internals = window.__TAURI_INTERNALS__;
-  if (!tauri && !internals) return;
+  if (!tauri && !internals) {
+    // Offline browser preview fallback (never active in Tauri or Electron)
+    window.api = new Proxy({
+      platform: (navigator.userAgent || '').toLowerCase().includes('win') ? 'win32' : 'linux',
+      getConfig: async () => ({ authType: 'none', profiles: [], servers: [], ramMax: 4 }),
+      saveConfig: async (cfg) => cfg || {},
+      getInstalledVersions: async () => [],
+      getSystemInfo: async () => ({ platform: 'linux', gpuName: 'Browser Preview', hasVulkan: true, hasMimalloc: false, totalRamGB: 16, maxAllowedRamGB: 12, recommendedRamGB: 6 }),
+      getKeyarts: async () => ({}),
+      getActiveSession: async () => ({ running: false }),
+      isGameRunning: async () => false,
+      pingServer: async () => ({ online: false }),
+      detectJavas: async () => [],
+      checkUpdates: async () => ({ hasUpdate: false })
+    }, {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        if (typeof prop === 'string' && prop.startsWith('on')) return () => () => {};
+        return async () => ({ success: false, previewMode: true });
+      }
+    });
+    return;
+  }
 
   function toAssetUrl(filePath) {
     if (!filePath || typeof filePath !== 'string') return '';

@@ -11126,11 +11126,62 @@ body.app-in-tray-paused #skinCanvas3D {
 
 .smp-boot-stage {
     width: 100%;
-    max-width: 340px;
+    max-width: 360px;
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
+}
+
+.smp-boot-plasma-stage {
+    width: 332px;
+    height: 332px;
+}
+
+.smp-boot-plasma-stage .smp-boot-version {
+    margin-bottom: 10px;
+}
+
+.smp-boot-logo-stage {
+    width: 54px;
+    height: 54px;
+    margin-bottom: 10px;
+}
+
+.smp-boot-logo-stage .apple-update-logo-base,
+.smp-boot-logo-stage .apple-update-logo-bright {
+    width: 54px;
+    height: 54px;
+}
+
+.smp-boot-liquid-status {
+    font-size: 16.5px !important;
+    margin-top: 2px;
+}
+
+.apple-restart-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 0 !important;
+}
+
+.apple-restart-halo-stage {
+    width: 300px;
+    height: 300px;
+}
+
+.apple-restart-logo-stage {
+    width: 50px;
+    height: 50px;
+    margin-bottom: 10px;
+    filter: drop-shadow(0 6px 22px rgba(33, 222, 0, 0.32));
+}
+
+.apple-restart-logo-stage .apple-update-logo-bright {
+    width: 50px;
+    height: 50px;
 }
 
 .smp-boot-emblem-wrap {
@@ -11510,11 +11561,14 @@ body.app-in-tray-paused #skinCanvas3D {
 
 .apple-update-plasma-canvas {
     position: absolute;
-    inset: -14px;
-    width: 328px;
-    height: 328px;
+    inset: -22px;
+    width: calc(100% + 44px);
+    height: calc(100% + 44px);
     pointer-events: none;
     z-index: 1;
+    filter: blur(15px) saturate(1.36);
+    will-change: transform;
+    transform: translateZ(0);
 }
 
 .apple-update-core {
