@@ -108,7 +108,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const heroSkinImg = document.getElementById('heroSkinImg');
     const heroSkinCanvas3D = document.getElementById('heroSkinCanvas3D');
     const heroNickLabel = document.getElementById('heroNickLabel');
-    const heroPlayerSubtitle = document.getElementById('heroPlayerSubtitle');
     const stageNickPill = document.getElementById('stageNickPill');
     const heroAuthPromptCard = document.getElementById('heroAuthPromptCard');
     const btnHeroLoginMicrosoft = document.getElementById('btnHeroLoginMicrosoft');
@@ -142,6 +141,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             return Boolean(String(offName || '').trim());
         }
         return false;
+    }
+
+    function shouldShowHeroSkin(cfg = currentConfig) {
+        if (!cfg) return false;
+        const authType = String(cfg.authType || cfg.accountType || 'none').toLowerCase();
+        if (authType !== 'microsoft') return false;
+        const msName = cfg.microsoftAccount?.name || cfg.microsoftAccount?.username || cfg.username;
+        return Boolean(String(msName || '').trim());
     }
 
     // Progress Bar & Global Titlebar Download Chip
@@ -674,6 +681,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Udržet vždy maximálně jeden aktivní WebGL kontext (prevence černých skinů na WebKitGTK/NVIDIA)
         if (tabId !== 'play') {
             cancelHeroReturn();
+            if (typeof resetServerHoverState === 'function') {
+                resetServerHoverState();
+            }
             // Při přechodu na Účet se hero kontext zruší až v odloženém kroku (viz scheduleCharacterTabWebGL)
             if (tabId !== 'character') {
                 disposeSkinViewerSafely('hero');
@@ -712,7 +722,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (tabId === 'play') {
             const cvEl = document.querySelector('.content-viewport');
             if (cvEl && cvEl.scrollTop > 0) cvEl.scrollTop = 0;
-            if (isUserAuthenticated()) {
+            if (shouldShowHeroSkin()) {
                 if (!heroSkinViewer) {
                     initHeroSkinViewer3D();
                 } else {
@@ -1816,11 +1826,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (heroNickLabel) heroNickLabel.textContent = displayName;
         const heroPlayerNick = document.getElementById('heroPlayerNick');
         if (heroPlayerNick) heroPlayerNick.textContent = displayName;
-        if (heroPlayerSubtitle) {
-            heroPlayerSubtitle.textContent = isLoggedIn
-                ? 'Vyber profil a vyraz na server.'
-                : 'Přihlas se přes Microsoft nebo spusť offline testování.';
-        }
         const heroAccountTypeBadge = document.getElementById('heroAccountTypeBadge');
         if (heroAccountTypeBadge) {
             heroAccountTypeBadge.textContent = !isLoggedIn
@@ -1861,18 +1866,34 @@ document.addEventListener('DOMContentLoaded', async () => {
             activeMojangCapeUrl = null;
         }
 
-        // Hero unauthenticated vs authenticated visibility
+        // Hero skin visible ONLY for Microsoft accounts; otherwise show Matte Obsidian Microsoft login CTA
+        const showHeroSkin = isLoggedIn && isMicrosoft;
         if (heroAuthPromptCard) {
-            heroAuthPromptCard.style.display = isLoggedIn ? 'none' : 'flex';
+            heroAuthPromptCard.style.display = showHeroSkin ? 'none' : 'flex';
+            heroAuthPromptCard.classList.toggle('is-offline-mode', isLoggedIn && !isMicrosoft);
+            heroAuthPromptCard.classList.toggle('is-logged-out', !isLoggedIn);
+            const promptTitleEl = document.getElementById('heroAuthPromptTitle');
+            const promptDescEl = document.getElementById('heroAuthPromptDesc');
+            if (promptTitleEl) {
+                promptTitleEl.textContent = isLoggedIn ? 'Offline testování' : 'Účet nepřipojen';
+            }
+            if (promptDescEl) {
+                promptDescEl.textContent = isLoggedIn
+                    ? 'Vlastní skin a plášť vyžadují Microsoft účet.'
+                    : 'Přihlas se pro vlastní skin a online přístup.';
+            }
+            if (btnHeroOfflineTest) {
+                btnHeroOfflineTest.style.display = isLoggedIn ? 'none' : '';
+            }
         }
         if (heroSkinWrapper) {
-            heroSkinWrapper.style.display = isLoggedIn ? '' : 'none';
+            heroSkinWrapper.style.display = showHeroSkin ? '' : 'none';
         }
         if (heroSkinCanvas3D) {
-            heroSkinCanvas3D.style.display = isLoggedIn ? '' : 'none';
+            heroSkinCanvas3D.style.display = showHeroSkin ? '' : 'none';
         }
         if (heroSkinImg) {
-            if (!isLoggedIn) {
+            if (!showHeroSkin) {
                 heroSkinImg.classList.add('is-hidden');
                 heroSkinImg.style.display = 'none';
             } else {
@@ -1882,7 +1903,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (stageNickPill) {
             stageNickPill.style.display = isLoggedIn ? '' : 'none';
         }
-        if (!isLoggedIn) {
+        if (!showHeroSkin) {
             disposeSkinViewerSafely('hero');
         }
 
@@ -1930,7 +1951,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         drawSkinToCanvas(skinSrc, isSlim);
         updateSkinViewer3D(skinSrc, effectiveCape, isSlim);
-        if (isLoggedIn) {
+        if (showHeroSkin) {
             updateHeroSkinViewer3D(skinSrc, effectiveCape, isSlim);
         }
     }
@@ -2166,12 +2187,85 @@ document.addEventListener('DOMContentLoaded', async () => {
         return escapeHtml(raw);
     }
 
-    const SERVER_HOVER_EXPAND_DELAY_MS = 480;
-    const SERVER_HOVER_COLLAPSE_DELAY_MS = 2200;
+    const SERVER_HOVER_EXPAND_DELAY_MS = 520;
+    const SERVER_HOVER_COLLAPSE_DELAY_MS = 1800;
     let activeMorphedServerKey = null;
     let pendingHoverExpandKey = null;
     let serverHoverExpandTimer = null;
     let serverHoverCollapseTimer = null;
+    let serverHoverWatchTimer = null;
+    let lastExpandedHoverAt = 0;
+    let trackedListGlobalListenersBound = false;
+
+    function clearPendingServerExpand() {
+        if (serverHoverExpandTimer) {
+            clearTimeout(serverHoverExpandTimer);
+            serverHoverExpandTimer = null;
+        }
+        pendingHoverExpandKey = null;
+    }
+
+    function clearServerCollapseTimer() {
+        if (serverHoverCollapseTimer) {
+            clearTimeout(serverHoverCollapseTimer);
+            serverHoverCollapseTimer = null;
+        }
+    }
+
+    function stopServerHoverWatch() {
+        if (serverHoverWatchTimer) {
+            clearInterval(serverHoverWatchTimer);
+            serverHoverWatchTimer = null;
+        }
+    }
+
+    function startServerHoverWatch() {
+        stopServerHoverWatch();
+        lastExpandedHoverAt = Date.now();
+        serverHoverWatchTimer = setInterval(() => {
+            if (!activeMorphedServerKey || !trackedServersList) {
+                stopServerHoverWatch();
+                return;
+            }
+            const expandedEl = trackedServersList.querySelector(
+                `.tracked-server-item[data-server-key="${CSS.escape(activeMorphedServerKey)}"]`
+            );
+            if (!expandedEl) {
+                setTrackedServerExpanded(null);
+                return;
+            }
+            if (expandedEl.matches(':hover')) {
+                lastExpandedHoverAt = Date.now();
+            } else if (Date.now() - lastExpandedHoverAt >= SERVER_HOVER_COLLAPSE_DELAY_MS) {
+                setTrackedServerExpanded(null);
+            }
+        }, 300);
+    }
+
+    function resetServerHoverState() {
+        clearPendingServerExpand();
+        clearServerCollapseTimer();
+        setTrackedServerExpanded(null);
+    }
+
+    function scheduleServerCollapse(expectedKey) {
+        clearServerCollapseTimer();
+        if (!expectedKey) return;
+        serverHoverCollapseTimer = setTimeout(() => {
+            serverHoverCollapseTimer = null;
+            if (!activeMorphedServerKey || activeMorphedServerKey !== expectedKey) return;
+            const expandedEl = trackedServersList?.querySelector(
+                `.tracked-server-item[data-server-key="${CSS.escape(expectedKey)}"]`
+            );
+            if (!expandedEl || !expandedEl.matches(':hover')) {
+                setTrackedServerExpanded(null);
+            }
+        }, SERVER_HOVER_COLLAPSE_DELAY_MS);
+    }
+
+    function isOverTrackedActionBtn(target) {
+        return Boolean(target && typeof target.closest === 'function' && target.closest('.btn-quick-join, .btn-del-server'));
+    }
 
     function buildTrackedTelemetryHtml(server, isPinging) {
         const tel = liveServerTelemetry.get(getServerTelemetryKey(server));
@@ -2226,6 +2320,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function setTrackedServerExpanded(key) {
         activeMorphedServerKey = key;
+        if (!key) {
+            stopServerHoverWatch();
+        } else {
+            startServerHoverWatch();
+        }
         if (!trackedServersList) return;
         trackedServersList.querySelectorAll('.tracked-server-item').forEach(el => {
             el.classList.toggle('is-expanded', !!key && el.dataset.serverKey === key);
@@ -2270,6 +2369,57 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!trackedServersList) return;
         const servers = getSortedServers();
 
+        if (!trackedListGlobalListenersBound) {
+            trackedListGlobalListenersBound = true;
+            trackedServersList.addEventListener('pointerleave', () => {
+                clearPendingServerExpand();
+                if (activeMorphedServerKey) {
+                    scheduleServerCollapse(activeMorphedServerKey);
+                }
+            });
+            window.addEventListener('blur', resetServerHoverState);
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) resetServerHoverState();
+            });
+        }
+
+        const existingItems = Array.from(trackedServersList.querySelectorAll(':scope > .tracked-server-item'));
+        const nextKeys = servers.map(s => getServerTelemetryKey(s));
+        const sameOrder = existingItems.length === nextKeys.length &&
+            existingItems.every((el, idx) => el.dataset.serverKey === nextKeys[idx]);
+
+        if (sameOrder && existingItems.length > 0) {
+            servers.forEach((s, idx) => {
+                const key = nextKeys[idx];
+                const itemEl = existingItems[idx];
+                const isMychal = isMainMychalServer(s);
+                const rawIp = String(s.ip || '').trim();
+                const port = Number(s.port) || 25565;
+                const joinAddr = (port !== 25565 && !rawIp.includes(':')) ? `${rawIp}:${port}` : rawIp;
+                const playCount = Number(s.playCount) || 0;
+                const playSec = Number(s.playtimeSeconds) || 0;
+                const metaParts = playCount > 0
+                    ? [`${playCount}× hráno`, `${formatPlaytime(playSec)} odehráno`]
+                    : ['Zatím nehráno'];
+                const ipEl = itemEl.querySelector('.item-ip');
+                if (ipEl) {
+                    ipEl.innerHTML = `${escapeHtml(joinAddr)} <span class="server-play-meta">• ${metaParts.join(' • ')}</span>`;
+                }
+                const iconWrap = itemEl.querySelector('.tracked-server-icon-wrap');
+                if (iconWrap) {
+                    const existingCross = iconWrap.querySelector('.server-offline-cross-badge');
+                    const shouldCross = !isMychal && s.online === false;
+                    if (shouldCross && !existingCross) {
+                        iconWrap.insertAdjacentHTML('beforeend', '<span class="server-offline-cross-badge" title="Server neodpovídá / je offline"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></span>');
+                    } else if (!shouldCross && existingCross) {
+                        existingCross.remove();
+                    }
+                }
+                patchTrackedCardTelemetry(key, false);
+            });
+            return;
+        }
+
         trackedServersList.innerHTML = servers.map(s => {
             const isMychal = isMainMychalServer(s);
             const rawIp = String(s.ip || '').trim();
@@ -2294,7 +2444,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             return `
                 <div class="tracked-server-item ${isExpanded ? 'is-expanded' : ''}" data-server-key="${escapeHtml(key)}">
                     <div class="tracked-server-main">
-                        <div style="position: relative; flex-shrink: 0;">
+                        <div class="tracked-server-icon-wrap" style="position: relative; flex-shrink: 0;">
                             <img src="${escapeHtml(iconSrc)}" class="item-server-icon" onerror="this.src='assets/server-icon.png'">
                             ${offlineCross}
                         </div>
@@ -2346,57 +2496,74 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         });
 
-        // Bind intentional hover-dwell morph & live ping
+        // Bind intentional hover-dwell morph & live ping (excluded over Hrát / × buttons)
         trackedServersList.querySelectorAll('.tracked-server-item').forEach(itemEl => {
             const key = itemEl.dataset.serverKey;
             const serverObj = servers.find(s => getServerTelemetryKey(s) === key);
 
-            itemEl.addEventListener('pointerenter', () => {
-                if (serverHoverCollapseTimer) {
-                    clearTimeout(serverHoverCollapseTimer);
-                    serverHoverCollapseTimer = null;
+            const evaluateHoverExpand = (targetEl) => {
+                if (isOverTrackedActionBtn(targetEl) || itemEl.querySelector('.btn-quick-join:hover, .btn-del-server:hover')) {
+                    if (pendingHoverExpandKey === key) {
+                        clearPendingServerExpand();
+                    }
+                    return;
                 }
+
+                if (activeMorphedServerKey === key) {
+                    clearServerCollapseTimer();
+                    lastExpandedHoverAt = Date.now();
+                    return;
+                }
+
+                if (pendingHoverExpandKey === key && serverHoverExpandTimer) {
+                    return;
+                }
+
+                clearPendingServerExpand();
+                pendingHoverExpandKey = key;
+                serverHoverExpandTimer = setTimeout(() => {
+                    serverHoverExpandTimer = null;
+                    pendingHoverExpandKey = null;
+                    if (!itemEl.isConnected || !itemEl.matches(':hover')) return;
+                    if (itemEl.querySelector('.btn-quick-join:hover, .btn-del-server:hover')) return;
+                    clearServerCollapseTimer();
+                    setTrackedServerExpanded(key);
+                    pingTrackedServerLive(serverObj);
+                }, SERVER_HOVER_EXPAND_DELAY_MS);
+            };
+
+            itemEl.addEventListener('pointerenter', (e) => {
+                clearServerCollapseTimer();
                 const activePid = resolveLaunchProfileId();
                 const targetProf = activePid ? (currentConfig.profiles || []).find(p => p.id === activePid) : null;
                 if (targetProf && !isRunning && !isLaunching && !isComingSoonProfile(targetProf) && typeof prewarmLaunchEnvironment === 'function') {
                     prewarmLaunchEnvironment(activePid);
                 }
-
                 if (activeMorphedServerKey === key) {
+                    lastExpandedHoverAt = Date.now();
                     pingTrackedServerLive(serverObj);
                     return;
                 }
+                evaluateHoverExpand(e.target);
+            });
 
-                if (serverHoverExpandTimer) {
-                    clearTimeout(serverHoverExpandTimer);
-                    serverHoverExpandTimer = null;
-                }
-                pendingHoverExpandKey = key;
-                serverHoverExpandTimer = setTimeout(() => {
-                    serverHoverExpandTimer = null;
-                    pendingHoverExpandKey = null;
-                    setTrackedServerExpanded(key);
-                    pingTrackedServerLive(serverObj);
-                }, SERVER_HOVER_EXPAND_DELAY_MS);
+            itemEl.addEventListener('pointerover', (e) => {
+                evaluateHoverExpand(e.target);
             });
 
             itemEl.addEventListener('pointerleave', () => {
-                if (pendingHoverExpandKey === key && serverHoverExpandTimer) {
-                    clearTimeout(serverHoverExpandTimer);
-                    serverHoverExpandTimer = null;
-                    pendingHoverExpandKey = null;
+                if (pendingHoverExpandKey === key) {
+                    clearPendingServerExpand();
                 }
                 if (activeMorphedServerKey === key) {
-                    if (serverHoverCollapseTimer) clearTimeout(serverHoverCollapseTimer);
-                    serverHoverCollapseTimer = setTimeout(() => {
-                        serverHoverCollapseTimer = null;
-                        if (activeMorphedServerKey === key) {
-                            setTrackedServerExpanded(null);
-                        }
-                    }, SERVER_HOVER_COLLAPSE_DELAY_MS);
+                    scheduleServerCollapse(key);
                 }
             });
         });
+
+        if (activeMorphedServerKey) {
+            startServerHoverWatch();
+        }
     }
 
     function formatPlayerCountLabel(count) {
@@ -3828,7 +3995,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const totalSec = profiles.reduce((acc, p) => acc + (p.playtimeSeconds || 0), 0);
         const heroPlaytimeEl = document.getElementById('heroTotalPlaytimeVal');
         if (heroPlaytimeEl) {
-            heroPlaytimeEl.textContent = totalSec >= 60 ? formatPlaytime(totalSec) : 'Zatím nehráno';
+            heroPlaytimeEl.textContent = totalSec > 0 ? formatPlaytime(totalSec) : 'Zatím nehráno';
         }
 
         if (profiles.length === 0) {
@@ -3961,7 +4128,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             const isComingSoon = isComingSoonProfile(p);
             const loaderTag = (p.loader && p.loader !== 'vanilla') ? `${p.loader.charAt(0).toUpperCase() + p.loader.slice(1)}` : 'Vanilla';
-            const playtimeStr = (p.playtimeSeconds && p.playtimeSeconds >= 60) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
+            const playtimeStr = (p.playtimeSeconds && p.playtimeSeconds > 0) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
             const lastPlayedStr = p.lastPlayed ? formatLastPlayed(p.lastPlayed) : null;
             const pVerStr = String(p.version || '');
             const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4');
@@ -8304,7 +8471,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function initHeroSkinViewer3D(force = false) {
         let canvas = document.getElementById('heroSkinCanvas3D');
         if (!canvas || !window.skinview3d) return;
-        if (!isTabPaneVisible('play') || !isUserAuthenticated()) {
+        if (!isTabPaneVisible('play') || !shouldShowHeroSkin()) {
             disposeSkinViewerSafely('hero');
             return;
         }
@@ -8464,7 +8631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (capeUrl !== undefined) latestViewerSkinState.capeUrl = capeUrl;
         latestViewerSkinState.isSlim = !!isSlim;
 
-        if (!isUserAuthenticated()) {
+        if (!shouldShowHeroSkin()) {
             disposeSkinViewerSafely('hero');
             return;
         }
@@ -10121,12 +10288,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (progressContainer) progressContainer.style.display = 'none';
         if (globalDownloadChip) globalDownloadChip.style.display = 'none';
 
-        // Refresh profiles to display updated playtime
+        // Refresh profiles & servers to display updated playtime
         window.api.getConfig().then(cfg => {
             if (cfg) {
                 currentConfig = cfg;
                 renderProfilesList();
-                if (typeof initHeroSkinViewer3D === 'function') {
+                renderServerTracker();
+                renderServersFullTab();
+                if (typeof initHeroSkinViewer3D === 'function' && shouldShowHeroSkin()) {
                     initHeroSkinViewer3D();
                 }
             }
@@ -12355,7 +12524,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // ── Time Formatter (Real Timestamps & Steam-style Playtime) ─────────────
     function formatPlaytime(seconds) {
-        if (!seconds || seconds < 60) return '0 min';
+        if (!seconds || seconds <= 0) return '0 min';
+        if (seconds < 60) return `${Math.floor(seconds)} s`;
         const mins = Math.floor(seconds / 60);
         if (mins < 60) return `${mins} min`;
         const hours = (seconds / 3600).toFixed(1);

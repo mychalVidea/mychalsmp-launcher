@@ -3653,6 +3653,96 @@ async fn spawn_one_shot_launcher_gate() -> Option<String> {
     Some(format!("{}:{}", port, nonce))
 }
 
+fn extract_quick_play_server(game_args: &[String]) -> Option<String> {
+    let mut iter = game_args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--quickPlayMultiplayer" {
+            if let Some(srv) = iter.next() {
+                let clean = srv.trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn normalize_server_host_for_match(raw: &str) -> String {
+    let lower = raw.trim().to_lowercase();
+    if let Some((host, port)) = lower.rsplit_once(':') {
+        if port == "25565" && !host.contains(':') {
+            return host.to_string();
+        }
+    }
+    lower
+}
+
+pub fn apply_playtime_delta_to_config(
+    cfg: &mut Value,
+    profile_id: &str,
+    server_ip: Option<&str>,
+    added_seconds: u64,
+    now_ms: i64,
+) -> (Option<u64>, bool) {
+    let mut updated_total: Option<u64> = None;
+    let mut changed = false;
+
+    if let Some(profiles) = cfg.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+        for p in profiles.iter_mut() {
+            if p.get("id").and_then(|v| v.as_str()) == Some(profile_id) {
+                let cur = p.get("playtimeSeconds").and_then(|v| v.as_u64()).unwrap_or(0);
+                let next = cur.saturating_add(added_seconds);
+                updated_total = Some(next);
+                if added_seconds > 0 || cur == 0 {
+                    p["playtimeSeconds"] = json!(next);
+                    changed = true;
+                }
+                if added_seconds > 0 {
+                    p["lastPlayed"] = json!(now_ms);
+                    changed = true;
+                }
+                break;
+            }
+        }
+    }
+
+    if added_seconds > 0 {
+        if let Some(srv) = server_ip.map(str::trim).filter(|s| !s.is_empty()) {
+            let clean_target = normalize_server_host_for_match(srv);
+            let target_host_only = clean_target.split(':').next().unwrap_or(&clean_target);
+            if let Some(servers) = cfg.get_mut("servers").and_then(|v| v.as_array_mut()) {
+                for s in servers.iter_mut() {
+                    let ip = s.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                    let sub = s.get("subdomain").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                    let backup = s.get("backupIp").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                    let sid = s.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let is_mychal = (clean_target.contains("mychalsmp") || target_host_only == "130.61.89.37")
+                        && (sid == "mychalsmp" || ip == "mychalsmp.net" || ip == "mychalsmp.xyz");
+                    if ip == clean_target || ip == target_host_only || sub == clean_target || backup == clean_target || is_mychal {
+                        let cur_srv = s.get("playtimeSeconds").and_then(|v| v.as_u64()).unwrap_or(0);
+                        s["playtimeSeconds"] = json!(cur_srv.saturating_add(added_seconds));
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    (updated_total, changed)
+}
+
+fn record_playtime_delta(profile_id: &str, server_ip: Option<&str>, added_seconds: u64) -> Option<u64> {
+    let mut cfg = crate::config::load_config();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let (total_opt, changed) = apply_playtime_delta_to_config(&mut cfg, profile_id, server_ip, added_seconds, now_ms);
+    if changed {
+        crate::config::save_config(&cfg);
+    }
+    total_opt
+}
+
 pub async fn spawn_game_process<R: Runtime>(
     app: &AppHandle<R>,
     spec: LaunchSpec,
@@ -3661,6 +3751,7 @@ pub async fn spawn_game_process<R: Runtime>(
     mc_version: String,
     loader_type: String,
 ) -> Result<(), LaunchError> {
+    let quick_play_server = extract_quick_play_server(&spec.game_args);
     IS_LAUNCHING.store(true, Ordering::SeqCst);
     IS_CANCELLED.store(false, Ordering::SeqCst);
     reset_termination_intent();
@@ -3715,6 +3806,9 @@ pub async fn spawn_game_process<R: Runtime>(
 
     let mut child = cmd.spawn()?;
     let pid = child.id();
+    let launch_started_at = Instant::now();
+    let flushed_playtime_secs = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_active_server = Arc::new(Mutex::new(quick_play_server.clone()));
 
     {
         let mut session = ACTIVE_SESSION.lock().unwrap();
@@ -3897,6 +3991,55 @@ pub async fn spawn_game_process<R: Runtime>(
         }
     });
 
+    // Live Playtime Recorder: persists incremental playtime every 30s so crashes/reboots never lose progress
+    let app_pt = app.clone();
+    let exited_pt = process_exited.clone();
+    let pid_pt = profile_id.clone();
+    let presence_pt = presence.clone();
+    let flushed_pt = flushed_playtime_secs.clone();
+    let quick_srv_pt = quick_play_server.clone();
+    let last_srv_pt = last_active_server.clone();
+
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.tick().await; // skip immediate t=0 tick
+        while !exited_pt.load(Ordering::SeqCst) {
+            interval.tick().await;
+            if exited_pt.load(Ordering::SeqCst) {
+                break;
+            }
+
+            let active_srv = {
+                let mode_srv = presence_pt.lock().ok().and_then(|t| match &t.mode {
+                    GamePresenceMode::Multiplayer(host) => Some(host.clone()),
+                    GamePresenceMode::Starting => quick_srv_pt.clone(),
+                    GamePresenceMode::MainMenu | GamePresenceMode::Singleplayer => None,
+                });
+                if let Ok(mut guard) = last_srv_pt.lock() {
+                    *guard = mode_srv.clone();
+                }
+                mode_srv
+            };
+
+            let total_elapsed = launch_started_at.elapsed().as_secs();
+            let prev = flushed_pt.load(Ordering::SeqCst);
+            let delta = total_elapsed.saturating_sub(prev);
+            if delta > 0 {
+                flushed_pt.store(total_elapsed, Ordering::SeqCst);
+                let total_playtime = record_playtime_delta(&pid_pt, active_srv.as_deref(), delta).unwrap_or(delta);
+                let _ = app_pt.emit(
+                    "playtime-updated",
+                    json!({
+                        "profileId": pid_pt,
+                        "serverIp": active_srv,
+                        "addedSeconds": delta,
+                        "totalPlaytime": total_playtime
+                    }),
+                );
+            }
+        }
+    });
+
     if cfg!(target_os = "linux") {
         if let Some(game_pid) = pid {
             let presence_watch = presence.clone();
@@ -3927,6 +4070,32 @@ pub async fn spawn_game_process<R: Runtime>(
 
     let wait_res = child.wait().await;
     process_exited.store(true, Ordering::SeqCst);
+
+    let total_session_secs = launch_started_at.elapsed().as_secs();
+    let already_flushed = flushed_playtime_secs.swap(total_session_secs, Ordering::SeqCst);
+    let final_delta = total_session_secs.saturating_sub(already_flushed);
+    let final_server = presence
+        .lock()
+        .ok()
+        .and_then(|t| match &t.mode {
+            GamePresenceMode::Multiplayer(host) => Some(host.clone()),
+            GamePresenceMode::Starting => quick_play_server.clone(),
+            GamePresenceMode::MainMenu | GamePresenceMode::Singleplayer => None,
+        })
+        .or_else(|| last_active_server.lock().ok().and_then(|g| g.clone()));
+    let final_total_playtime = record_playtime_delta(&profile_id, final_server.as_deref(), final_delta).unwrap_or(total_session_secs);
+    if final_delta > 0 {
+        let _ = app.emit(
+            "playtime-updated",
+            json!({
+                "profileId": profile_id,
+                "serverIp": final_server,
+                "addedSeconds": final_delta,
+                "totalPlaytime": final_total_playtime
+            }),
+        );
+    }
+
     if let Ok(mut tracker) = presence.lock() {
         tracker.deactivate();
     }
@@ -3952,7 +4121,12 @@ pub async fn spawn_game_process<R: Runtime>(
     crate::services::set_launcher_discord_activity(None, true);
     let _ = app.emit(
         "launch-exit",
-        json!({ "exitCode": exit_code, "profileId": profile_id }),
+        json!({
+            "exitCode": exit_code,
+            "profileId": profile_id,
+            "sessionSeconds": total_session_secs,
+            "totalPlaytime": final_total_playtime
+        }),
     );
 
     // If abnormal exit and not intentionally stopped, run crash analysis
@@ -4591,6 +4765,31 @@ mod tests {
             let second = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
             assert!(second.is_err(), "Gate must close immediately after single valid handshake");
         });
+    }
+
+    #[test]
+    fn test_apply_playtime_delta_to_config_updates_profile_and_server() {
+        let mut cfg = json!({
+            "profiles": [
+                { "id": "p-1", "name": "Test", "playtimeSeconds": 120 }
+            ],
+            "servers": [
+                { "id": "mychalsmp", "ip": "mychalsmp.net", "playtimeSeconds": 60 }
+            ]
+        });
+
+        let (total, changed) = apply_playtime_delta_to_config(
+            &mut cfg,
+            "p-1",
+            Some("mychalsmp.net:25565"),
+            45,
+            1_700_000_000_000,
+        );
+        assert!(changed);
+        assert_eq!(total, Some(165));
+        assert_eq!(cfg["profiles"][0]["playtimeSeconds"].as_u64(), Some(165));
+        assert_eq!(cfg["profiles"][0]["lastPlayed"].as_i64(), Some(1_700_000_000_000));
+        assert_eq!(cfg["servers"][0]["playtimeSeconds"].as_u64(), Some(105));
     }
 }
 

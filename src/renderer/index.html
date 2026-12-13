@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.7.0">
+    <link rel="stylesheet" href="css/style.css?v=1.8.1">
 </head>
 
 <body>
@@ -204,7 +204,6 @@
                             <div class="stage-bg-overlay"></div>
                             <div class="stage-caption">
                                 <h1 class="stage-title">Vítej zpět, <span id="heroPlayerNick">Nepřihlášen</span>!</h1>
-                                <p class="stage-subtitle" id="heroPlayerSubtitle">Vyber profil a vyraz na server.</p>
                                 <div class="hero-live-stats" id="heroLiveStats">
                                     <div class="hero-stat-chip" id="heroStatActiveProfile" title="Aktivní profil">
                                         <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24">
@@ -251,20 +250,14 @@
                                         </svg>
                                     </button>
                                 </div>
-                                <div class="hero-auth-prompt-card" id="heroAuthPromptCard" style="display: none;">
-                                    <div class="hero-auth-prompt-icon" aria-hidden="true">
-                                        <svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                                            <circle cx="12" cy="7" r="4"></circle>
-                                        </svg>
-                                    </div>
+                                <div class="hero-auth-prompt-card is-logged-out" id="heroAuthPromptCard" style="display: none;">
                                     <div class="hero-auth-prompt-text">
-                                        <h3 class="hero-auth-prompt-title">Připojit účet</h3>
-                                        <p class="hero-auth-prompt-desc">Přihlas se přes Microsoft nebo vyzkoušej offline testování.</p>
+                                        <span class="hero-auth-prompt-kicker" id="heroAuthPromptTitle">Účet nepřipojen</span>
+                                        <p class="hero-auth-prompt-desc" id="heroAuthPromptDesc">Přihlas se pro vlastní skin a online přístup.</p>
                                     </div>
                                     <div class="hero-auth-prompt-actions">
                                         <button type="button" class="mc-btn mc-btn-primary hero-auth-ms-btn" id="btnHeroLoginMicrosoft">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <svg class="ui-icon-svg ui-icon-svg--sm hero-ms-mark" viewBox="0 0 24 24" aria-hidden="true">
                                                 <rect x="3" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
                                                 <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
                                                 <rect x="3" y="13" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
@@ -3300,7 +3293,7 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.2"></script>
-    <script src="js/app.js?v=1.7.5"></script>
+    <script src="js/app.js?v=1.8.2"></script>
 </body>
 
 </html>
