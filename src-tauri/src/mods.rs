@@ -258,21 +258,17 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
 ];
 
 pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
-    let mut list = vec![mc_version.to_string()];
-    match mc_version {
+    let trimmed = mc_version.trim();
+    let mut list = vec![trimmed.to_string()];
+    match trimmed {
         v if v.starts_with("26.4.") => {
             list.push("26.4".to_string());
         }
-        "26.3" => {
-            list.push("26.2".to_string());
-            list.push("26.1.2".to_string());
-            list.push("26.1.1".to_string());
-            list.push("26.1".to_string());
+        v if v.starts_with("26.3.") => {
+            list.push("26.3".to_string());
         }
-        "26.2" => {
-            list.push("26.1.2".to_string());
-            list.push("26.1.1".to_string());
-            list.push("26.1".to_string());
+        v if v.starts_with("26.2.") => {
+            list.push("26.2".to_string());
         }
         "26.1.2" | "26.1.1" | "26.1" => {
             list.push("26.1.2".to_string());
@@ -283,7 +279,7 @@ pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
     }
     let mut dedup = Vec::new();
     for v in list {
-        if !dedup.contains(&v) {
+        if !v.is_empty() && !dedup.contains(&v) {
             dedup.push(v);
         }
     }
@@ -333,7 +329,7 @@ fn build_modrinth_catalog_facets(
         facets.push(vec![format!("categories:{}", category)]);
     }
     let ver = version.trim();
-    if !ver.is_empty() && ver != "all" {
+    if (ptype == "mod" || ptype == "modpack") && !ver.is_empty() && ver != "all" {
         facets.push(vec![format!("versions:{}", ver)]);
     }
     serde_json::to_string(&facets).unwrap_or_else(|_| "[]".to_string())
@@ -350,12 +346,14 @@ pub async fn search_modrinth_api(
 ) -> Result<Value, String> {
     let client = modrinth_client();
     let facets_str = build_modrinth_catalog_facets(project_type, loader, category, version);
+    let sort_index = if query.trim().is_empty() { "downloads" } else { "relevance" };
     let url = format!(
-        "https://api.modrinth.com/v2/search?query={}&facets={}&offset={}&limit={}&index=relevance",
+        "https://api.modrinth.com/v2/search?query={}&facets={}&offset={}&limit={}&index={}",
         urlencoding::encode(query),
         urlencoding::encode(&facets_str),
         offset,
-        limit.clamp(1, 50)
+        limit.clamp(1, 50),
+        sort_index
     );
 
     let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
@@ -365,7 +363,68 @@ pub async fn search_modrinth_api(
     let mut data: Value = resp.json().await.map_err(|e| e.to_string())?;
 
     normalize_modrinth_search_hits(&mut data);
+
+    // Batch-resolve human-readable latest_version_number (e.g. "0.6.13") + target game_versions
+    // so catalog "Aktualizovat" badges work reliably.
+    let version_ids: Vec<String> = data
+        .get("hits")
+        .and_then(|v| v.as_array())
+        .map(|hits| {
+            hits.iter()
+                .filter_map(|h| h.get("latest_version").and_then(|v| v.as_str()).map(str::to_string))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if !version_ids.is_empty() {
+        if let Ok(ids_json) = serde_json::to_string(&version_ids) {
+            let batch_url = format!(
+                "https://api.modrinth.com/v2/versions?ids={}",
+                urlencoding::encode(&ids_json)
+            );
+            if let Ok(v_resp) = client.get(&batch_url).timeout(Duration::from_secs(6)).send().await {
+                if v_resp.status().is_success() {
+                    if let Ok(versions_arr) = v_resp.json::<Vec<Value>>().await {
+                        enrich_search_hits_with_version_numbers(&mut data, &versions_arr);
+                    }
+                }
+            }
+        }
+    }
+
     Ok(data)
+}
+
+fn enrich_search_hits_with_version_numbers(data: &mut Value, versions_arr: &[Value]) {
+    let mut by_ver_id: std::collections::HashMap<&str, &Value> = std::collections::HashMap::new();
+    for ver in versions_arr {
+        if let Some(vid) = ver.get("id").and_then(|v| v.as_str()) {
+            by_ver_id.insert(vid, ver);
+        }
+    }
+    let Some(hits) = data.get_mut("hits").and_then(|v| v.as_array_mut()) else {
+        return;
+    };
+    for hit in hits.iter_mut() {
+        let Some(obj) = hit.as_object_mut() else {
+            continue;
+        };
+        let Some(vid) = obj.get("latest_version").and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        if let Some(ver) = by_ver_id.get(vid.as_str()) {
+            if let Some(vnum) = ver.get("version_number").and_then(|v| v.as_str()) {
+                obj.insert("latest_version_number".to_string(), Value::String(vnum.to_string()));
+            }
+            if let Some(gv) = ver.get("game_versions").cloned().filter(|v| v.is_array()) {
+                obj.insert("latest_version_game_versions".to_string(), gv);
+            }
+            if let Some(ld) = ver.get("loaders").cloned().filter(|v| v.is_array()) {
+                obj.insert("latest_version_loaders".to_string(), ld);
+            }
+        }
+    }
 }
 
 /// Normalizes Modrinth `/v2/search` hits so the frontend always receives `id`, `loaders`, and `latest_game_versions`.
@@ -824,38 +883,93 @@ pub async fn download_mod_or_pack_with_deps(
     });
     write_dir_registry(&target_dir, &reg);
 
+    let mut installed_deps: Vec<String> = Vec::new();
     if project_type == "mod" {
         let _ = resolve_profile_mod_collisions(profile_id);
 
-        // Resolve required dependencies (1 level deep)
+        // Resolve required dependencies up to 2 levels deep and record them into .modrinth-registry.json
+        let mut visited_projects: std::collections::HashSet<String> = std::collections::HashSet::new();
+        visited_projects.insert(project_id.to_string());
+        if let Some(slug_s) = mod_options.get("slug").and_then(|v| v.as_str()) {
+            visited_projects.insert(slug_s.to_string());
+        }
+
+        let mut dep_queue: std::collections::VecDeque<(String, u8)> = std::collections::VecDeque::new();
         if let Some(deps) = ver_info.get("dependencies").and_then(|v| v.as_array()) {
             for dep in deps {
                 if dep.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
-                    if let Some(dep_proj_id) = dep.get("project_id").and_then(|v| v.as_str()) {
-                        let already_installed = reg
-                            .as_object()
-                            .map(|m| {
-                                m.values().any(|entry| {
-                                    entry.get("projectId").and_then(|v| v.as_str()) == Some(dep_proj_id)
-                                })
-                            })
-                            .unwrap_or(false);
-                        if !already_installed {
-                            if let Ok(dep_ver) =
-                                find_best_modrinth_version(dep_proj_id, &mc_version, &loader, "mod").await
-                            {
-                                if let Some(dep_file) = dep_ver
-                                    .get("files")
-                                    .and_then(|v| v.as_array())
-                                    .and_then(|arr| arr.first())
-                                {
-                                    if let (Some(u), Some(fnm)) = (
-                                        dep_file.get("url").and_then(|v| v.as_str()),
-                                        dep_file.get("filename").and_then(|v| v.as_str()),
-                                    ) {
-                                        let dep_dest = target_dir.join(fnm);
-                                        if !dep_dest.exists() {
-                                            let _ = download_file_with_progress(u, &dep_dest, None).await;
+                    if let Some(dp) = dep.get("project_id").and_then(|v| v.as_str()) {
+                        if visited_projects.insert(dp.to_string()) {
+                            dep_queue.push_back((dp.to_string(), 1));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut reg_changed = false;
+        let max_deps = 16usize;
+        while let Some((dep_proj_id, depth)) = dep_queue.pop_front() {
+            if installed_deps.len() >= max_deps {
+                break;
+            }
+            let already_registered = reg
+                .as_object()
+                .map(|m| {
+                    m.values().any(|entry| {
+                        entry.get("projectId").and_then(|v| v.as_str()) == Some(dep_proj_id.as_str())
+                    })
+                })
+                .unwrap_or(false);
+            if already_registered {
+                continue;
+            }
+
+            if let Ok(dep_ver) =
+                find_best_modrinth_version(&dep_proj_id, &mc_version, &loader, "mod").await
+            {
+                if let Some(dep_files) = dep_ver.get("files").and_then(|v| v.as_array()) {
+                    if let Some(dep_file) = dep_files
+                        .iter()
+                        .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+                        .or_else(|| dep_files.first())
+                    {
+                        if let (Some(u), Some(fnm)) = (
+                            dep_file.get("url").and_then(|v| v.as_str()),
+                            dep_file.get("filename").and_then(|v| v.as_str()),
+                        ) {
+                            let dep_dest = target_dir.join(fnm);
+                            let dep_sha = dep_file.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                            let ok = if dep_dest.exists() {
+                                true
+                            } else {
+                                download_file_with_progress(u, &dep_dest, dep_sha).await.is_ok()
+                            };
+                            if ok {
+                                reg[fnm] = json!({
+                                    "projectId": dep_proj_id,
+                                    "slug": dep_proj_id,
+                                    "versionId": dep_ver.get("id").cloned().unwrap_or(Value::Null),
+                                    "versionNumber": dep_ver.get("version_number").cloned().unwrap_or(Value::Null),
+                                    "name": fnm.trim_end_matches(".jar"),
+                                    "author": "Modrinth",
+                                    "projectType": "mod",
+                                    "isDependency": true,
+                                    "installedAt": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+                                });
+                                reg_changed = true;
+                                installed_deps.push(fnm.to_string());
+
+                                if depth < 2 {
+                                    if let Some(sub_deps) = dep_ver.get("dependencies").and_then(|v| v.as_array()) {
+                                        for sub in sub_deps {
+                                            if sub.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
+                                                if let Some(sp) = sub.get("project_id").and_then(|v| v.as_str()) {
+                                                    if visited_projects.insert(sp.to_string()) {
+                                                        dep_queue.push_back((sp.to_string(), depth + 1));
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -864,6 +978,9 @@ pub async fn download_mod_or_pack_with_deps(
                     }
                 }
             }
+        }
+        if reg_changed {
+            write_dir_registry(&target_dir, &reg);
         }
     }
 
@@ -881,6 +998,8 @@ pub async fn download_mod_or_pack_with_deps(
     Ok(json!({
         "success": true,
         "filename": filename,
+        "subfolder": target_subdir,
+        "installedDeps": installed_deps,
         "path": dest_path.to_string_lossy().to_string(),
         "versionNumber": ver_info.get("version_number").cloned().unwrap_or(json!(""))
     }))
@@ -2332,7 +2451,7 @@ pub async fn apply_profile_optimization(app: &AppHandle, profile_id: &str) -> Va
         if crate::config::is_coming_soon_profile(p) {
             return json!({
                 "success": false,
-                "error": "Minecraft 26.4 ještě nevyšel (Coming Soon). Optimalizace zatím není dostupná."
+                "error": "Tento profil je označen jako nedostupný (Coming Soon). Optimalizace není dostupná."
             });
         }
     }
@@ -2497,6 +2616,46 @@ mod tests {
             get_version_candidates("26.4.1"),
             vec!["26.4.1".to_string(), "26.4".to_string()]
         );
+        assert_eq!(get_version_candidates("26.3"), vec!["26.3".to_string()]);
+        assert_eq!(
+            get_version_candidates("26.3.1"),
+            vec!["26.3.1".to_string(), "26.3".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_build_modrinth_catalog_facets_omits_version_for_shaders_and_resourcepacks() {
+        for ptype in ["shader", "resourcepack"] {
+            let facets = build_modrinth_catalog_facets(ptype, "fabric", "realistic", "26.4");
+            assert!(!facets.contains("versions:26.4"), "Shader/resourcepack should not lock by patch version");
+            assert!(facets.contains("categories:realistic"));
+        }
+    }
+
+    #[test]
+    fn test_enrich_search_hits_with_version_numbers_populates_semver() {
+        let mut data = json!({
+            "hits": [
+                { "id": "AANobbMI", "latest_version": "ver123" },
+                { "id": "other", "latest_version": "missing_ver" }
+            ]
+        });
+        let versions = vec![json!({
+            "id": "ver123",
+            "version_number": "0.6.13+mc26.3",
+            "game_versions": ["26.3"],
+            "loaders": ["fabric"]
+        })];
+        enrich_search_hits_with_version_numbers(&mut data, &versions);
+        assert_eq!(
+            data["hits"][0]["latest_version_number"].as_str(),
+            Some("0.6.13+mc26.3")
+        );
+        assert_eq!(
+            data["hits"][0]["latest_version_game_versions"][0].as_str(),
+            Some("26.3")
+        );
+        assert!(data["hits"][1].get("latest_version_number").is_none());
     }
 }
 

@@ -95,6 +95,7 @@ async fn launch_game(
     let cfg = crate::config::load_config();
     let base_dir = crate::config::get_default_game_dir();
     let prof_dir = crate::config::resolve_profile_dir(&cfg, Some(&profile_id));
+    let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
     let profile = match cfg
         .get("profiles")
         .and_then(|p| p.as_array())
@@ -678,8 +679,19 @@ async fn import_profile_dialog(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn confirm_import_profile(data: Value) -> Value {
-    crate::profiles::confirm_import_profile(&data)
+async fn confirm_import_profile(app: AppHandle, data: Value) -> Value {
+    tokio::task::spawn_blocking(move || crate::profiles::confirm_import_profile(Some(&app), &data))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "error": format!("Import selhal: {}", e) }))
+}
+
+#[tauri::command]
+async fn preview_profile_upgrade(
+    source_profile_id: String,
+    target_version: String,
+    options: Option<Value>,
+) -> Value {
+    crate::profiles::preview_profile_upgrade(&source_profile_id, &target_version, options.as_ref()).await
 }
 
 #[tauri::command]
@@ -687,8 +699,9 @@ async fn upgrade_profile(
     app: AppHandle,
     source_profile_id: String,
     target_version: String,
+    options: Option<Value>,
 ) -> Value {
-    crate::profiles::upgrade_profile(Some(&app), &source_profile_id, &target_version).await
+    crate::profiles::upgrade_profile(Some(&app), &source_profile_id, &target_version, options.as_ref()).await
 }
 
 #[tauri::command]
@@ -1546,6 +1559,7 @@ pub fn run() {
             discover_installed_profiles,
             import_profile_dialog,
             confirm_import_profile,
+            preview_profile_upgrade,
             upgrade_profile,
             open_profile_folder,
             update_profile_settings,
@@ -1612,6 +1626,7 @@ pub fn run() {
                 let _ = crate::services::cleanup_obsolete_electron_files();
                 crate::services::repair_linux_launcher_wrapper();
                 crate::mods::sync_core_smpclient_mods_all_profiles(Some(&app_sync));
+                crate::profiles::sync_shared_saves_all_profiles();
             });
 
             // Setup Native System Tray (SMPClient)

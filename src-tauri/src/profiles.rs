@@ -1,7 +1,8 @@
 use crate::config::{
     get_default_game_dir, load_config, resolve_profile_dir, save_config,
 };
-use crate::mods::download_mod_or_pack_with_deps;
+use crate::mods::{download_mod_or_pack_with_deps, get_version_candidates};
+use futures_util::stream::{self, StreamExt};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
@@ -64,8 +65,8 @@ pub fn format_discovered_last_played(timestamp_ms: i64) -> String {
 
 /// Strips version and loader suffixes from a mod jar filename to deduce the mod slug/name.
 pub fn extract_mod_slug_from_filename(filename: &str) -> String {
-    let re1 = Regex::new(r"(?i)\.jar$").unwrap();
-    let re2 = Regex::new(r"(?i)[-_](fabric|forge|quilt|neoforge|mc[0-9.]+|v?[0-9].*)").unwrap();
+    let re1 = Regex::new(r"(?i)\.(jar|zip)(\.disabled)?$").unwrap();
+    let re2 = Regex::new(r"(?i)[-_](fabric|forge|quilt|neoforge|mc[0-9.]+|v?[0-9].*|r[0-9].*)").unwrap();
     let re3 = Regex::new(r"[-_]+[0-9].*$").unwrap();
 
     let no_ext = re1.replace(filename, "");
@@ -73,11 +74,268 @@ pub fn extract_mod_slug_from_filename(filename: &str) -> String {
     let clean = re3.replace(&no_loader, "").trim().to_string();
 
     if clean.is_empty() {
-        let parts: Vec<&str> = no_ext.split(&['-', '_'][..]).collect();
+        let parts: Vec<&str> = no_ext.split(&['-', '_', ' '][..]).collect();
         parts.first().unwrap_or(&"").to_lowercase()
     } else {
         clean.to_lowercase()
     }
+}
+
+fn remove_symlink_or_junction(path: &Path) -> std::io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if meta.file_type().is_symlink() {
+        #[cfg(windows)]
+        {
+            // Directory junctions/symlinks on Windows are removed with remove_dir first, fallback remove_file
+            if fs::remove_dir(path).is_err() {
+                fs::remove_file(path)?;
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+    if meta.is_dir() {
+        fs::remove_dir_all(path)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// Safely removes a profile directory after detaching the shared `saves` link so global worlds are never touched.
+pub fn safe_remove_profile_dir(dir: &Path) {
+    let saves_entry = dir.join("saves");
+    if let Ok(meta) = fs::symlink_metadata(&saves_entry) {
+        if meta.file_type().is_symlink() {
+            let _ = remove_symlink_or_junction(&saves_entry);
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn unique_world_dest_name(shared_saves: &Path, raw_name: &str, imported_tag: bool) -> String {
+    let base = raw_name.trim();
+    let base = if base.is_empty() { "World" } else { base };
+    if !shared_saves.join(base).exists() {
+        return base.to_string();
+    }
+    if imported_tag {
+        let imp = format!("{} (Imported)", base);
+        if !shared_saves.join(&imp).exists() {
+            return imp;
+        }
+    }
+    let mut idx = 2usize;
+    loop {
+        let cand = format!("{} ({})", base, idx);
+        if !shared_saves.join(&cand).exists() {
+            return cand;
+        }
+        idx += 1;
+    }
+}
+
+/// Merges every world folder inside `src_saves` into `shared_saves` without overwriting existing worlds.
+pub fn merge_world_folders_into(src_saves: &Path, shared_saves: &Path, imported_tag: bool) -> usize {
+    if !src_saves.exists() {
+        return 0;
+    }
+    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(src_saves), fs::canonicalize(shared_saves)) {
+        if c1 == c2 {
+            return 0;
+        }
+    }
+    let _ = fs::create_dir_all(shared_saves);
+    let mut merged = 0usize;
+    if let Ok(entries) = fs::read_dir(src_saves) {
+        for entry in entries.flatten() {
+            let src_world = entry.path();
+            if !src_world.is_dir() {
+                continue;
+            }
+            let world_name = entry.file_name().to_string_lossy().to_string();
+            // Skip stray empty folders that are neither MC worlds (level.dat) nor contain files
+            let has_level_dat = src_world.join("level.dat").exists() || src_world.join("level.dat_old").exists();
+            let has_any_entry = fs::read_dir(&src_world).map(|mut it| it.next().is_some()).unwrap_or(false);
+            if !has_level_dat && !has_any_entry {
+                continue;
+            }
+            // If a world with identical name AND identical level.dat size+mtime already exists in shared_saves, skip duplicate copy
+            let existing_target = shared_saves.join(&world_name);
+            if existing_target.exists() {
+                let same_world = match (
+                    fs::metadata(src_world.join("level.dat")),
+                    fs::metadata(existing_target.join("level.dat")),
+                ) {
+                    (Ok(m1), Ok(m2)) => m1.len() == m2.len() && m1.modified().ok() == m2.modified().ok(),
+                    _ => false,
+                };
+                if same_world {
+                    continue;
+                }
+            }
+            let dest_name = unique_world_dest_name(shared_saves, &world_name, imported_tag);
+            if copy_dir_recursive(&src_world, &shared_saves.join(&dest_name)).is_ok() {
+                merged += 1;
+            }
+        }
+    }
+    merged
+}
+
+#[cfg(unix)]
+fn create_dir_link(target_shared: &Path, link_path: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target_shared, link_path)
+}
+
+#[cfg(windows)]
+fn create_dir_link(target_shared: &Path, link_path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let status = std::process::Command::new("cmd")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &link_path.to_string_lossy(),
+            &target_shared.to_string_lossy(),
+        ])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "mklink /J selhal při vytváření sdíleného odkazu na saves",
+        ))
+    }
+}
+
+/// Ensures `profile_dir/saves` points to the global shared `<base_dir>/saves` folder,
+/// safely migrating any existing profile-local worlds first.
+pub fn ensure_shared_saves_link(base_dir: &Path, profile_dir: &Path) -> Result<(), String> {
+    let shared_saves = base_dir.join("saves");
+    fs::create_dir_all(&shared_saves).map_err(|e| format!("Nelze vytvořit sdílenou složku saves: {}", e))?;
+
+    if profile_dir == base_dir {
+        return Ok(());
+    }
+    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(profile_dir), fs::canonicalize(base_dir)) {
+        if c1 == c2 {
+            return Ok(());
+        }
+    }
+
+    fs::create_dir_all(profile_dir).map_err(|e| format!("Nelze vytvořit složku profilu: {}", e))?;
+    let local_saves = profile_dir.join("saves");
+
+    if let Ok(meta) = fs::symlink_metadata(&local_saves) {
+        if meta.file_type().is_symlink() {
+            if let (Ok(c_loc), Ok(c_shr)) = (fs::canonicalize(&local_saves), fs::canonicalize(&shared_saves)) {
+                if c_loc == c_shr {
+                    return Ok(());
+                }
+            }
+            let _ = remove_symlink_or_junction(&local_saves);
+        } else if meta.is_dir() {
+            merge_world_folders_into(&local_saves, &shared_saves, false);
+            fs::remove_dir_all(&local_saves)
+                .map_err(|e| format!("Nelze nahradit lokální saves odkazem: {}", e))?;
+        } else {
+            let _ = fs::remove_file(&local_saves);
+        }
+    }
+
+    create_dir_link(&shared_saves, &local_saves)
+        .map_err(|e| format!("Nelze propojit sdílenou složku saves: {}", e))
+}
+
+/// Ensures every configured and on-disk SMPClient profile uses the shared `<base_dir>/saves` folder.
+pub fn sync_shared_saves_all_profiles() {
+    let cfg = load_config();
+    let base_dir = get_default_game_dir();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(profiles) = cfg.get("profiles").and_then(|v| v.as_array()) {
+        for p in profiles {
+            if let Some(pid) = p.get("id").and_then(|v| v.as_str()) {
+                dirs.push(resolve_profile_dir(&cfg, Some(pid)));
+            }
+        }
+    }
+    for sub in ["profiles", "instances"] {
+        let root = base_dir.join(sub);
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+    }
+    for d in dirs {
+        let _ = ensure_shared_saves_link(&base_dir, &d);
+    }
+}
+
+/// Copies all non-mod profile user data uniformly during import and upgrade.
+fn copy_extra_profile_assets(
+    src_dir: &Path,
+    dest_dir: &Path,
+    copy_options: bool,
+    copy_config: bool,
+    copy_packs: bool,
+) -> Vec<String> {
+    let mut copied = Vec::new();
+    if copy_options {
+        let opt_src = src_dir.join("options.txt");
+        if opt_src.exists() && fs::copy(&opt_src, dest_dir.join("options.txt")).is_ok() {
+            copied.push("options.txt".to_string());
+        }
+    }
+    let servers_src = src_dir.join("servers.dat");
+    if servers_src.exists() && !dest_dir.join("servers.dat").exists() {
+        if fs::copy(&servers_src, dest_dir.join("servers.dat")).is_ok() {
+            copied.push("servers.dat".to_string());
+        }
+    }
+    if copy_config {
+        let cfg_src = src_dir.join("config");
+        if cfg_src.exists() && copy_dir_recursive(&cfg_src, &dest_dir.join("config")).is_ok() {
+            copied.push("config/".to_string());
+        }
+    }
+    if copy_packs {
+        for pack_dir in ["resourcepacks", "shaderpacks"] {
+            let p_src = src_dir.join(pack_dir);
+            if p_src.exists() && copy_dir_recursive(&p_src, &dest_dir.join(pack_dir)).is_ok() {
+                copied.push(format!("{}/", pack_dir));
+            }
+        }
+    }
+    for extra_dir in [
+        "datapacks",
+        "screenshots",
+        "schematics",
+        "xaero",
+        "XaeroWaypoints",
+        "XaeroWorldMap",
+        "journeymap",
+    ] {
+        let e_src = src_dir.join(extra_dir);
+        if e_src.exists() && copy_dir_recursive(&e_src, &dest_dir.join(extra_dir)).is_ok() {
+            copied.push(format!("{}/", extra_dir));
+        }
+    }
+    copied
 }
 
 /// Scans an external directory (Prism, CurseForge, Modrinth, .minecraft)
@@ -235,35 +493,98 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
         }
     }
 
-    // Scan resourcepacks
-    let rp_dir = effective_game_dir.join("resourcepacks");
-    let mut rp_count = 0;
-    if rp_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&rp_dir) {
-            rp_count = entries
-                .flatten()
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .count();
-        }
-    }
-
-    let has_config = effective_game_dir.join("config").exists();
-    let has_options = effective_game_dir.join("options.txt").exists();
-    let has_shaderpacks = effective_game_dir.join("shaderpacks").exists();
-
-    Ok(json!({
+    // Summarize packs, worlds, config & options via shared helper
+    let mut obj = json!({
         "originalDir": dir_path.to_string_lossy(),
         "effectiveGameDir": effective_game_dir.to_string_lossy(),
         "name": name,
         "detectedVersion": detected_version,
         "detectedLoader": detected_loader,
         "modCount": mod_count,
-        "modFiles": mod_files.into_iter().take(50).collect::<Vec<_>>(),
-        "rpCount": rp_count,
-        "hasConfig": has_config,
-        "hasOptions": has_options,
-        "hasShaderpacks": has_shaderpacks
-    }))
+        "modFiles": mod_files.into_iter().take(50).collect::<Vec<_>>()
+    });
+    if let Some(map) = obj.as_object_mut() {
+        map.extend(summarize_instance_assets(&effective_game_dir));
+    }
+
+    Ok(obj)
+}
+
+fn count_visible_entries(dir: &Path) -> usize {
+    if !dir.exists() {
+        return 0;
+    }
+    fs::read_dir(dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn count_world_dirs(saves_dir: &Path) -> usize {
+    if !saves_dir.exists() {
+        return 0;
+    }
+    fs::read_dir(saves_dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    !name.starts_with('.') && e.path().is_dir()
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn summarize_instance_assets(effective_game_dir: &Path) -> serde_json::Map<String, Value> {
+    let rp_count = count_visible_entries(&effective_game_dir.join("resourcepacks"));
+    let sp_count = count_visible_entries(&effective_game_dir.join("shaderpacks"));
+    let worlds_count = count_world_dirs(&effective_game_dir.join("saves"));
+    let screenshots_count = count_visible_entries(&effective_game_dir.join("screenshots"));
+    let datapacks_count = count_visible_entries(&effective_game_dir.join("datapacks"));
+
+    let has_config = effective_game_dir.join("config").exists();
+    let has_options = effective_game_dir.join("options.txt").exists();
+    let has_shaderpacks = effective_game_dir.join("shaderpacks").exists();
+    let has_screenshots = screenshots_count > 0;
+    let has_datapacks = datapacks_count > 0;
+    let has_maps = ["xaero", "XaeroWaypoints", "XaeroWorldMap", "journeymap"]
+        .iter()
+        .any(|d| effective_game_dir.join(d).exists());
+
+    let mut map = serde_json::Map::new();
+    map.insert("rpCount".to_string(), json!(rp_count));
+    map.insert("spCount".to_string(), json!(sp_count));
+    map.insert("worldsCount".to_string(), json!(worlds_count));
+    map.insert("screenshotsCount".to_string(), json!(screenshots_count));
+    map.insert("datapacksCount".to_string(), json!(datapacks_count));
+    map.insert("hasConfig".to_string(), json!(has_config));
+    map.insert("hasOptions".to_string(), json!(has_options));
+    map.insert("hasShaderpacks".to_string(), json!(has_shaderpacks));
+    map.insert("hasScreenshots".to_string(), json!(has_screenshots));
+    map.insert("hasDatapacks".to_string(), json!(has_datapacks));
+    map.insert("hasMaps".to_string(), json!(has_maps));
+    map
+}
+
+fn emit_transfer_progress(app: Option<&AppHandle>, event: &str, stage: &str, status: &str, percent: u32) {
+    if let Some(a) = app {
+        let _ = a.emit(
+            event,
+            json!({
+                "stage": stage,
+                "status": status,
+                "percent": percent
+            }),
+        );
+    }
 }
 
 /// Automatically discovers profiles and instances across installed launchers
@@ -682,14 +1003,26 @@ pub fn discover_installed_profiles() -> Vec<Value> {
         }
     }
 
-    // Sort descending by lastPlayedTimestamp and take TOP 10
+    // Sort descending by lastPlayedTimestamp, enrich top 10 with shared asset summary
     candidates.sort_by(|a, b| {
         let ts_a = a.get("lastPlayedTimestamp").and_then(|v| v.as_i64()).unwrap_or(0);
         let ts_b = b.get("lastPlayedTimestamp").and_then(|v| v.as_i64()).unwrap_or(0);
         ts_b.cmp(&ts_a)
     });
 
-    candidates.into_iter().take(10).collect()
+    candidates
+        .into_iter()
+        .take(10)
+        .map(|mut cand| {
+            if let Some(gd) = cand.get("gameDir").and_then(|v| v.as_str()).map(PathBuf::from) {
+                let summary = summarize_instance_assets(&gd);
+                if let Some(map) = cand.as_object_mut() {
+                    map.extend(summary);
+                }
+            }
+            cand
+        })
+        .collect()
 }
 
 /// Opens a directory picker dialog off the main thread and scans the selected folder.
@@ -713,7 +1046,7 @@ pub async fn import_profile_dialog(app: &AppHandle) -> Value {
 }
 
 /// Confirms the import of an external instance into MYCHAL SMP Launcher.
-pub fn confirm_import_profile(data: &Value) -> Value {
+pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
     let source_dir = match data
         .get("sourceDir")
         .or_else(|| data.get("originalDir"))
@@ -757,19 +1090,45 @@ pub fn confirm_import_profile(data: &Value) -> Value {
         return json!({ "success": false, "error": format!("Nelze vytvořit složku instance: {}", e) });
     }
 
-    // 1. Copy options.txt
-    let options_src = effective_dir.join("options.txt");
-    if options_src.exists() {
-        let _ = fs::copy(&options_src, instance_dir.join("options.txt"));
-    }
+    // Stage 1: Settings, options.txt, servers.dat, config/, datapacks, screenshots, maps
+    emit_transfer_progress(
+        app,
+        "import-progress",
+        "settings",
+        "Přenáším nastavení hry, configy, screenshoty a mapy...",
+        15,
+    );
+    let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, true, true, false);
 
-    // 2. Copy config/
-    let config_src = effective_dir.join("config");
-    if config_src.exists() {
-        let _ = copy_dir_recursive(&config_src, &instance_dir.join("config"));
-    }
+    // Stage 2: Merge worlds into global shared saves folder and link instance saves -> shared saves
+    emit_transfer_progress(
+        app,
+        "import-progress",
+        "worlds",
+        "Migruji světy do sdíleného úložiště SMPClient...",
+        40,
+    );
+    let imported_worlds = merge_world_folders_into(&effective_dir.join("saves"), &base_dir.join("saves"), true);
+    let _ = ensure_shared_saves_link(&base_dir, &instance_dir);
 
-    // 3. Copy mods
+    // Stage 3: Resource packs & shaders
+    emit_transfer_progress(
+        app,
+        "import-progress",
+        "packs",
+        "Přenáším resource packy a shader packy...",
+        65,
+    );
+    let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, false, false, true);
+
+    // Stage 4: Copy mods (including disabled mods and Modrinth registries) + install core SMPClient mods
+    emit_transfer_progress(
+        app,
+        "import-progress",
+        "mods",
+        "Přenáším módy a nastavuji prostředí SMPClient...",
+        85,
+    );
     let mods_src = effective_dir.join("mods");
     let mut imported_mod_count = 0;
     if mods_src.exists() {
@@ -778,29 +1137,34 @@ pub fn confirm_import_profile(data: &Value) -> Value {
         if let Ok(entries) = fs::read_dir(&mods_src) {
             for entry in entries.flatten() {
                 let fname = entry.file_name().to_string_lossy().to_string();
-                if fname.to_lowercase().ends_with(".jar") {
-                    if fs::copy(entry.path(), dest_mods.join(&fname)).is_ok() {
+                let lower = fname.to_lowercase();
+                if lower.ends_with(".jar")
+                    || lower.ends_with(".jar.disabled")
+                    || fname == ".modrinth-registry.json"
+                    || fname == ".mod_meta.json"
+                {
+                    if fs::copy(entry.path(), dest_mods.join(&fname)).is_ok()
+                        && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"))
+                    {
                         imported_mod_count += 1;
                     }
                 }
             }
         }
     }
-
-    // 4. Copy resourcepacks & shaderpacks
-    let rp_src = effective_dir.join("resourcepacks");
-    if rp_src.exists() {
-        let _ = copy_dir_recursive(&rp_src, &instance_dir.join("resourcepacks"));
-    }
-    let sp_src = effective_dir.join("shaderpacks");
-    if sp_src.exists() {
-        let _ = copy_dir_recursive(&sp_src, &instance_dir.join("shaderpacks"));
+    if loader == "fabric" {
+        let _ = crate::mods::ensure_core_smpclient_mods(None, &instance_dir, &loader);
     }
 
     let source_base = source_dir
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("neznámo");
+    let desc_str = if imported_worlds > 0 {
+        format!("Importováno z {} • {} módů • {} světů (sdíleno)", source_base, imported_mod_count, imported_worlds)
+    } else {
+        format!("Importováno z {} • {} módů", source_base, imported_mod_count)
+    };
     let new_profile = json!({
         "id": profile_id,
         "name": name,
@@ -808,7 +1172,7 @@ pub fn confirm_import_profile(data: &Value) -> Value {
         "loader": loader,
         "isImported": true,
         "optimizedChosen": if loader == "fabric" { "optimized" } else { "vanilla" },
-        "desc": format!("Importováno z {} • {} módů", source_base, imported_mod_count),
+        "desc": desc_str,
         "icon": "import",
         "lastPlayed": "Právě importováno",
         "playtimeSeconds": 0,
@@ -828,20 +1192,425 @@ pub fn confirm_import_profile(data: &Value) -> Value {
     cfg["loader"] = json!(loader);
 
     save_config(&cfg);
+    emit_transfer_progress(app, "import-progress", "done", "Přenos do SMPClient dokončen!", 100);
 
     json!({
         "success": true,
         "profile": new_profile,
         "profileId": profile_id,
-        "importedModCount": imported_mod_count
+        "importedModCount": imported_mod_count,
+        "importedWorldCount": imported_worlds
     })
 }
 
-/// Upgrades an existing profile to target Minecraft version, resolving compatible mods on Modrinth.
+fn read_pack_registry(dir: &Path) -> Value {
+    let reg_path = dir.join(".modrinth-registry.json");
+    if let Ok(raw) = fs::read_to_string(&reg_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if v.is_object() {
+                return v;
+            }
+        }
+    }
+    json!({})
+}
+
+fn write_pack_registry(dir: &Path, reg: &Value) {
+    let _ = fs::create_dir_all(dir);
+    if let Ok(s) = serde_json::to_string_pretty(reg) {
+        let _ = fs::write(dir.join(".modrinth-registry.json"), s);
+    }
+}
+
+async fn lookup_modrinth_upgrade_candidate(
+    client: &reqwest::Client,
+    slug_candidates: &[String],
+    target_version: &str,
+    loader: &str,
+    category: &str, // "mod" | "resourcepack" | "shader"
+) -> Option<(String, String, String, String, Option<String>)> {
+    let version_cands = get_version_candidates(target_version);
+    for slug in slug_candidates {
+        if slug.trim().is_empty() {
+            continue;
+        }
+        let url = format!(
+            "https://api.modrinth.com/v2/project/{}/version",
+            urlencoding::encode(slug)
+        );
+        let resp = match client.get(&url).timeout(std::time::Duration::from_secs(10)).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        let versions: Vec<Value> = match resp.json().await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if versions.is_empty() {
+            continue;
+        }
+
+        let need_loader = category == "mod" && !loader.is_empty() && loader != "vanilla";
+        let matches_loader = |v: &Value| -> bool {
+            if !need_loader {
+                return true;
+            }
+            v.get("loaders")
+                .and_then(|l| l.as_array())
+                .map(|arr| {
+                    arr.iter().any(|x| {
+                        let s = x.as_str().unwrap_or("");
+                        s.eq_ignore_ascii_case(loader) || (loader == "fabric" && s == "quilt")
+                    })
+                })
+                .unwrap_or(true)
+        };
+
+        let mut picked: Option<&Value> = None;
+        for cand_ver in &version_cands {
+            picked = versions.iter().find(|v| {
+                matches_loader(v)
+                    && v.get("game_versions")
+                        .and_then(|gv| gv.as_array())
+                        .map(|arr| arr.iter().any(|x| x.as_str() == Some(cand_ver.as_str())))
+                        .unwrap_or(false)
+            });
+            if picked.is_some() {
+                break;
+            }
+        }
+        if picked.is_none() && category != "mod" {
+            // Shaders & resource packs work across patch versions -> take latest release if no exact target tag exists
+            picked = versions.iter().find(|v| matches_loader(v));
+        }
+
+        if let Some(chosen) = picked {
+            if let Some(files) = chosen.get("files").and_then(|f| f.as_array()) {
+                let primary = files
+                    .iter()
+                    .find(|f| f.get("primary").and_then(|p| p.as_bool()) == Some(true))
+                    .or_else(|| files.first());
+                if let Some(pf) = primary {
+                    if let (Some(dl_url), Some(fname)) = (
+                        pf.get("url").and_then(|u| u.as_str()),
+                        pf.get("filename").and_then(|n| n.as_str()),
+                    ) {
+                        let ver_num = chosen.get("version_number").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                        let ver_id = chosen.get("id").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                        let sha1 = pf.pointer("/hashes/sha1").and_then(|s| s.as_str()).map(str::to_string);
+                        return Some((slug.clone(), dl_url.to_string(), fname.to_string(), format!("{}|{}", ver_num, ver_id), sha1));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn build_upgrade_preview_internal(
+    source_profile: &Value,
+    target_version: &str,
+    check_options: bool,
+    check_config: bool,
+    check_packs: bool,
+    check_mods: bool,
+) -> Value {
+    let base_dir = get_default_game_dir();
+    let source_game_dir = source_profile
+        .get("gameDir")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base_dir.clone());
+    let loader = source_profile
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fabric")
+        .to_string();
+
+    #[derive(Clone)]
+    struct ScanEntry {
+        category: &'static str, // "mod" | "resourcepack" | "shader"
+        file: String,
+        display_name: String,
+        current_version: String,
+        slug_candidates: Vec<String>,
+        is_core_smpclient: bool,
+    }
+
+    let mut entries_to_check: Vec<ScanEntry> = Vec::new();
+
+    // 1. Mods
+    let src_mods_dir = source_game_dir.join("mods");
+    let mods_reg = read_pack_registry(&src_mods_dir);
+    if check_mods && src_mods_dir.exists() {
+        if let Ok(rd) = fs::read_dir(&src_mods_dir) {
+            for entry in rd.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let lower = fname.to_lowercase();
+                if !(lower.ends_with(".jar") || lower.ends_with(".jar.disabled")) {
+                    continue;
+                }
+                let clean_jar_name = fname.trim_end_matches(".disabled").to_string();
+                let mut mod_id = None;
+                let mut mod_name = None;
+                if let Ok(f) = File::open(entry.path()) {
+                    if let Ok(mut archive) = zip::ZipArchive::new(f) {
+                        if let Ok(mut fab_entry) = archive.by_name("fabric.mod.json") {
+                            let mut fab_data = String::new();
+                            if fab_entry.read_to_string(&mut fab_data).is_ok() {
+                                if let Ok(fab_json) = serde_json::from_str::<Value>(&fab_data) {
+                                    mod_id = fab_json.get("id").and_then(|v| v.as_str()).map(String::from);
+                                    mod_name = fab_json.get("name").and_then(|v| v.as_str()).map(String::from);
+                                }
+                            }
+                        }
+                    }
+                }
+                let reg_entry = mods_reg.get(&fname).or_else(|| mods_reg.get(&clean_jar_name));
+                let reg_pid = reg_entry.and_then(|v| v.get("projectId").and_then(|s| s.as_str())).map(str::to_string);
+                let reg_slug = reg_entry.and_then(|v| v.get("slug").and_then(|s| s.as_str())).map(str::to_string);
+                let reg_ver = reg_entry.and_then(|v| v.get("versionNumber").and_then(|s| s.as_str())).unwrap_or("").to_string();
+
+                let extracted = extract_mod_slug_from_filename(&clean_jar_name);
+                let is_core = mod_id.as_deref().map(|s| s.eq_ignore_ascii_case("selfnametag") || s.eq_ignore_ascii_case("smpclient")).unwrap_or(false)
+                    || extracted.eq_ignore_ascii_case("selfnametag")
+                    || extracted.eq_ignore_ascii_case("smpclient");
+                let display_name = mod_name
+                    .or_else(|| reg_entry.and_then(|v| v.get("name").and_then(|s| s.as_str())).map(str::to_string))
+                    .unwrap_or_else(|| extracted.clone());
+
+                let mut cands = Vec::new();
+                for c in [reg_pid, reg_slug, mod_id, Some(extracted)] {
+                    if let Some(s) = c {
+                        if !s.is_empty() && !cands.contains(&s) {
+                            cands.push(s);
+                        }
+                    }
+                }
+
+                entries_to_check.push(ScanEntry {
+                    category: "mod",
+                    file: fname,
+                    display_name,
+                    current_version: reg_ver,
+                    slug_candidates: cands,
+                    is_core_smpclient: is_core,
+                });
+            }
+        }
+    }
+
+    // 2. Resource packs & Shaders
+    if check_packs {
+        for (cat, subdir) in [("resourcepack", "resourcepacks"), ("shader", "shaderpacks")] {
+            let p_dir = source_game_dir.join(subdir);
+            if !p_dir.exists() {
+                continue;
+            }
+            let p_reg = read_pack_registry(&p_dir);
+            if let Ok(rd) = fs::read_dir(&p_dir) {
+                for entry in rd.flatten() {
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname.starts_with('.') || fname.ends_with(".txt") || fname.ends_with(".json") {
+                        continue;
+                    }
+                    let clean = fname.trim_end_matches(".disabled").to_string();
+                    let reg_entry = p_reg.get(&fname).or_else(|| p_reg.get(&clean));
+                    let reg_pid = reg_entry.and_then(|v| v.get("projectId").and_then(|s| s.as_str())).map(str::to_string);
+                    let reg_slug = reg_entry.and_then(|v| v.get("slug").and_then(|s| s.as_str())).map(str::to_string);
+                    let reg_ver = reg_entry.and_then(|v| v.get("versionNumber").and_then(|s| s.as_str())).unwrap_or("").to_string();
+                    let reg_name = reg_entry.and_then(|v| v.get("name").and_then(|s| s.as_str())).map(str::to_string);
+
+                    let extracted = extract_mod_slug_from_filename(&clean);
+                    let dashed = clean.trim_end_matches(".zip").to_lowercase().replace(['_', ' '], "-");
+                    let mut cands = Vec::new();
+                    for c in [reg_pid, reg_slug, Some(extracted.clone()), Some(dashed)] {
+                        if let Some(s) = c {
+                            if !s.is_empty() && !cands.contains(&s) {
+                                cands.push(s);
+                            }
+                        }
+                    }
+
+                    entries_to_check.push(ScanEntry {
+                        category: cat,
+                        file: fname.clone(),
+                        display_name: reg_name.unwrap_or_else(|| clean.trim_end_matches(".zip").to_string()),
+                        current_version: reg_ver,
+                        slug_candidates: cands,
+                        is_core_smpclient: false,
+                    });
+                }
+            }
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("MychalSMP-Launcher/1.8 (https://www.mychalsmp.net)")
+        .build()
+        .unwrap_or_default();
+
+    let results: Vec<Value> = stream::iter(entries_to_check.into_iter().map(|item| {
+        let cli = &client;
+        let tgt_ver = target_version.to_string();
+        let ldr = loader.clone();
+        async move {
+            if item.is_core_smpclient {
+                return json!({
+                    "category": "mod",
+                    "willMove": true,
+                    "action": "update",
+                    "file": item.file,
+                    "newFile": crate::mods::CORE_SELFNAMETAG_FILENAME,
+                    "name": item.display_name,
+                    "version": "1.0.0",
+                    "isCore": true
+                });
+            }
+
+            if let Some((proj_slug, dl_url, out_name, ver_pair, sha1)) =
+                lookup_modrinth_upgrade_candidate(cli, &item.slug_candidates, &tgt_ver, &ldr, item.category).await
+            {
+                let mut parts = ver_pair.splitn(2, '|');
+                let ver_num = parts.next().unwrap_or("").to_string();
+                let ver_id = parts.next().unwrap_or("").to_string();
+
+                let same_pack_file = item.category != "mod"
+                    && (out_name == item.file || (!item.current_version.is_empty() && item.current_version == ver_num));
+                let action = if same_pack_file { "copy" } else { "update" };
+
+                return json!({
+                    "category": item.category,
+                    "willMove": true,
+                    "action": action,
+                    "file": item.file,
+                    "newFile": if action == "update" { out_name } else { item.file.clone() },
+                    "name": item.display_name,
+                    "oldVersion": item.current_version,
+                    "version": ver_num,
+                    "versionId": ver_id,
+                    "projectId": proj_slug,
+                    "downloadUrl": dl_url,
+                    "sha1": sha1
+                });
+            }
+
+            if item.category == "mod" {
+                json!({
+                    "category": "mod",
+                    "willMove": false,
+                    "action": "disable",
+                    "file": item.file,
+                    "name": item.display_name,
+                    "reason": format!("Zatím nepodporuje verzi {}", tgt_ver)
+                })
+            } else {
+                // Resource packs and shaders without a Modrinth match are preserved safely via file copy
+                json!({
+                    "category": item.category,
+                    "willMove": true,
+                    "action": "copy",
+                    "file": item.file,
+                    "newFile": item.file,
+                    "name": item.display_name,
+                    "version": item.current_version,
+                    "reason": "Lokální / beze změny"
+                })
+            }
+        }
+    }))
+    .buffer_unordered(8)
+    .collect()
+    .await;
+
+    let mut will_not_move = Vec::new();
+    let mut will_move = Vec::new();
+    for r in results {
+        if r.get("willMove").and_then(|v| v.as_bool()) == Some(true) {
+            will_move.push(r);
+        } else {
+            will_not_move.push(r);
+        }
+    }
+
+    let mut extra_moved = Vec::new();
+    if check_options && source_game_dir.join("options.txt").exists() {
+        extra_moved.push("options.txt (herní nastavení)");
+    }
+    if check_config && source_game_dir.join("config").exists() {
+        extra_moved.push("config/ (konfigurace módů)");
+    }
+    extra_moved.push("Sdílené světy (saves/)");
+    for (dir_name, label) in [
+        ("datapacks", "datapacks/"),
+        ("screenshots", "screenshots/"),
+        ("schematics", "schematics/"),
+        ("xaero", "xaero/ (mapy)"),
+        ("journeymap", "journeymap/ (mapy)"),
+    ] {
+        if source_game_dir.join(dir_name).exists() {
+            extra_moved.push(label);
+        }
+    }
+
+    json!({
+        "success": true,
+        "sourceProfileName": source_profile.get("name").and_then(|v| v.as_str()).unwrap_or("Profil"),
+        "sourceVersion": source_profile.get("version").and_then(|v| v.as_str()).unwrap_or("26.3"),
+        "targetVersion": target_version,
+        "loader": loader,
+        "willNotMove": will_not_move,
+        "willMove": will_move,
+        "extraMoved": extra_moved
+    })
+}
+
+/// Previews which mods, resource packs and shaders will move/update vs. stay incompatible before upgrading.
+pub async fn preview_profile_upgrade(
+    source_profile_id: &str,
+    target_version: &str,
+    options: Option<&Value>,
+) -> Value {
+    if crate::config::is_coming_soon_version(target_version) {
+        return json!({
+            "success": false,
+            "error": format!("Minecraft {} ještě nevyšel (Coming Soon).", target_version)
+        });
+    }
+    let cfg = load_config();
+    let profiles = cfg.get("profiles").and_then(|p| p.as_array()).cloned().unwrap_or_default();
+    let source_profile = match profiles
+        .iter()
+        .find(|p| p.get("id").and_then(|i| i.as_str()) == Some(source_profile_id))
+        .or_else(|| profiles.first())
+    {
+        Some(p) => p.clone(),
+        None => return json!({ "success": false, "error": "Zdrojový profil nebyl nalezen." }),
+    };
+
+    let check_options = options.and_then(|o| o.get("checkOptions").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_config = options.and_then(|o| o.get("checkConfig").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_packs = options.and_then(|o| o.get("checkPacks").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_mods = options.and_then(|o| o.get("checkMods").and_then(|v| v.as_bool())).unwrap_or(true);
+
+    build_upgrade_preview_internal(
+        &source_profile,
+        target_version,
+        check_options,
+        check_config,
+        check_packs,
+        check_mods,
+    )
+    .await
+}
+
+/// Upgrades an existing profile to target Minecraft version, resolving compatible mods, packs & shaders on Modrinth.
 pub async fn upgrade_profile(
     app: Option<&AppHandle>,
     source_profile_id: &str,
     target_version: &str,
+    options: Option<&Value>,
 ) -> Value {
     if crate::config::is_coming_soon_version(target_version) {
         return json!({
@@ -866,6 +1635,11 @@ pub async fn upgrade_profile(
         None => return json!({ "success": false, "error": "Zdrojový profil nebyl nalezen." }),
     };
 
+    let check_options = options.and_then(|o| o.get("checkOptions").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_config = options.and_then(|o| o.get("checkConfig").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_packs = options.and_then(|o| o.get("checkPacks").and_then(|v| v.as_bool())).unwrap_or(true);
+    let check_mods = options.and_then(|o| o.get("checkMods").and_then(|v| v.as_bool())).unwrap_or(true);
+
     let base_dir = get_default_game_dir();
     let source_game_dir = source_profile
         .get("gameDir")
@@ -881,203 +1655,257 @@ pub async fn upgrade_profile(
         return json!({ "success": false, "error": format!("Nelze vytvořit složku cílového profilu: {}", e) });
     }
 
-    if let Some(a) = app {
-        let _ = a.emit(
+    emit_transfer_progress(
+        app,
+        "upgrade-progress",
+        "settings",
+        "Přenáším nastavení, configy a extra soubory...",
+        10,
+    );
+
+    // 1a. Copy options.txt, servers.dat, config/, datapacks, screenshots, schematics & maps
+    let _ = copy_extra_profile_assets(
+        &source_game_dir,
+        &target_game_dir,
+        check_options,
+        check_config,
+        false,
+    );
+
+    // 1b. Copy resourcepacks & shaderpacks (packs stage)
+    if check_packs {
+        emit_transfer_progress(
+            app,
             "upgrade-progress",
-            json!({ "status": "Překopírovávám nastavení hry (options.txt)...", "percent": 5 }),
+            "packs",
+            "Přenáším resource packy a shadery...",
+            16,
         );
+        let _ = copy_extra_profile_assets(&source_game_dir, &target_game_dir, false, false, true);
     }
 
-    // 1. Copy options.txt
-    let src_options = source_game_dir.join("options.txt");
-    if src_options.exists() {
-        let _ = fs::copy(&src_options, target_game_dir.join("options.txt"));
-    }
+    // 2. Ensure source worlds are safely merged into shared <base_dir>/saves and link new profile's saves/
+    emit_transfer_progress(
+        app,
+        "upgrade-progress",
+        "worlds",
+        "Propojuji sdílené světy (saves/) do nového profilu...",
+        22,
+    );
+    let _ = merge_world_folders_into(&source_game_dir.join("saves"), &base_dir.join("saves"), false);
+    let _ = ensure_shared_saves_link(&base_dir, &target_game_dir);
 
-    // 2. Copy config/
-    if let Some(a) = app {
-        let _ = a.emit(
+    // 3. Reuse preview plan if passed from UI, otherwise compute it now
+    let plan = if let Some(passed) = options.and_then(|o| o.get("previewPlan")).filter(|v| v.get("success").and_then(|b| b.as_bool()) == Some(true)) {
+        passed.clone()
+    } else {
+        emit_transfer_progress(
+            app,
             "upgrade-progress",
-            json!({ "status": "Překopírovávám konfigurace módů (config/)...", "percent": 15 }),
+            "mods",
+            "Vyhledávám kompatibilní verze módů, packů a shaderů...",
+            28,
         );
-    }
-    let src_config = source_game_dir.join("config");
-    if src_config.exists() {
-        let _ = copy_dir_recursive(&src_config, &target_game_dir.join("config"));
-    }
+        build_upgrade_preview_internal(
+            &source_profile,
+            target_version,
+            check_options,
+            check_config,
+            check_packs,
+            check_mods,
+        )
+        .await
+    };
 
-    // 3. Copy resourcepacks/ and shaderpacks/
-    if let Some(a) = app {
-        let _ = a.emit(
-            "upgrade-progress",
-            json!({ "status": "Překopírovávám textury a resource packy...", "percent": 25 }),
-        );
-    }
-    let src_rp = source_game_dir.join("resourcepacks");
-    if src_rp.exists() {
-        let _ = copy_dir_recursive(&src_rp, &target_game_dir.join("resourcepacks"));
-    }
-    let src_sp = source_game_dir.join("shaderpacks");
-    if src_sp.exists() {
-        let _ = copy_dir_recursive(&src_sp, &target_game_dir.join("shaderpacks"));
-    }
-
-    // 4. Scan & Upgrade mods
-    let src_mods_dir = source_game_dir.join("mods");
     let dest_mods_dir = target_game_dir.join("mods");
     let _ = fs::create_dir_all(&dest_mods_dir);
+    let mut mods_reg = read_pack_registry(&dest_mods_dir);
+
+    let dest_rp_dir = target_game_dir.join("resourcepacks");
+    let mut rp_reg = read_pack_registry(&dest_rp_dir);
+    let dest_sp_dir = target_game_dir.join("shaderpacks");
+    let mut sp_reg = read_pack_registry(&dest_sp_dir);
 
     let mut upgraded_mods = Vec::new();
+    let mut upgraded_packs = Vec::new();
     let mut disabled_mods = Vec::new();
     let mut missing_mods = Vec::new();
 
+    let loader = source_profile
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fabric");
+
     let client = reqwest::Client::builder()
-        .user_agent("mychalVidea/mychalsmp-launcher")
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("MychalSMP-Launcher/1.8 (https://www.mychalsmp.net)")
         .build()
         .unwrap_or_default();
 
-    if src_mods_dir.exists() {
-        let mut jar_files = Vec::new();
-        if let Ok(entries) = fs::read_dir(&src_mods_dir) {
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_string();
-                let lower = fname.to_lowercase();
-                if lower.ends_with(".jar") || lower.ends_with(".jar.disabled") {
-                    jar_files.push(fname);
-                }
+    let will_move_arr = plan.get("willMove").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let will_not_move_arr = plan.get("willNotMove").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let total_steps = (will_move_arr.len() + will_not_move_arr.len()).max(1);
+
+    for (idx, item) in will_move_arr.iter().enumerate() {
+        let cat = item.get("category").and_then(|v| v.as_str()).unwrap_or("mod");
+        let file = item.get("file").and_then(|v| v.as_str()).unwrap_or("");
+        let display_name = item.get("name").and_then(|v| v.as_str()).unwrap_or(file);
+        let action = item.get("action").and_then(|v| v.as_str()).unwrap_or("copy");
+        let is_core = item.get("isCore").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        let pct = 30 + (idx as u32 * 60 / total_steps as u32);
+        let stage_name = if cat == "mod" { "mods" } else { "packs" };
+        emit_transfer_progress(
+            app,
+            "upgrade-progress",
+            stage_name,
+            &format!("Zpracovávám {} ({}/{})...", display_name, idx + 1, total_steps),
+            pct,
+        );
+
+        if is_core {
+            if crate::mods::ensure_core_smpclient_mods(app, &target_game_dir, loader).is_ok() {
+                upgraded_mods.push(json!({
+                    "oldFile": file,
+                    "newFile": crate::mods::CORE_SELFNAMETAG_FILENAME,
+                    "name": display_name,
+                    "version": "1.0.0"
+                }));
             }
+            continue;
         }
 
-        let total = jar_files.len();
-        for (idx, file) in jar_files.iter().enumerate() {
-            let clean_jar_name = file.replace(".disabled", "");
-            let jar_path = src_mods_dir.join(file);
+        if action == "update" {
+            let dl_url = item.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
+            let out_name = item.get("newFile").and_then(|v| v.as_str()).unwrap_or(file);
+            let ver_num = item.get("version").and_then(|v| v.as_str()).unwrap_or("");
+            let ver_id = item.get("versionId").and_then(|v| v.as_str()).unwrap_or("");
+            let proj_id = item.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
 
-            // Read fabric.mod.json from inside the jar
-            let mut mod_id = None;
-            let mut mod_name = None;
-            if let Ok(f) = File::open(&jar_path) {
-                if let Ok(mut archive) = zip::ZipArchive::new(f) {
-                    if let Ok(mut fab_entry) = archive.by_name("fabric.mod.json") {
-                        let mut fab_data = String::new();
-                        if fab_entry.read_to_string(&mut fab_data).is_ok() {
-                            if let Ok(fab_json) = serde_json::from_str::<Value>(&fab_data) {
-                                mod_id = fab_json.get("id").and_then(|v| v.as_str()).map(String::from);
-                                mod_name = fab_json.get("name").and_then(|v| v.as_str()).map(String::from);
-                            }
-                        }
-                    }
-                }
-            }
+            let dest_folder = match cat {
+                "resourcepack" => &dest_rp_dir,
+                "shader" => &dest_sp_dir,
+                _ => &dest_mods_dir,
+            };
+            let _ = fs::create_dir_all(dest_folder);
 
-            let slug = mod_id.unwrap_or_else(|| extract_mod_slug_from_filename(&clean_jar_name));
-            let display_name = mod_name.unwrap_or_else(|| slug.clone());
-            let loader = source_profile
-                .get("loader")
-                .and_then(|v| v.as_str())
-                .unwrap_or("fabric");
-
-            if slug.eq_ignore_ascii_case("selfnametag") || slug.eq_ignore_ascii_case("smpclient") {
-                if crate::mods::ensure_core_smpclient_mods(app, &target_game_dir, loader).is_ok() {
-                    upgraded_mods.push(json!({
-                        "oldFile": file,
-                        "newFile": crate::mods::CORE_SELFNAMETAG_FILENAME,
-                        "name": display_name,
-                        "version": "1.0.0"
-                    }));
-                }
-                continue;
-            }
-
-            let percent = 30 + (idx as u32 * 60 / total.max(1) as u32);
-            if let Some(a) = app {
-                let _ = a.emit(
-                    "upgrade-progress",
-                    json!({
-                        "status": format!("Hledám verzi pro {} ({}/{})...", display_name, idx + 1, total),
-                        "percent": percent
-                    }),
-                );
-            }
-
-            // Query Modrinth
-            let direct_url = format!(
-                "https://api.modrinth.com/v2/project/{}/version?game_versions={}&loaders={}",
-                urlencoding::encode(&slug),
-                urlencoding::encode(&serde_json::to_string(&vec![target_version]).unwrap_or_default()),
-                urlencoding::encode(&serde_json::to_string(&vec![loader]).unwrap_or_default()),
-            );
-
-            let mut found_version = None;
-            if let Ok(resp) = client.get(&direct_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(v_list) = resp.json::<Vec<Value>>().await {
-                        if let Some(first_v) = v_list.first() {
-                            if let Some(files) = first_v.get("files").and_then(|f| f.as_array()) {
-                                let primary = files
-                                    .iter()
-                                    .find(|f| f.get("primary").and_then(|p| p.as_bool()) == Some(true))
-                                    .or_else(|| files.first());
-                                if let Some(p_file) = primary {
-                                    if let (Some(url), Some(fname)) = (
-                                        p_file.get("url").and_then(|u| u.as_str()),
-                                        p_file.get("filename").and_then(|n| n.as_str()),
-                                    ) {
-                                        found_version = Some((
-                                            url.to_string(),
-                                            fname.to_string(),
-                                            first_v.get("version_number").and_then(|n| n.as_str()).unwrap_or("").to_string(),
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some((dl_url, out_name, ver_num)) = found_version {
-                let dest_path = dest_mods_dir.join(&out_name);
-                let mut download_ok = false;
-                if let Ok(dl_resp) = client.get(&dl_url).send().await {
+            let mut download_ok = false;
+            if !dl_url.is_empty() {
+                if let Ok(dl_resp) = client.get(dl_url).send().await {
                     if dl_resp.status().is_success() {
                         if let Ok(bytes) = dl_resp.bytes().await {
-                            if fs::write(&dest_path, bytes).is_ok() {
+                            if fs::write(dest_folder.join(out_name), bytes).is_ok() {
                                 download_ok = true;
                             }
                         }
                     }
                 }
-                if download_ok {
-                    upgraded_mods.push(json!({
-                        "oldFile": file,
-                        "newFile": out_name,
-                        "name": display_name,
-                        "version": ver_num
-                    }));
-                } else {
-                    let disabled_path = dest_mods_dir.join(format!("{}.disabled", clean_jar_name));
-                    let _ = fs::copy(&jar_path, &disabled_path);
-                    disabled_mods.push(json!({
-                        "file": clean_jar_name,
-                        "disabledFile": format!("{}.disabled", clean_jar_name),
-                        "name": display_name,
-                        "reason": format!("Chyba při stahování verze pro {}", target_version)
-                    }));
-                    missing_mods.push(clean_jar_name);
+            }
+
+            if download_ok {
+                if cat != "mod" && out_name != file && !file.is_empty() {
+                    // Remove older copied pack file when replaced by an updated download
+                    let _ = fs::remove_file(dest_folder.join(file));
                 }
-            } else {
-                let disabled_path = dest_mods_dir.join(format!("{}.disabled", clean_jar_name));
-                let _ = fs::copy(&jar_path, &disabled_path);
+                let reg_entry = json!({
+                    "projectId": proj_id,
+                    "slug": proj_id,
+                    "versionId": ver_id,
+                    "versionNumber": ver_num,
+                    "name": display_name,
+                    "author": "Modrinth",
+                    "projectType": cat,
+                    "installedAt": Utc::now().timestamp()
+                });
+                match cat {
+                    "resourcepack" => {
+                        if let Some(obj) = rp_reg.as_object_mut() { obj.remove(file); }
+                        rp_reg[out_name] = reg_entry;
+                        upgraded_packs.push(json!({
+                            "category": "resourcepack",
+                            "oldFile": file,
+                            "newFile": out_name,
+                            "name": display_name,
+                            "version": ver_num
+                        }));
+                    }
+                    "shader" => {
+                        if let Some(obj) = sp_reg.as_object_mut() { obj.remove(file); }
+                        sp_reg[out_name] = reg_entry;
+                        upgraded_packs.push(json!({
+                            "category": "shader",
+                            "oldFile": file,
+                            "newFile": out_name,
+                            "name": display_name,
+                            "version": ver_num
+                        }));
+                    }
+                    _ => {
+                        mods_reg[out_name] = reg_entry;
+                        upgraded_mods.push(json!({
+                            "oldFile": file,
+                            "newFile": out_name,
+                            "name": display_name,
+                            "version": ver_num
+                        }));
+                    }
+                }
+            } else if cat == "mod" {
+                let clean_jar_name = file.trim_end_matches(".disabled");
+                let disabled_name = format!("{}.disabled", clean_jar_name);
+                let _ = fs::copy(source_game_dir.join("mods").join(file), dest_mods_dir.join(&disabled_name));
                 disabled_mods.push(json!({
                     "file": clean_jar_name,
-                    "disabledFile": format!("{}.disabled", clean_jar_name),
+                    "disabledFile": disabled_name,
                     "name": display_name,
-                    "reason": format!("Zatím nepodporuje verzi {}", target_version)
+                    "reason": format!("Chyba při stahování verze pro {}", target_version)
                 }));
-                missing_mods.push(clean_jar_name);
+                missing_mods.push(clean_jar_name.to_string());
+            } else {
+                // Keep copied pack as safe fallback
+                upgraded_packs.push(json!({
+                    "category": cat,
+                    "oldFile": file,
+                    "newFile": file,
+                    "name": display_name,
+                    "version": "zachováno"
+                }));
             }
+        } else if cat != "mod" {
+            // Copied resourcepack / shader without newer Modrinth update
+            upgraded_packs.push(json!({
+                "category": cat,
+                "oldFile": file,
+                "newFile": file,
+                "name": display_name,
+                "version": "přeneseno"
+            }));
         }
+    }
+
+    for item in &will_not_move_arr {
+        let file = item.get("file").and_then(|v| v.as_str()).unwrap_or("");
+        let display_name = item.get("name").and_then(|v| v.as_str()).unwrap_or(file);
+        let reason = item.get("reason").and_then(|v| v.as_str()).unwrap_or("Nekompatibilní");
+        let clean_jar_name = file.trim_end_matches(".disabled");
+        let disabled_name = format!("{}.disabled", clean_jar_name);
+        let src_mod = source_game_dir.join("mods").join(file);
+        if src_mod.exists() {
+            let _ = fs::copy(&src_mod, dest_mods_dir.join(&disabled_name));
+        }
+        disabled_mods.push(json!({
+            "file": clean_jar_name,
+            "disabledFile": disabled_name,
+            "name": display_name,
+            "reason": reason
+        }));
+        missing_mods.push(clean_jar_name.to_string());
+    }
+
+    write_pack_registry(&dest_mods_dir, &mods_reg);
+    if check_packs {
+        if dest_rp_dir.exists() { write_pack_registry(&dest_rp_dir, &rp_reg); }
+        if dest_sp_dir.exists() { write_pack_registry(&dest_sp_dir, &sp_reg); }
     }
 
     let source_name = source_profile
@@ -1087,11 +1915,7 @@ pub async fn upgrade_profile(
     let source_version = source_profile
         .get("version")
         .and_then(|v| v.as_str())
-        .unwrap_or("26.2");
-    let loader = source_profile
-        .get("loader")
-        .and_then(|v| v.as_str())
-        .unwrap_or("fabric");
+        .unwrap_or("26.3");
 
     let _ = crate::mods::ensure_core_smpclient_mods(app, &target_game_dir, loader);
 
@@ -1135,19 +1959,14 @@ pub async fn upgrade_profile(
     cfg["version"] = json!(target_version);
     cfg["loader"] = json!(loader);
     save_config(&cfg);
-
-    if let Some(a) = app {
-        let _ = a.emit(
-            "upgrade-progress",
-            json!({ "status": "Hotovo!", "percent": 100 }),
-        );
-    }
+    emit_transfer_progress(app, "upgrade-progress", "done", "Upgrade profilu dokončen!", 100);
 
     json!({
         "success": true,
         "profile": new_profile,
         "profileId": new_profile_id,
         "upgradedMods": upgraded_mods,
+        "upgradedPacks": upgraded_packs,
         "disabledMods": disabled_mods,
         "missingMods": missing_mods,
         "totalChecked": upgraded_mods.len() + disabled_mods.len()
@@ -1173,6 +1992,9 @@ pub fn open_profile_folder(profile_id: Option<&str>, subfolder: Option<&str>) ->
             "config",
         ];
         if allowed.contains(&safe_sub) {
+            if safe_sub == "saves" {
+                let _ = ensure_shared_saves_link(&base_dir, &folder);
+            }
             folder = folder.join(safe_sub);
             let _ = fs::create_dir_all(&folder);
         }
@@ -1282,17 +2104,17 @@ pub fn delete_profile_in_dir(base_dir: &Path, cfg: &mut Value, profile_id: &str)
     if let Some(game_dir_str) = target_profile.get("gameDir").and_then(|v| v.as_str()) {
         let gdir = PathBuf::from(game_dir_str);
         if gdir != base_dir && gdir.starts_with(base_dir) && gdir.exists() && !is_shared_dir(&gdir) {
-            let _ = fs::remove_dir_all(&gdir);
+            safe_remove_profile_dir(&gdir);
         }
     }
 
     let prof_sub = base_dir.join("profiles").join(safe_id);
     if prof_sub.exists() && prof_sub.starts_with(base_dir) && !is_shared_dir(&prof_sub) {
-        let _ = fs::remove_dir_all(&prof_sub);
+        safe_remove_profile_dir(&prof_sub);
     }
     let inst_sub = base_dir.join("instances").join(safe_id);
     if inst_sub.exists() && inst_sub.starts_with(base_dir) && !is_shared_dir(&inst_sub) {
-        let _ = fs::remove_dir_all(&inst_sub);
+        safe_remove_profile_dir(&inst_sub);
     }
 
     let mut deleted_defaults: Vec<String> = cfg
@@ -1676,6 +2498,33 @@ mod tests {
         });
         let err = delete_profile_in_dir(&base, &mut cfg, "mychalsmp-fabric").unwrap_err();
         assert!(err.contains("alespoň jeden"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_shared_saves_migrates_merges_collisions_and_survives_profile_delete() {
+        let base = make_temp_dir("shared_saves");
+        let shared = base.join("saves");
+        fs::create_dir_all(shared.join("MyWorld")).unwrap();
+        fs::write(shared.join("MyWorld").join("level.dat"), b"base-world").unwrap();
+
+        let p1 = base.join("instances").join("prof-1");
+        fs::create_dir_all(p1.join("saves").join("MyWorld")).unwrap();
+        fs::write(p1.join("saves").join("MyWorld").join("level.dat"), b"different-imported-world").unwrap();
+        fs::create_dir_all(p1.join("saves").join("UniqueWorld")).unwrap();
+        fs::write(p1.join("saves").join("UniqueWorld").join("level.dat"), b"unique-1").unwrap();
+
+        ensure_shared_saves_link(&base, &p1).expect("link should succeed");
+        assert!(shared.join("MyWorld").join("level.dat").exists(), "original shared world preserved");
+        assert!(shared.join("UniqueWorld").join("level.dat").exists(), "unique world moved into shared saves");
+        assert!(shared.join("MyWorld (2)").join("level.dat").exists(), "colliding world kept with unique suffix");
+        assert!(fs::symlink_metadata(p1.join("saves")).unwrap().file_type().is_symlink(), "profile saves must be symlink");
+
+        // Deleting profile must NOT delete shared worlds
+        safe_remove_profile_dir(&p1);
+        assert!(!p1.exists());
+        assert!(shared.join("MyWorld").join("level.dat").exists(), "shared world must survive profile deletion");
+        assert!(shared.join("UniqueWorld").join("level.dat").exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

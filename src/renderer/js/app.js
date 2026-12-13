@@ -3694,7 +3694,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const loaderTag = (p.loader && p.loader !== 'vanilla') ? `${p.loader.charAt(0).toUpperCase() + p.loader.slice(1)}` : 'Vanilla';
             const playtimeStr = (p.playtimeSeconds && p.playtimeSeconds >= 60) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
             const lastPlayedStr = p.lastPlayed ? formatLastPlayed(p.lastPlayed) : null;
-            const canUpgrade = !isComingSoon && p.version && !String(p.version).includes('26.3') && !String(p.version).includes('26.4');
+            const pVerStr = String(p.version || '');
+            const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4');
 
             const specBarHtml = isProfilesTab ? `
                 <div class="profile-spec-bar">
@@ -3707,7 +3708,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     <span class="spec-divider"></span>
                     <span class="spec-item spec-playtime">${escapeHtml(playtimeStr)}</span>
                     ${lastPlayedStr ? `<span class="spec-divider"></span><span class="spec-item spec-last">${escapeHtml(lastPlayedStr)}</span>` : ''}
-                    ${canUpgrade ? `<span class="spec-divider"></span><span class="spec-item spec-upgrade-hint" data-upgrade-pid="${escapeHtml(p.id)}">Upgrade → 26.3</span>` : ''}`}
+                    ${canUpgrade ? `<span class="spec-divider"></span><span class="spec-item spec-upgrade-hint" data-upgrade-pid="${escapeHtml(p.id)}">Upgrade → 26.4</span>` : ''}`}
                 </div>
             ` : `
                 <div class="profile-spec-bar">
@@ -4971,7 +4972,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const cRect = container.getBoundingClientRect();
         const aRect = active.getBoundingClientRect();
-        const left = Math.round(aRect.left - cRect.left);
+        const left = Math.round((aRect.left - cRect.left) - (container.clientLeft || 0));
         const width = Math.round(aRect.width);
 
         if (width > 0) {
@@ -5955,7 +5956,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         } catch (e) {
             if (reset && reqSeq === catalogRequestSeq) {
-                modsCardsList.innerHTML = `<div class="mods-loading">Nepodařilo se načíst data z katalogu.</div>`;
+                const msg = escapeHtml(e?.message || 'Nepodařilo se načíst data z katalogu Modrinth.');
+                modsCardsList.innerHTML = `<div class="mods-loading">${msg}<br><button type="button" class="mc-btn mc-btn-primary" style="margin-top:10px;" onclick="document.querySelector('#btnSwitchCatalogMods')?.click()">Zkusit znovu</button></div>`;
             }
         } finally {
             if (infiniteSkeletonsEl && infiniteSkeletonsEl.parentNode) {
@@ -6040,13 +6042,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         return { rawList, targetProfile, activeFilterVer, targetMcVersion, activeInstalledList };
     }
 
-    function filterCatalogModsList(list, activeFilterVer) {
-        if (!activeFilterVer) return list;
+    function filterCatalogModsList(list, activeFilterVer, projType) {
+        if (!activeFilterVer || projType === 'shader' || projType === 'resourcepack') return list;
         return list.filter(m => {
             const vers = (Array.isArray(m.versions) && m.versions.length > 0)
                 ? m.versions
                 : m.latest_game_versions;
-            if (!vers || !Array.isArray(vers) || vers.length === 0) return false;
+            if (!vers || !Array.isArray(vers) || vers.length === 0) return true;
             return vers.includes(activeFilterVer);
         });
     }
@@ -6063,14 +6065,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         const isInstalled = isModpack ? !!installedModpackProfile : !!installedMod;
         const currentVer = installedMod ? (installedMod.version || '') : (installedModpackProfile?.modpackVersionNumber || '');
         const latestVer = m.latest_version_number || '';
-        const latestSupportsOurMc = !isModProject || !m.latest_game_versions || m.latest_game_versions.length === 0 || m.latest_game_versions.includes(targetMcVersion);
+        const allProjectVersions = (Array.isArray(m.versions) && m.versions.length > 0)
+            ? m.versions
+            : m.latest_game_versions;
+        const latestSupportsOurMc = !isModProject || !allProjectVersions || allProjectVersions.length === 0 || allProjectVersions.includes(targetMcVersion);
+        const latestVerGameVersions = Array.isArray(m.latest_version_game_versions) && m.latest_version_game_versions.length > 0
+            ? m.latest_version_game_versions
+            : allProjectVersions;
+        const latestUpdateFitsMc = !isModProject || !latestVerGameVersions || latestVerGameVersions.length === 0 || latestVerGameVersions.includes(targetMcVersion);
         const modpackLoaders = Array.isArray(m.loaders) ? m.loaders.map(x => String(x).toLowerCase()) : [];
         const modpackSupportsFabric = !isModpack || modpackLoaders.length === 0 || modpackLoaders.includes('fabric') || modpackLoaders.includes('minecraft') || modpackLoaders.includes('vanilla');
         const isCompatibleWithTarget = isModpack ? modpackSupportsFabric : latestSupportsOurMc;
-        const displayVersionTag = (m.latest_game_versions && m.latest_game_versions.length > 0)
-            ? (m.latest_game_versions.includes(targetMcVersion) ? targetMcVersion : m.latest_game_versions[m.latest_game_versions.length - 1])
+        const displayVersionTag = (allProjectVersions && allProjectVersions.length > 0)
+            ? (allProjectVersions.includes(targetMcVersion) ? targetMcVersion : allProjectVersions[allProjectVersions.length - 1])
             : (currentModFilter.version && currentModFilter.version !== 'all' ? currentModFilter.version : targetMcVersion);
-        const hasUpdate = !isModpack && isInstalled && isModVersionNewer(latestVer, currentVer) && latestSupportsOurMc;
+        const hasUpdate = !isModpack && isInstalled && latestVer && isModVersionNewer(latestVer, currentVer) && latestUpdateFitsMc;
 
         const downloadsFormatted = m.downloads > 1000000
             ? (m.downloads / 1000000).toFixed(1) + 'M'
@@ -6202,8 +6211,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function updateUpdateAllCatalogButton() {
         const ctx = resolveCatalogRenderContext(lastLoadedCatalogMods);
-        const displayMods = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer);
         const projType = currentModFilter.projectType || 'mod';
+        const displayMods = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer, projType);
         const isModProject = projType === 'mod';
         const btnUpdateAll = document.getElementById('btnUpdateAllCatalogMods');
         const updateAllCountEl = document.getElementById('updateAllCount');
@@ -6218,8 +6227,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!installedMod) continue;
             const currentVer = installedMod.version || '';
             const latestVer = m.latest_version_number || '';
-            const latestSupportsOurMc = !isModProject || !m.latest_game_versions || m.latest_game_versions.length === 0 || m.latest_game_versions.includes(ctx.targetMcVersion);
-            if (isModVersionNewer(latestVer, currentVer) && latestSupportsOurMc) {
+            const verList = (Array.isArray(m.latest_version_game_versions) && m.latest_version_game_versions.length > 0)
+                ? m.latest_version_game_versions
+                : ((Array.isArray(m.versions) && m.versions.length > 0) ? m.versions : m.latest_game_versions);
+            const latestSupportsOurMc = !isModProject || !verList || verList.length === 0 || verList.includes(ctx.targetMcVersion);
+            if (latestVer && isModVersionNewer(latestVer, currentVer) && latestSupportsOurMc) {
                 updateableMods.push({ mod: m, installedMod });
             }
         }
@@ -6500,7 +6512,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const profileVersion = targetProfile?.version || currentModFilter.version || '26.3';
 
             if (isComingSoonProfile(targetProfile) || isComingSoonVersion(profileVersion)) {
-                showToast('Minecraft 26.4 zatím není v katalogu Modrinth (Coming Soon).', 'info');
+                showToast('Tento profil je označen jako Coming Soon a není dostupný.', 'info');
                 return;
             }
 
@@ -6540,6 +6552,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
 
+            const origBtnHtml = btn.innerHTML;
             btn.disabled = true;
             btn.classList.add('btn-downloading');
             btn.innerHTML = `<span class="spinner-inline"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg></span> <span>${isUpdate ? 'Aktualizuji...' : 'Stahuji...'}</span>`;
@@ -6589,11 +6602,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
 
                     const sub = res.subfolder || 'mods';
+                    const depsCount = Array.isArray(res.installedDeps) ? res.installedDeps.length : 0;
+                    const depsNote = depsCount > 0 ? ` (+ ${depsCount} závislostí)` : '';
                     const toastMsg = isUpdate
-                        ? `${title} byl aktualizován.`
-                        : `${title} byl stažen.`;
+                        ? `${title} byl aktualizován${depsNote}.`
+                        : `${title} byl stažen${depsNote}.`;
                     showToast(toastMsg, 'success');
-                    appendLog(`[DOWNLOAD] ${title} (${res.filename}) ${isUpdate ? 'aktualizován' : 'stažen'} do ${sub}/ v profilu ${targetProfileId}.`);
+                    appendLog(`[DOWNLOAD] ${title} (${res.filename}) ${isUpdate ? 'aktualizován' : 'stažen'} do ${sub}/${depsNote} v profilu ${targetProfileId}.`);
 
                     if (res.loaderChanged) {
                         const pObj = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
@@ -6617,9 +6632,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                         renderProfilesList();
                     }
 
-                    // Obnovíme jen dotčenou kartu v katalogu bez ničení scrollu ani paralelně běžících overlayů
+                    // Obnovíme karty v katalogu bez ničení scrollu (včetně nově stažených závislostí)
                     await loadProfileMods(targetProfileId, { skipCatalogRerender: true });
                     refreshSingleCatalogModCard(modId);
+                    if (depsCount > 0) {
+                        for (const row of modsCardsList.querySelectorAll('.mod-card-row[data-mod-row-id]')) {
+                            const rid = row.getAttribute('data-mod-row-id');
+                            if (rid && rid !== modId) refreshSingleCatalogModCard(rid);
+                        }
+                    }
                     await checkWardenProbe();
                     if (isModProject && currentIllegalMods && currentIllegalMods.length > 0) {
                         showToast('Tento mód je stažen, ale je zakázán na serveru MYCHAL SMP.', 'warning');
@@ -6635,6 +6656,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                     btn.classList.remove('btn-downloading');
                     btn.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> <span>Chyba</span>`;
+                    setTimeout(() => { btn.innerHTML = origBtnHtml; }, 1800);
                     showToast(`Chyba při stahování: ${res.error || 'Neznámá chyba'}`, 'error');
                 }
             } catch (e) {
@@ -6648,6 +6670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 btn.classList.remove('btn-downloading');
                 btn.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> <span>Chyba</span>`;
+                setTimeout(() => { btn.innerHTML = origBtnHtml; }, 1800);
                 showToast(`Chyba: ${e.message}`, 'error');
             } finally {
                 setTimeout(() => {
@@ -6665,7 +6688,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         ensureCatalogDelegatedEvents();
 
         const ctx = resolveCatalogRenderContext(newMods);
-        const displayNew = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer);
+        const displayNew = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer, currentModFilter.projectType || 'mod');
         if (displayNew.length === 0) {
             updateUpdateAllCatalogButton();
             return;
@@ -6696,7 +6719,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
 
-        const displayMods = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer);
+        const displayMods = filterCatalogModsList(ctx.rawList, ctx.activeFilterVer, currentModFilter.projectType || 'mod');
         if (displayMods.length === 0) {
             modsCardsList.innerHTML = `<div class="mods-loading">Pro verzi MC ${escapeHtml(ctx.activeFilterVer || ctx.targetMcVersion)} nebyly nalezeny žádné kompatibilní položky.</div>`;
             const btnUpdateAll = document.getElementById('btnUpdateAllCatalogMods');
@@ -11679,8 +11702,166 @@ document.addEventListener('DOMContentLoaded', async () => {
     const importProfileNameInput = document.getElementById('importProfileNameInput');
     const importVersionSelect = document.getElementById('importVersionSelect');
     const importLoaderSelect = document.getElementById('importLoaderSelect');
-    const scannedStatsPills = document.getElementById('scannedStatsPills');
+    const importTransferStage = document.getElementById('importTransferStage');
     const btnConfirmImport = document.getElementById('btnConfirmImport');
+
+    const TRANSFER_STAGE_ORDER = ['settings', 'worlds', 'packs', 'mods'];
+    const TRANSFER_SPEC_ICONS = {
+        settings: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+        worlds: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+        packs: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+        mods: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>',
+        extra: '<svg class="ui-icon-svg ui-icon-svg--xs transfer-spec-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'
+    };
+
+    function renderTransferStage(container, config) {
+        if (!container || !config) return;
+        const specItems = (config.items || []).map(item => `
+            <div class="transfer-spec-item ${item.empty ? 'is-empty' : ''}" data-stage="${escapeHtml(item.key)}" data-state="pending">
+                <div class="transfer-spec-head">
+                    ${TRANSFER_SPEC_ICONS[item.key] || ''}
+                    <span>${escapeHtml(item.label)}</span>
+                </div>
+                <div class="transfer-spec-val">${escapeHtml(item.value)}</div>
+            </div>
+        `).join('');
+
+        container.innerHTML = `
+            <div class="transfer-stage is-preview">
+                <div class="transfer-stage-nodes">
+                    <div class="transfer-node is-source">
+                        <div class="transfer-node-kicker">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                            <span>${escapeHtml(config.sourceKicker || 'Původní prostředí')}</span>
+                        </div>
+                        <div class="transfer-node-title">${escapeHtml(config.sourceTitle || 'Standardní profil')}</div>
+                        <div class="transfer-node-sub">${escapeHtml(config.sourceSub || 'Běžná instance')}</div>
+                    </div>
+
+                    <div class="transfer-conduit" aria-hidden="true">
+                        <div class="transfer-conduit-arrow">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
+                        </div>
+                        <div class="transfer-conduit-rail">
+                            <div class="transfer-conduit-fill"></div>
+                            <span class="transfer-packet"></span>
+                            <span class="transfer-packet delay-1"></span>
+                            <span class="transfer-packet delay-2"></span>
+                        </div>
+                    </div>
+
+                    <div class="transfer-node is-smpclient">
+                        <div class="transfer-node-kicker">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                            <span>${escapeHtml(config.targetKicker || 'SMPClient Prostředí')}</span>
+                        </div>
+                        <div class="transfer-node-title">${escapeHtml(config.targetTitle || 'MYCHAL SMPClient')}</div>
+                        <div class="transfer-node-sub">${escapeHtml(config.targetSub || 'Sdílené světy • Optimalizované jádro')}</div>
+                    </div>
+                </div>
+
+                <div class="transfer-status-row">
+                    <div class="transfer-status-msg">${escapeHtml(config.readyText || 'Připraveno k přenosu do SMPClient')}</div>
+                    <div class="transfer-status-pct">0%</div>
+                </div>
+
+                <div class="transfer-spec-bar">
+                    ${specItems}
+                </div>
+            </div>
+        `;
+    }
+
+    function updateTransferStage(container, payload) {
+        if (!container || !payload) return;
+        const stageEl = container.querySelector('.transfer-stage');
+        if (!stageEl) return;
+
+        const stage = payload.stage || 'settings';
+        const pct = Math.max(0, Math.min(100, Number(payload.percent ?? 0)));
+        const statusMsg = payload.status || '';
+        const isDone = stage === 'done' || pct >= 100;
+
+        stageEl.classList.remove('is-preview', 'is-transferring', 'is-done');
+        stageEl.classList.add(isDone ? 'is-done' : 'is-transferring');
+
+        const fillEl = stageEl.querySelector('.transfer-conduit-fill');
+        const msgEl = stageEl.querySelector('.transfer-status-msg');
+        const pctEl = stageEl.querySelector('.transfer-status-pct');
+        if (fillEl) fillEl.style.width = `${isDone ? 100 : pct}%`;
+        if (msgEl && statusMsg) msgEl.textContent = statusMsg;
+        if (pctEl) pctEl.textContent = `${isDone ? 100 : Math.round(pct)}%`;
+
+        const activeIdx = TRANSFER_STAGE_ORDER.indexOf(stage);
+        stageEl.querySelectorAll('.transfer-spec-item').forEach(el => {
+            const key = el.dataset.stage;
+            if (isDone) {
+                el.dataset.state = 'done';
+                return;
+            }
+            if (key === 'extra') {
+                el.dataset.state = activeIdx > 0 ? 'done' : (stage === 'settings' ? 'active' : 'pending');
+                return;
+            }
+            const idx = TRANSFER_STAGE_ORDER.indexOf(key);
+            if (idx === -1) {
+                el.dataset.state = 'pending';
+            } else if (activeIdx !== -1 && idx < activeIdx) {
+                el.dataset.state = 'done';
+            } else if (idx === activeIdx) {
+                el.dataset.state = 'active';
+            } else {
+                el.dataset.state = 'pending';
+            }
+        });
+    }
+
+    function buildImportTransferConfig(scan) {
+        if (!scan) return null;
+        const targetVer = importVersionSelect ? importVersionSelect.value : (scan.detectedVersion || '26.3');
+        const targetLoader = (importLoaderSelect ? importLoaderSelect.value : (scan.detectedLoader || 'fabric')).toUpperCase();
+        const modCount = Number(scan.modCount || 0);
+        const rpCount = Number(scan.rpCount || 0);
+        const spCount = Number(scan.spCount || 0);
+        const worldsCount = Number(scan.worldsCount || 0);
+
+        const settingsParts = [];
+        if (scan.hasOptions !== false) settingsParts.push('options');
+        if (scan.hasConfig !== false) settingsParts.push('config');
+        const settingsLabel = settingsParts.length > 0 ? settingsParts.join(' + ') : 'Základ';
+
+        const packParts = [];
+        if (rpCount > 0) packParts.push(`${rpCount} RP`);
+        if (spCount > 0) packParts.push(`${spCount} Sh.`);
+        else if (scan.hasShaderpacks) packParts.push('Shadery');
+
+        const extraParts = [];
+        if (scan.hasScreenshots) extraParts.push('Screenshoty');
+        if (scan.hasMaps) extraParts.push('Mapy');
+        if (scan.hasDatapacks) extraParts.push('Datapacky');
+
+        return {
+            sourceKicker: scan.source ? `Zdroj • ${scan.source}` : 'Původní složka',
+            sourceTitle: `${scan.name || 'Instance'} (${scan.detectedVersion || targetVer})`,
+            sourceSub: `${(scan.detectedLoader || 'fabric').toUpperCase()} • Běžné prostředí`,
+            targetKicker: 'SMPClient Prostředí',
+            targetTitle: `${(importProfileNameInput?.value.trim()) || scan.name || 'SMP Profil'} (${targetVer})`,
+            targetSub: `${targetLoader} • Sdílené světy & Optimalizace`,
+            readyText: 'Připraveno k přenosu do lepšího prostředí SMPClient',
+            items: [
+                { key: 'settings', label: 'Nastavení', value: settingsLabel, empty: settingsParts.length === 0 },
+                { key: 'worlds', label: 'Světy', value: worldsCount > 0 ? `${worldsCount} → sdílené` : 'Sdílené saves/', empty: false },
+                { key: 'packs', label: 'Balíčky', value: packParts.length > 0 ? packParts.join(' · ') : 'Žádné', empty: packParts.length === 0 },
+                { key: 'mods', label: 'Módy', value: modCount > 0 ? `${modCount} .jar` : 'Pouze jádro', empty: false },
+                { key: 'extra', label: 'Extra', value: extraParts.length > 0 ? extraParts.join(', ') : 'Dle potřeby', empty: extraParts.length === 0 }
+            ]
+        };
+    }
+
+    function refreshImportTransferPreview() {
+        if (!currentScannedData || !importTransferStage) return;
+        renderTransferStage(importTransferStage, buildImportTransferConfig(currentScannedData));
+    }
 
     let currentScannedData = null;
     let discoveredProfilesCache = [];
@@ -11730,19 +11911,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                     currentScannedData = {
                         originalDir: p.gameDir,
                         effectiveGameDir: p.gameDir,
+                        source: p.source,
                         name: p.name,
                         detectedVersion: p.version,
                         detectedLoader: p.loader,
-                        modCount: p.modCount,
-                        rpCount: 0,
-                        hasConfig: true,
-                        hasOptions: true
+                        modCount: p.modCount || 0,
+                        rpCount: p.rpCount || 0,
+                        spCount: p.spCount || 0,
+                        worldsCount: p.worldsCount || 0,
+                        hasConfig: p.hasConfig !== false,
+                        hasOptions: p.hasOptions !== false,
+                        hasShaderpacks: !!p.hasShaderpacks,
+                        hasScreenshots: !!p.hasScreenshots,
+                        hasDatapacks: !!p.hasDatapacks,
+                        hasMaps: !!p.hasMaps
                     };
 
                     if (importPathLabel) importPathLabel.textContent = p.gameDir;
                     if (importProfileNameInput) importProfileNameInput.value = p.name;
                     if (importVersionSelect) {
-                        if (['26.2', '26.3', '26.1.2', '1.21.11'].includes(p.version)) {
+                        if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(p.version)) {
                             importVersionSelect.value = p.version;
                         } else {
                             importVersionSelect.value = '26.3';
@@ -11752,13 +11940,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         importLoaderSelect.value = p.loader || 'fabric';
                     }
 
-                    if (scannedStatsPills) {
-                        scannedStatsPills.innerHTML = `
-                            <span class="stat-pill stat-good"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg> Nalezeno módů: ${p.modCount}</span>
-                            <span class="stat-pill stat-good"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Zdroj: ${escapeHtml(p.source)}</span>
-                            <span class="stat-pill stat-good"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Naposledy: ${escapeHtml(p.lastPlayedFormatted)}</span>
-                        `;
-                    }
+                    refreshImportTransferPreview();
 
                     if (scannedInstancePreview) scannedInstancePreview.style.display = 'block';
                     if (btnConfirmImport) btnConfirmImport.disabled = false;
@@ -11816,7 +11998,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (importPathLabel) importPathLabel.textContent = scan.originalDir;
                 if (importProfileNameInput) importProfileNameInput.value = scan.name;
                 if (importVersionSelect) {
-                    if (['26.2', '26.3', '26.1.2', '1.21.11'].includes(scan.detectedVersion)) {
+                    if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(scan.detectedVersion)) {
                         importVersionSelect.value = scan.detectedVersion;
                     } else {
                         importVersionSelect.value = '26.3';
@@ -11826,14 +12008,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     importLoaderSelect.value = scan.detectedLoader || 'fabric';
                 }
 
-                if (scannedStatsPills) {
-                    scannedStatsPills.innerHTML = `
-                    <span class="stat-pill stat-good"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg> Nalezeno módů: ${scan.modCount}</span>
-                    <span class="stat-pill"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.563-2.512 5.563-5.563C22 6.5 17.5 2 12 2Z"/></svg> Texture packů: ${scan.rpCount}</span>
-                    <span class="stat-pill ${scan.hasConfig ? 'stat-good' : ''}"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Nastavení módů: ${scan.hasConfig ? 'Ano' : 'Ne'}</span>
-                    <span class="stat-pill ${scan.hasOptions ? 'stat-good' : ''}"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="2"/></svg> Herní options.txt: ${scan.hasOptions ? 'Ano' : 'Ne'}</span>
-                `;
-                }
+                refreshImportTransferPreview();
 
                 if (scannedInstancePreview) scannedInstancePreview.style.display = 'block';
                 if (btnConfirmImport) btnConfirmImport.disabled = false;
@@ -11844,11 +12019,29 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    if (importProfileNameInput) importProfileNameInput.addEventListener('input', refreshImportTransferPreview);
+    if (importVersionSelect) importVersionSelect.addEventListener('change', refreshImportTransferPreview);
+    if (importLoaderSelect) importLoaderSelect.addEventListener('change', refreshImportTransferPreview);
+
+    if (window.api && window.api.onImportProgress) {
+        window.api.onImportProgress((data) => {
+            updateTransferStage(importTransferStage, data);
+            if (data && data.status) {
+                appendLog(`[IMPORT] ${data.status}`);
+            }
+        });
+    }
+
     if (btnConfirmImport) {
         btnConfirmImport.addEventListener('click', async () => {
             if (!currentScannedData) return;
             btnConfirmImport.disabled = true;
-            btnConfirmImport.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Importuji data instance...</span>';
+            btnConfirmImport.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Přenáším do SMPClient...</span>';
+            updateTransferStage(importTransferStage, {
+                stage: 'settings',
+                status: 'Zahajuji přenos do SMPClient...',
+                percent: 8
+            });
 
             try {
                 const importPayload = {
@@ -11861,11 +12054,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 const res = await window.api.confirmImportProfile(importPayload);
                 if (res.success) {
-                    appendLog(`[IMPORT] Profil ${res.profile.name} byl importován (${res.importedModCount} módů).`);
+                    updateTransferStage(importTransferStage, {
+                        stage: 'done',
+                        status: 'Přenos do SMPClient dokončen!',
+                        percent: 100
+                    });
+                    await new Promise(r => setTimeout(r, 420));
+                    const worldNote = (res.importedWorldCount && res.importedWorldCount > 0)
+                        ? `, ${res.importedWorldCount} světů do sdílené složky`
+                        : '';
+                    appendLog(`[IMPORT] Profil ${res.profile.name} byl importován (${res.importedModCount} módů${worldNote}).`);
                     closeImportModal();
                     await loadConfiguration();
                     renderProfilesList();
-                    alert(`Profil byl importován (${res.importedModCount} módů).`);
+                    showToast(`Profil importován (${res.importedModCount} módů${worldNote}).`, 'success');
                 } else {
                     alert('Chyba při importu: ' + res.error);
                 }
@@ -11884,9 +12086,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btnCancelUpgrade = document.getElementById('btnCancelUpgrade');
     const upgradeSourceProfileName = document.getElementById('upgradeSourceProfileName');
     const upgradeTargetVersionSelect = document.getElementById('upgradeTargetVersionSelect');
-    const upgradeProgressArea = document.getElementById('upgradeProgressArea');
-    const upgradeStatusText = document.getElementById('upgradeStatusText');
+    const upgradeTransferStage = document.getElementById('upgradeTransferStage');
     const btnConfirmUpgrade = document.getElementById('btnConfirmUpgrade');
+    const upgradePreviewArea = document.getElementById('upgradePreviewArea');
+    const upgradePreviewLoading = document.getElementById('upgradePreviewLoading');
+    const upgradePreviewContent = document.getElementById('upgradePreviewContent');
+    const checkUpgradeOptions = document.getElementById('checkUpgradeOptions');
+    const checkUpgradeConfig = document.getElementById('checkUpgradeConfig');
+    const checkUpgradePacks = document.getElementById('checkUpgradePacks');
+    const checkUpgradeMods = document.getElementById('checkUpgradeMods');
 
     // Result modal
     const modalUpgradeResult = document.getElementById('modalUpgradeResult');
@@ -11896,6 +12104,169 @@ document.addEventListener('DOMContentLoaded', async () => {
     const upgradeResultModsList = document.getElementById('upgradeResultModsList');
 
     let activeUpgradeSourceProfileId = null;
+    let activeUpgradePreviewPlan = null;
+    let upgradePreviewSeq = 0;
+
+    function getUpgradeCheckOptions() {
+        return {
+            checkOptions: checkUpgradeOptions ? checkUpgradeOptions.checked : true,
+            checkConfig: checkUpgradeConfig ? checkUpgradeConfig.checked : true,
+            checkPacks: checkUpgradePacks ? checkUpgradePacks.checked : true,
+            checkMods: checkUpgradeMods ? checkUpgradeMods.checked : true
+        };
+    }
+
+    function renderUpgradePreviewPlan(plan) {
+        if (!upgradePreviewContent) return;
+        const willNotMove = Array.isArray(plan?.willNotMove) ? plan.willNotMove : [];
+        const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
+        const targetVer = plan?.targetVersion || (upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4');
+        const extraMoved = Array.isArray(plan?.extraMoved) ? plan.extraMoved : [];
+
+        let html = '';
+
+        // 1. TOP SECTION: Items that will NOT move (incompatible)
+        if (willNotMove.length > 0) {
+            html += `
+                <div class="upgrade-preview-blocked">
+                    <div class="upgrade-preview-section-title" style="color:#f51515;">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="#f51515" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                        <span>Nepřesunou se – chybí podpora pro ${escapeHtml(targetVer)} (${willNotMove.length})</span>
+                    </div>
+                    <div class="upgrade-preview-list">
+                        ${willNotMove.map(item => `
+                            <div class="upgrade-preview-item is-blocked">
+                                <span>${escapeHtml(item.name || item.file)}</span>
+                                <span class="upgrade-preview-tag" style="color:#fca5a5;">zakázáno (.disabled)</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        } else {
+            html += `
+                <div class="upgrade-preview-section-title" style="color:#21DE00; margin-bottom:2px;">
+                    <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Všechny zkontrolované položky jsou pro ${escapeHtml(targetVer)} připravené</span>
+                </div>
+            `;
+        }
+
+        // 2. COLLAPSIBLE DROPDOWN BELOW: Items that WILL move / receive updates
+        const modCount = willMove.filter(x => x.category === 'mod').length;
+        const rpCount = willMove.filter(x => x.category === 'resourcepack').length;
+        const spCount = willMove.filter(x => x.category === 'shader').length;
+        const partsSummary = [];
+        if (modCount > 0) partsSummary.push(`${modCount} módů`);
+        if (rpCount > 0) partsSummary.push(`${rpCount} resource packů`);
+        if (spCount > 0) partsSummary.push(`${spCount} shaderů`);
+        const summaryLabel = partsSummary.length > 0 ? partsSummary.join(', ') : 'žádné soubory';
+
+        html += `
+            <details class="upgrade-preview-dropdown" id="upgradePreviewMoveDetails">
+                <summary>
+                    <span>Přesune se / aktualizuje (${escapeHtml(summaryLabel)})</span>
+                    <svg class="ui-icon-svg ui-icon-svg--xs upgrade-preview-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </summary>
+                <div class="upgrade-preview-list">
+                    ${willMove.length > 0 ? willMove.map(item => {
+                        const catLabel = item.category === 'resourcepack' ? 'RP' : (item.category === 'shader' ? 'Shader' : 'Mód');
+                        const isUpd = item.action === 'update';
+                        const badgeText = isUpd
+                            ? (item.version ? `Update → v${item.version}` : 'Aktualizuje se')
+                            : 'Přesune se';
+                        return `
+                            <div class="upgrade-preview-item is-ready">
+                                <span><strong style="color:#0a67e5; font-size:11px; margin-right:6px;">[${catLabel}]</strong>${escapeHtml(item.name || item.file)}</span>
+                                <span class="upgrade-preview-tag ${isUpd ? 'is-update' : ''}">${escapeHtml(badgeText)}</span>
+                            </div>
+                        `;
+                    }).join('') : '<div style="font-size:12px; color:#94a3b8; padding:4px 6px;">Žádné módy ani balíčky k přesunu.</div>'}
+                    ${extraMoved.length > 0 ? `<div style="font-size:11.5px; color:#94a3b8; padding:6px 4px 2px;">+ Navíc se přenese: ${escapeHtml(extraMoved.join(', '))}</div>` : ''}
+                </div>
+            </details>
+        `;
+
+        upgradePreviewContent.innerHTML = html;
+        refreshUpgradeTransferPreview(plan);
+    }
+
+    function refreshUpgradeTransferPreview(plan) {
+        if (!upgradeTransferStage) return;
+        const profile = (currentConfig.profiles || []).find(p => p.id === activeUpgradeSourceProfileId) || currentConfig.profiles[0];
+        if (!profile) return;
+
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        const opts = getUpgradeCheckOptions();
+        const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
+        const modCount = willMove.filter(x => x.category === 'mod').length;
+        const rpCount = willMove.filter(x => x.category === 'resourcepack').length;
+        const spCount = willMove.filter(x => x.category === 'shader').length;
+        const extraMoved = Array.isArray(plan?.extraMoved) ? plan.extraMoved : [];
+
+        const settingsParts = [];
+        if (opts.checkOptions) settingsParts.push('options');
+        if (opts.checkConfig) settingsParts.push('config');
+
+        const packParts = [];
+        if (!opts.checkPacks) {
+            packParts.push('Vypnuto');
+        } else {
+            if (rpCount > 0) packParts.push(`${rpCount} RP`);
+            if (spCount > 0) packParts.push(`${spCount} Sh.`);
+        }
+
+        renderTransferStage(upgradeTransferStage, {
+            sourceKicker: 'Původní profil',
+            sourceTitle: `${profile.name || 'Profil'} (${profile.version || '26.3'})`,
+            sourceSub: `${(profile.loader || 'fabric').toUpperCase()} • Starší verze`,
+            targetKicker: 'Nové SMPClient jádro',
+            targetTitle: `${profile.name || 'Profil'} (${targetVer})`,
+            targetSub: 'Sdílené světy • Aktualizované módy & packy',
+            readyText: plan ? `Připraveno k přenosu na ${targetVer}` : 'Načítám analýzu přenosu...',
+            items: [
+                { key: 'settings', label: 'Nastavení', value: settingsParts.length ? settingsParts.join(' + ') : 'Vypnuto', empty: settingsParts.length === 0 },
+                { key: 'worlds', label: 'Světy', value: 'Sdílené saves/', empty: false },
+                { key: 'packs', label: 'Balíčky', value: packParts.length ? packParts.join(' · ') : '0 (kopie)', empty: !opts.checkPacks },
+                { key: 'mods', label: 'Módy', value: opts.checkMods ? (plan ? `${modCount} kompat.` : 'Analýza...') : 'Vypnuto', empty: !opts.checkMods },
+                { key: 'extra', label: 'Extra', value: extraMoved.length ? `${extraMoved.length} položek` : 'Mapy, screeny', empty: false }
+            ]
+        });
+    }
+
+    async function refreshUpgradePreview() {
+        if (!activeUpgradeSourceProfileId || !window.api || !window.api.previewProfileUpgrade) return;
+        const seq = ++upgradePreviewSeq;
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        activeUpgradePreviewPlan = null;
+
+        if (upgradePreviewArea) upgradePreviewArea.style.display = 'flex';
+        if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'flex';
+        if (upgradePreviewContent) upgradePreviewContent.innerHTML = '';
+        refreshUpgradeTransferPreview(null);
+
+        try {
+            const res = await window.api.previewProfileUpgrade(
+                activeUpgradeSourceProfileId,
+                targetVer,
+                getUpgradeCheckOptions()
+            );
+            if (seq !== upgradePreviewSeq) return;
+            if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'none';
+            if (res && res.success) {
+                activeUpgradePreviewPlan = res;
+                renderUpgradePreviewPlan(res);
+            } else if (upgradePreviewContent) {
+                upgradePreviewContent.innerHTML = `<div style="font-size:12px; color:#fca5a5;">Nelze načíst náhled: ${escapeHtml(res?.error || 'Neznámá chyba')}</div>`;
+            }
+        } catch (err) {
+            if (seq !== upgradePreviewSeq) return;
+            if (upgradePreviewLoading) upgradePreviewLoading.style.display = 'none';
+            if (upgradePreviewContent) {
+                upgradePreviewContent.innerHTML = `<div style="font-size:12px; color:#fca5a5;">Chyba při načítání náhledu: ${escapeHtml(err?.message || err)}</div>`;
+            }
+        }
+    }
 
     function openUpgradeModal(profileId) {
         if (isRunning || isLaunching) {
@@ -11903,38 +12274,47 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         activeUpgradeSourceProfileId = profileId;
+        activeUpgradePreviewPlan = null;
         const profile = (currentConfig.profiles || []).find(p => p.id === profileId) || currentConfig.profiles[0];
 
         if (upgradeSourceProfileName) {
-            upgradeSourceProfileName.textContent = `Zdrojový profil: ${profile.name} (${profile.version || '26.2'})`;
+            upgradeSourceProfileName.textContent = `Zdrojový profil: ${profile.name} (${profile.version || '26.3'})`;
         }
 
         if (upgradeTargetVersionSelect) {
-            upgradeTargetVersionSelect.value = profile.version === '26.3' ? '26.4' : '26.3';
+            upgradeTargetVersionSelect.value = '26.4';
         }
 
-        if (upgradeProgressArea) upgradeProgressArea.style.display = 'none';
+        refreshUpgradeTransferPreview(null);
         if (btnConfirmUpgrade) {
             btnConfirmUpgrade.disabled = false;
-            btnConfirmUpgrade.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 12 12 8 8 12"></polyline><line x1="12" y1="16" x2="12" y2="8"></line></svg> Spustit upgrade</span>';
+            btnConfirmUpgrade.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="16 12 12 8 8 12"></polyline><line x1="12" y1="16" x2="12" y2="8"></line></svg> Potvrdit a spustit upgrade</span>';
         }
 
         if (modalUpgradeProfile) modalUpgradeProfile.style.display = 'flex';
+        refreshUpgradePreview();
     }
 
     function closeUpgradeModal() {
         if (modalUpgradeProfile) modalUpgradeProfile.style.display = 'none';
         activeUpgradeSourceProfileId = null;
+        activeUpgradePreviewPlan = null;
+        upgradePreviewSeq++;
     }
+
+    if (upgradeTargetVersionSelect) upgradeTargetVersionSelect.addEventListener('change', refreshUpgradePreview);
+    [checkUpgradeOptions, checkUpgradeConfig, checkUpgradePacks, checkUpgradeMods].forEach(el => {
+        if (el) el.addEventListener('change', refreshUpgradePreview);
+    });
 
     if (btnCloseUpgradeModal) btnCloseUpgradeModal.addEventListener('click', closeUpgradeModal);
     if (btnCancelUpgrade) btnCancelUpgrade.addEventListener('click', closeUpgradeModal);
 
     window.api.onUpgradeProgress((data) => {
-        if (upgradeStatusText && data.status) {
-            upgradeStatusText.textContent = data.status;
+        updateTransferStage(upgradeTransferStage, data);
+        if (data && data.status) {
+            appendLog(`[UPGRADE] ${data.status}`);
         }
-        appendLog(`[UPGRADE] ${data.status}`);
     });
 
     if (btnConfirmUpgrade) {
@@ -11945,14 +12325,28 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
 
-            const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.3';
+            const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+            const opts = {
+                ...getUpgradeCheckOptions(),
+                previewPlan: activeUpgradePreviewPlan
+            };
             btnConfirmUpgrade.disabled = true;
-            btnConfirmUpgrade.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Probíhá upgrade...</span>';
-            if (upgradeProgressArea) upgradeProgressArea.style.display = 'block';
+            btnConfirmUpgrade.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Probíhá přenos...</span>';
+            updateTransferStage(upgradeTransferStage, {
+                stage: 'settings',
+                status: 'Zahajuji přenos do SMPClient...',
+                percent: 6
+            });
 
             try {
-                const res = await window.api.upgradeProfile(activeUpgradeSourceProfileId, targetVer);
+                const res = await window.api.upgradeProfile(activeUpgradeSourceProfileId, targetVer, opts);
                 if (res && res.success) {
+                    updateTransferStage(upgradeTransferStage, {
+                        stage: 'done',
+                        status: 'Upgrade do SMPClient dokončen!',
+                        percent: 100
+                    });
+                    await new Promise(r => setTimeout(r, 420));
                     closeUpgradeModal();
                     await loadConfiguration();
                     renderProfilesList();
@@ -11961,11 +12355,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (modalUpgradeResult) {
                         if (upgradeResultSummaryText) {
                             const disabledCount = (res.disabledMods || res.missingMods || []).length;
+                            const packsCount = Array.isArray(res.upgradedPacks) ? res.upgradedPacks.length : 0;
                             upgradeResultSummaryText.innerHTML = `
                                 <strong>Vytvořen nový profil:</strong> ${escapeHtml(res.profile.name)}<br>
-                                <strong>Převedeno:</strong> Herní options.txt, konfigurace módů (config/) a texture packy.<br>
-                                <strong>Aktualizováno:</strong> Staženo ${res.upgradedMods ? res.upgradedMods.length : 0} kompatibilních módů pro verzi ${targetVer}.<br>
-                                ${disabledCount > 0 ? `<strong style="color:#f87171;">Deaktivováno:</strong> ${disabledCount} módů bylo bezpečně zakázáno (.disabled), protože pro verzi ${targetVer} zatím nevyšly.` : ''}
+                                <strong>Převedeno:</strong> options.txt, config/, datapacky, screenshoty, balíčky (${packsCount}) a sdílené světy (saves/).<br>
+                                <strong>Aktualizováno módů:</strong> Staženo ${res.upgradedMods ? res.upgradedMods.length : 0} kompatibilních módů pro verzi ${escapeHtml(targetVer)}.<br>
+                                ${disabledCount > 0 ? `<strong style="color:#f87171;">Deaktivováno:</strong> ${disabledCount} módů bylo bezpečně zakázáno (.disabled), protože pro verzi ${escapeHtml(targetVer)} zatím nevyšly.` : ''}
                             `;
                         }
 
@@ -11976,6 +12371,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 html += res.upgradedMods.map(m => `
                                     <div class="result-mod-tag" style="display:flex; align-items:center; gap:6px; background:#132a1e; color:#86efac;">
                                         <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> ${escapeHtml(m.newFile || m.oldFile)} (v${escapeHtml(m.version || 'nová')})
+                                    </div>
+                                `).join('');
+                            }
+                            if (res.upgradedPacks && res.upgradedPacks.length > 0) {
+                                html += `<div style="display:flex; align-items:center; gap:6px; font-weight:700; color:#93c5fd; margin-top:10px;"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Resource packy a shadery (${res.upgradedPacks.length}):</div>`;
+                                html += res.upgradedPacks.map(p => `
+                                    <div class="result-mod-tag" style="display:flex; align-items:center; gap:6px; background:#111d2f; color:#93c5fd;">
+                                        <span>${escapeHtml(p.name || p.newFile || p.oldFile)} (${escapeHtml(p.version || 'přeneseno')})</span>
                                     </div>
                                 `).join('');
                             }
@@ -12139,14 +12542,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const upgradeBanner = document.getElementById('profileQuickUpgradeBanner');
         const v = String(profile.version || '').trim().toLowerCase();
-        const canUpgrade = v && !v.includes('26.3') && !v.includes('26.4') && v !== 'latest';
+        const canUpgrade = v && !v.startsWith('26.4') && v !== 'latest';
         if (upgradeBanner) {
             if (canUpgrade) {
                 upgradeBanner.style.display = 'flex';
                 const bannerTitle = document.getElementById('profileUpgradeBannerTitle');
                 const bannerDesc = document.getElementById('profileUpgradeBannerDesc');
-                if (bannerTitle) bannerTitle.textContent = `Dostupný upgrade (Verze ${profile.version || 'starší'})`;
-                if (bannerDesc) bannerDesc.textContent = `Tento profil běží na starší verzi Minecraftu. Můžeš ho jedním kliknutím upgradovat na novější doporučenou verzi a stáhnout kompatibilní módy.`;
+                if (bannerTitle) bannerTitle.textContent = `Dostupný upgrade na 26.4 (z ${profile.version || 'starší'})`;
+                if (bannerDesc) bannerDesc.textContent = `Převede nastavení, sdílené světy, resource packy i shadery a rovnou ukáže kompatibilitu módů pro 26.4.`;
             } else {
                 upgradeBanner.style.display = 'none';
             }

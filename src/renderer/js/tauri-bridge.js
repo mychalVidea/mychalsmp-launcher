@@ -95,6 +95,9 @@
         offset: offset ?? 0,
         limit: limit ?? 20
       });
+      if (res && typeof res.error === 'string' && res.error) {
+        throw new Error(res.error);
+      }
       return (res && Array.isArray(res.hits)) ? res.hits : res;
     },
     downloadModOrPack: (options) => invoke('download_mod_or_pack', { options }),
@@ -110,8 +113,10 @@
     discoverInstalledProfiles: () => invoke('discover_installed_profiles'),
     importProfileDialog: () => invoke('import_profile_dialog'),
     confirmImportProfile: (data) => invoke('confirm_import_profile', { data }),
-    upgradeProfile: (sourceProfileId, targetVersion) =>
-      invoke('upgrade_profile', { sourceProfileId, targetVersion }),
+    previewProfileUpgrade: (sourceProfileId, targetVersion, options) =>
+      invoke('preview_profile_upgrade', { sourceProfileId, targetVersion, options: options ?? null }),
+    upgradeProfile: (sourceProfileId, targetVersion, options) =>
+      invoke('upgrade_profile', { sourceProfileId, targetVersion, options: options ?? null }),
     openProfileFolder: (profileId, subfolder) =>
       invoke('open_profile_folder', { profileId: profileId ?? null, subfolder: subfolder ?? null }),
     updateProfileSettings: (profileId, updates) => invoke('update_profile_settings', { profileId, updates }),
@@ -121,6 +126,7 @@
     generateProfileSeed: (profileId) => invoke('generate_profile_seed', { profileId }),
     importProfileSeed: (profileId, seedString) => invoke('import_profile_seed', { profileId, seedString }),
     onProfileSeedProgress: (callback) => on('profile-seed-progress', callback),
+    onImportProgress: (callback) => on('import-progress', callback),
     onUpgradeProgress: (callback) => on('upgrade-progress', callback),
 
     // Profile & Performance Optimization

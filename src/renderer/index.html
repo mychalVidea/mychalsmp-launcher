@@ -2652,8 +2652,7 @@
                                 <circle cx="12" cy="12" r="10"></circle>
                                 <polyline points="12 6 12 12 16 14"></polyline>
                             </svg>
-                            <span>Pro verzi 26.4 lze zatím založit pouze čistý profil; spuštění i podpora Modrinthu
-                                budou doplněny po vydání.</span>
+                            <span>Tento profil je momentálně označen jako Coming Soon; zavaděč je uzamčen.</span>
                         </div>
                     </div>
                 </div>
@@ -2769,6 +2768,7 @@
                         <div class="form-group">
                             <label>Verze Minecraftu</label>
                             <select class="text-input select-input" id="importVersionSelect">
+                                <option value="26.4">Minecraft 26.4</option>
                                 <option value="26.3">Minecraft 26.3</option>
                                 <option value="26.2">Minecraft 26.2</option>
                                 <option value="26.1.2">Minecraft 26.1.2</option>
@@ -2785,7 +2785,7 @@
                             </select>
                         </div>
                     </div>
-                    <div class="scanned-stats-pills" id="scannedStatsPills"></div>
+                    <div class="transfer-stage-mount" id="importTransferStage"></div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -2844,33 +2844,35 @@
                 <div class="upgrade-checkboxes">
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradeOptions" checked>
-                        <span>Zachovat herní nastavení</span>
+                        <span>Zachovat herní nastavení (options.txt, screenshoty, světy sdílené)</span>
                     </label>
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradeConfig" checked>
-                        <span>Zachovat konfigurace módů</span>
+                        <span>Zachovat konfigurace módů a datapacky</span>
                     </label>
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradePacks" checked>
-                        <span>Zachovat resource packy a shadery</span>
+                        <span>Přesunout a aktualizovat resource packy i shadery</span>
                     </label>
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradeMods" checked>
-                        <span>Vyhledat novější verze módů na Modrinthu</span>
+                        <span>Vyhledat a aktualizovat kompatibilní módy na Modrinthu</span>
                     </label>
                 </div>
 
-                <!-- Live Upgrade Progress Status -->
-                <div class="upgrade-progress-area" id="upgradeProgressArea" style="display: none;">
-                    <div class="upgrade-spinner-row">
-                        <span class="upgrade-spinner">
-                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-spin" viewBox="0 0 24 24">
-                                <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle>
-                            </svg>
-                        </span>
-                        <span class="upgrade-status-text" id="upgradeStatusText">Probíhá aktualizace...</span>
+                <!-- Upgrade Compatibility Preview: Blocked on top, Move/Update collapsed below -->
+                <div class="upgrade-preview-panel" id="upgradePreviewArea" style="display: none;">
+                    <div class="upgrade-preview-loading" id="upgradePreviewLoading" style="display: none;">
+                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24">
+                            <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle>
+                        </svg>
+                        <span>Kontroluji kompatibilitu módů, resource packů a shaderů...</span>
                     </div>
+                    <div id="upgradePreviewContent"></div>
                 </div>
+
+                <!-- Shared Animated Transfer Visualization Stage (Preview & Live Progress) -->
+                <div class="transfer-stage-mount" id="upgradeTransferStage"></div>
             </div>
             <div class="modal-footer">
                 <button class="mc-btn mc-btn-secondary" id="btnCancelUpgrade">Zrušit</button>
