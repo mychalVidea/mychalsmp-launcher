@@ -289,7 +289,6 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "fabric-api", slug: "fabric-api", name: "Fabric API", file_prefix: "fabric-api" },
     OptimizationModDef { id: "sodium", slug: "sodium", name: "Sodium", file_prefix: "sodium" },
     OptimizationModDef { id: "lithium", slug: "lithium", name: "Lithium", file_prefix: "lithium" },
-    OptimizationModDef { id: "iris", slug: "iris", name: "Iris Shaders", file_prefix: "iris" },
     OptimizationModDef { id: "ferritecore", slug: "ferrite-core", name: "FerriteCore", file_prefix: "ferritecore" },
     OptimizationModDef { id: "entityculling", slug: "entityculling", name: "EntityCulling", file_prefix: "entityculling" },
     OptimizationModDef { id: "immediatelyfast", slug: "immediatelyfast", name: "ImmediatelyFast", file_prefix: "immediatelyfast" },
@@ -621,14 +620,34 @@ pub async fn find_best_modrinth_version(
             .unwrap_or(true)
     };
 
+    let matches_version = |v: &Value, cand: &str| -> bool {
+        matches_loader(v)
+            && v.get("game_versions")
+                .and_then(|gv| gv.as_array())
+                .map(|arr| arr.iter().any(|x| x.as_str() == Some(cand)))
+                .unwrap_or(false)
+    };
+
     for cand in &candidates {
         if let Some(found) = versions.iter().find(|v| {
-            matches_loader(v)
-                && v.get("game_versions")
-                    .and_then(|gv| gv.as_array())
-                    .map(|arr| arr.iter().any(|x| x.as_str() == Some(cand.as_str())))
+            matches_version(v, cand)
+                && v.get("version_type")
+                    .and_then(|t| t.as_str())
+                    .map(|t| t.eq_ignore_ascii_case("release"))
+                    .unwrap_or(true)
+        }) {
+            return Ok(found.clone());
+        }
+        if let Some(found) = versions.iter().find(|v| {
+            matches_version(v, cand)
+                && v.get("version_type")
+                    .and_then(|t| t.as_str())
+                    .map(|t| t.eq_ignore_ascii_case("beta"))
                     .unwrap_or(false)
         }) {
+            return Ok(found.clone());
+        }
+        if let Some(found) = versions.iter().find(|v| matches_version(v, cand)) {
             return Ok(found.clone());
         }
     }
@@ -643,6 +662,58 @@ pub async fn find_best_modrinth_version(
         "Mód '{}' zatím nemá vydanou kompatibilní verzi pro Minecraft {}.",
         project_id_or_slug, mc_version
     ))
+}
+
+async fn fetch_modrinth_version_by_id(
+    version_id: &str,
+    mc_version: &str,
+    loader: &str,
+    project_type: &str,
+) -> Option<Value> {
+    let clean_id = version_id.trim();
+    if clean_id.is_empty() {
+        return None;
+    }
+    let client = modrinth_client();
+    let url = format!(
+        "https://api.modrinth.com/v2/version/{}",
+        urlencoding::encode(clean_id)
+    );
+    let resp = client.get(&url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let ver: Value = resp.json().await.ok()?;
+    if project_type == "mod" && !loader.is_empty() && loader != "vanilla" {
+        let loader_ok = ver
+            .get("loaders")
+            .and_then(|l| l.as_array())
+            .map(|arr| {
+                arr.iter().any(|x| {
+                    let s = x.as_str().unwrap_or("");
+                    s.eq_ignore_ascii_case(loader) || (loader == "fabric" && s == "quilt")
+                })
+            })
+            .unwrap_or(true);
+        if !loader_ok {
+            return None;
+        }
+    }
+    let candidates = get_version_candidates(mc_version);
+    let gv_ok = ver
+        .get("game_versions")
+        .and_then(|gv| gv.as_array())
+        .map(|arr| {
+            candidates
+                .iter()
+                .any(|cand| arr.iter().any(|x| x.as_str() == Some(cand.as_str())))
+        })
+        .unwrap_or(false);
+    if gv_ok {
+        Some(ver)
+    } else {
+        None
+    }
 }
 
 pub async fn download_file_with_progress(
@@ -925,22 +996,24 @@ pub async fn download_mod_or_pack_with_deps(
 
     let mut installed_deps: Vec<String> = Vec::new();
     if project_type == "mod" {
-        let _ = resolve_profile_mod_collisions(profile_id);
-
-        // Resolve required dependencies up to 2 levels deep and record them into .modrinth-registry.json
+        // Resolve required dependencies up to 2 levels deep (honoring pinned version_id e.g. Iris -> Sodium)
         let mut visited_projects: std::collections::HashSet<String> = std::collections::HashSet::new();
         visited_projects.insert(project_id.to_string());
         if let Some(slug_s) = mod_options.get("slug").and_then(|v| v.as_str()) {
             visited_projects.insert(slug_s.to_string());
         }
 
-        let mut dep_queue: std::collections::VecDeque<(String, u8)> = std::collections::VecDeque::new();
+        let mut dep_queue: std::collections::VecDeque<(String, Option<String>, u8)> = std::collections::VecDeque::new();
         if let Some(deps) = ver_info.get("dependencies").and_then(|v| v.as_array()) {
             for dep in deps {
                 if dep.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
                     if let Some(dp) = dep.get("project_id").and_then(|v| v.as_str()) {
                         if visited_projects.insert(dp.to_string()) {
-                            dep_queue.push_back((dp.to_string(), 1));
+                            let dep_vid = dep
+                                .get("version_id")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            dep_queue.push_back((dp.to_string(), dep_vid, 1));
                         }
                     }
                 }
@@ -949,65 +1022,126 @@ pub async fn download_mod_or_pack_with_deps(
 
         let mut reg_changed = false;
         let max_deps = 16usize;
-        while let Some((dep_proj_id, depth)) = dep_queue.pop_front() {
+        while let Some((dep_proj_id, dep_ver_id_opt, depth)) = dep_queue.pop_front() {
             if installed_deps.len() >= max_deps {
                 break;
             }
-            let already_registered = reg
+
+            let dep_ver_opt = if let Some(ref pinned_vid) = dep_ver_id_opt {
+                match fetch_modrinth_version_by_id(pinned_vid, &mc_version, &loader, "mod").await {
+                    Some(v) => Some(v),
+                    None => find_best_modrinth_version(&dep_proj_id, &mc_version, &loader, "mod").await.ok(),
+                }
+            } else {
+                find_best_modrinth_version(&dep_proj_id, &mc_version, &loader, "mod").await.ok()
+            };
+
+            let Some(dep_ver) = dep_ver_opt else {
+                continue;
+            };
+
+            let resolved_dep_ver_id = dep_ver.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let existing_entries: Vec<(String, String)> = reg
                 .as_object()
                 .map(|m| {
-                    m.values().any(|entry| {
-                        entry.get("projectId").and_then(|v| v.as_str()) == Some(dep_proj_id.as_str())
-                    })
+                    m.iter()
+                        .filter(|(_, entry)| {
+                            entry.get("projectId").and_then(|v| v.as_str()) == Some(dep_proj_id.as_str())
+                        })
+                        .map(|(fname, entry)| {
+                            let vid = entry.get("versionId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            (fname.clone(), vid)
+                        })
+                        .collect()
                 })
-                .unwrap_or(false);
-            if already_registered {
+                .unwrap_or_default();
+
+            // Skip only if the exact matching versionId is registered and present (when pinned) or any version exists (when unpinned)
+            let already_matches = existing_entries.iter().any(|(fname, vid)| {
+                let exists_on_disk = target_dir.join(fname).exists();
+                if !exists_on_disk {
+                    return false;
+                }
+                if dep_ver_id_opt.is_some() && !resolved_dep_ver_id.is_empty() {
+                    vid == resolved_dep_ver_id
+                } else {
+                    true
+                }
+            });
+            if already_matches {
                 continue;
             }
 
-            if let Ok(dep_ver) =
-                find_best_modrinth_version(&dep_proj_id, &mc_version, &loader, "mod").await
-            {
-                if let Some(dep_files) = dep_ver.get("files").and_then(|v| v.as_array()) {
-                    if let Some(dep_file) = dep_files
-                        .iter()
-                        .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
-                        .or_else(|| dep_files.first())
-                    {
-                        if let (Some(u), Some(fnm)) = (
-                            dep_file.get("url").and_then(|v| v.as_str()),
-                            dep_file.get("filename").and_then(|v| v.as_str()),
-                        ) {
-                            let dep_dest = target_dir.join(fnm);
-                            let dep_sha = dep_file.pointer("/hashes/sha1").and_then(|v| v.as_str());
-                            let ok = if dep_dest.exists() {
-                                true
-                            } else {
-                                download_file_with_progress(u, &dep_dest, dep_sha).await.is_ok()
-                            };
-                            if ok {
-                                reg[fnm] = json!({
-                                    "projectId": dep_proj_id,
-                                    "slug": dep_proj_id,
-                                    "versionId": dep_ver.get("id").cloned().unwrap_or(Value::Null),
-                                    "versionNumber": dep_ver.get("version_number").cloned().unwrap_or(Value::Null),
-                                    "name": fnm.trim_end_matches(".jar"),
-                                    "author": "Modrinth",
-                                    "projectType": "mod",
-                                    "isDependency": true,
-                                    "installedAt": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
-                                });
-                                reg_changed = true;
-                                installed_deps.push(fnm.to_string());
+            if let Some(dep_files) = dep_ver.get("files").and_then(|v| v.as_array()) {
+                if let Some(dep_file) = dep_files
+                    .iter()
+                    .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+                    .or_else(|| dep_files.first())
+                {
+                    if let (Some(u), Some(fnm)) = (
+                        dep_file.get("url").and_then(|v| v.as_str()),
+                        dep_file.get("filename").and_then(|v| v.as_str()),
+                    ) {
+                        let dep_dest = target_dir.join(fnm);
+                        let dep_sha = dep_file.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                        let ok = if dep_dest.exists() {
+                            true
+                        } else {
+                            download_file_with_progress(u, &dep_dest, dep_sha).await.is_ok()
+                        };
+                        if ok {
+                            // Remove stale/mismatched previous JARs for this dependency project
+                            for (old_fname, _) in &existing_entries {
+                                if old_fname != fnm {
+                                    let _ = resilient_remove_file(&target_dir.join(old_fname));
+                                    if let Some(obj) = reg.as_object_mut() {
+                                        obj.remove(old_fname);
+                                    }
+                                }
+                            }
+                            let (new_mod_id, _, _, _, _) = parse_jar_metadata(&dep_dest, fnm);
+                            if !new_mod_id.is_empty() {
+                                if let Ok(dir_entries) = fs::read_dir(&target_dir) {
+                                    for de in dir_entries.flatten() {
+                                        let dfname = de.file_name().to_string_lossy().to_string();
+                                        if dfname != fnm && dfname.to_lowercase().ends_with(".jar") {
+                                            let (other_mid, _, _, _, _) = parse_jar_metadata(&de.path(), &dfname);
+                                            if other_mid.eq_ignore_ascii_case(&new_mod_id) {
+                                                let _ = resilient_remove_file(&de.path());
+                                                if let Some(obj) = reg.as_object_mut() {
+                                                    obj.remove(&dfname);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
-                                if depth < 2 {
-                                    if let Some(sub_deps) = dep_ver.get("dependencies").and_then(|v| v.as_array()) {
-                                        for sub in sub_deps {
-                                            if sub.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
-                                                if let Some(sp) = sub.get("project_id").and_then(|v| v.as_str()) {
-                                                    if visited_projects.insert(sp.to_string()) {
-                                                        dep_queue.push_back((sp.to_string(), depth + 1));
-                                                    }
+                            reg[fnm] = json!({
+                                "projectId": dep_proj_id,
+                                "slug": dep_proj_id,
+                                "versionId": dep_ver.get("id").cloned().unwrap_or(Value::Null),
+                                "versionNumber": dep_ver.get("version_number").cloned().unwrap_or(Value::Null),
+                                "name": fnm.trim_end_matches(".jar"),
+                                "author": "Modrinth",
+                                "projectType": "mod",
+                                "isDependency": true,
+                                "installedAt": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+                            });
+                            reg_changed = true;
+                            installed_deps.push(fnm.to_string());
+
+                            if depth < 2 {
+                                if let Some(sub_deps) = dep_ver.get("dependencies").and_then(|v| v.as_array()) {
+                                    for sub in sub_deps {
+                                        if sub.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
+                                            if let Some(sp) = sub.get("project_id").and_then(|v| v.as_str()) {
+                                                if visited_projects.insert(sp.to_string()) {
+                                                    let sub_vid = sub
+                                                        .get("version_id")
+                                                        .and_then(|v| v.as_str())
+                                                        .map(str::to_string);
+                                                    dep_queue.push_back((sp.to_string(), sub_vid, depth + 1));
                                                 }
                                             }
                                         }
@@ -1022,6 +1156,7 @@ pub async fn download_mod_or_pack_with_deps(
         if reg_changed {
             write_dir_registry(&target_dir, &reg);
         }
+        let _ = resolve_profile_mod_collisions(profile_id);
     }
 
     let _ = app.emit(
@@ -2266,11 +2401,15 @@ pub fn check_is_profile_optimized(profile_id: Option<&str>) -> Value {
 
     let has_sodium = existing_files.iter().any(|f| f.ends_with(".jar") && f.contains("sodium"));
     let has_lithium = existing_files.iter().any(|f| f.ends_with(".jar") && f.contains("lithium"));
+    let has_voicechat = existing_files
+        .iter()
+        .any(|f| (f.ends_with(".jar") || f.ends_with(".jar.disabled")) && f.contains("voicechat"));
 
     json!({
         "optimized": installed >= 5 || (has_sodium && has_lithium),
         "hasSodium": has_sodium,
         "hasLithium": has_lithium,
+        "hasVoicechat": has_voicechat,
         "installedCount": installed,
         "totalCount": OPTIMIZATION_PACK_MODS.len(),
         "missing": missing
@@ -2301,6 +2440,8 @@ pub async fn install_optimization_pack_for_profile(
 
     let total = OPTIMIZATION_PACK_MODS.len();
     let mut installed = 0usize;
+    let mut reg = read_dir_registry(&mods_dir);
+    let mut reg_changed = false;
 
     for (idx, def) in OPTIMIZATION_PACK_MODS.iter().enumerate() {
         let is_enabled = if def.id == "fabric-api" {
@@ -2348,25 +2489,41 @@ pub async fn install_optimization_pack_for_profile(
         }
 
         if let Ok(ver_info) = find_best_modrinth_version(def.slug, mc_ver, "fabric", "mod").await {
-            if let Some(primary) = ver_info
-                .get("files")
-                .and_then(|v| v.as_array())
-                .and_then(|arr| arr.first())
-            {
-                if let (Some(url), Some(fname)) = (
-                    primary.get("url").and_then(|v| v.as_str()),
-                    primary.get("filename").and_then(|v| v.as_str()),
-                ) {
-                    let sha = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
-                    if download_file_with_progress(url, &mods_dir.join(fname), sha)
-                        .await
-                        .is_ok()
-                    {
-                        installed += 1;
+            if let Some(files) = ver_info.get("files").and_then(|v| v.as_array()) {
+                if let Some(primary) = files
+                    .iter()
+                    .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+                    .or_else(|| files.first())
+                {
+                    if let (Some(url), Some(fname)) = (
+                        primary.get("url").and_then(|v| v.as_str()),
+                        primary.get("filename").and_then(|v| v.as_str()),
+                    ) {
+                        let sha = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                        if download_file_with_progress(url, &mods_dir.join(fname), sha)
+                            .await
+                            .is_ok()
+                        {
+                            installed += 1;
+                            reg[fname] = json!({
+                                "projectId": ver_info.get("project_id").cloned().unwrap_or_else(|| json!(def.slug)),
+                                "slug": def.slug,
+                                "versionId": ver_info.get("id").cloned().unwrap_or(Value::Null),
+                                "versionNumber": ver_info.get("version_number").cloned().unwrap_or(Value::Null),
+                                "name": def.name,
+                                "author": "Modrinth",
+                                "projectType": "mod",
+                                "installedAt": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+                            });
+                            reg_changed = true;
+                        }
                     }
                 }
             }
         }
+    }
+    if reg_changed {
+        write_dir_registry(&mods_dir, &reg);
     }
 
     ensure_default_options_and_servers(&prof_dir);

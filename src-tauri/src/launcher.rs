@@ -4026,6 +4026,9 @@ pub async fn spawn_game_process<R: Runtime>(
     IS_CANCELLED.store(false, Ordering::SeqCst);
     reset_termination_intent();
 
+    // Ensure options.txt (VSync off, GUI scale 3, maxFps 260) and default servers.dat exist for every profile
+    crate::mods::ensure_default_options_and_servers(&game_instance_dir);
+
     // Runtime core JAR injection via -Dfabric.addMods (keeps smpclient.jar out of profile mods/)
     let mut transient_core_jar: Option<PathBuf> = None;
     if loader_type.eq_ignore_ascii_case("fabric") || loader_type.eq_ignore_ascii_case("quilt") {

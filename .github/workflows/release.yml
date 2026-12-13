@@ -114,6 +114,17 @@ jobs:
             }
           "
 
+      - name: Verify SMPCLIENT_BRAND_SECRET Is Configured
+        if: "${{ startsWith(github.ref, 'refs/tags/v') }}"
+        shell: bash
+        env:
+          SMPCLIENT_BRAND_SECRET: ${{ secrets.SMPCLIENT_BRAND_SECRET }}
+        run: |
+          if [ -z "${SMPCLIENT_BRAND_SECRET:-}" ]; then
+            echo "::error::Missing GitHub Actions Secret SMPCLIENT_BRAND_SECRET — refusing to build untrusted release binary!"
+            exit 1
+          fi
+
       - name: Build Tauri Application (Linux binary for .tar.gz)
         if: matrix.os == 'linux'
         env:

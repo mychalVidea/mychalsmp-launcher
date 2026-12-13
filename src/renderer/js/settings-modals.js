@@ -750,17 +750,39 @@
         });
     });
 
+    function applyNewProfileRamSelection(ramGb) {
+        if (!newProfileRamSlider) return;
+        const minRam = parseInt(newProfileRamSlider.min || '2', 10) || 2;
+        const maxRam = parseInt(newProfileRamSlider.max || '16', 10) || 16;
+        const clamped = Math.max(minRam, Math.min(maxRam, Math.round(Number(ramGb) || 4)));
+        if (newProfileRamSliderController) {
+            newProfileRamSliderController.setValue(clamped, true);
+        } else if (newProfileRamValueBadge) {
+            newProfileRamSlider.value = clamped;
+            updateSliderVisuals(newProfileRamSlider, newProfileRamValueBadge);
+        }
+    }
+
     function openCreateProfileModal() {
         if (!modalCreateProfile) return;
         const count = currentConfig.profiles?.length ? currentConfig.profiles.length + 1 : 1;
         if (newProfileNameInput) {
             newProfileNameInput.value = `Nový profil ${count}`;
         }
-        if (newProfileRamSliderController) {
-            newProfileRamSliderController.setValue(4, true);
-        } else if (newProfileRamSlider && newProfileRamValueBadge) {
-            newProfileRamSlider.value = 4;
-            updateSliderVisuals(newProfileRamSlider, newProfileRamValueBadge);
+        const initialRecRam = Number(window._lastRecommendedRamGB) || 4;
+        applyNewProfileRamSelection(initialRecRam);
+        if (!window._lastRecommendedRamGB && window.api && typeof window.api.getSystemInfo === 'function') {
+            window.api.getSystemInfo().then((sysInfo) => {
+                if (sysInfo && sysInfo.recommendedRamGB) {
+                    window._lastRecommendedRamGB = sysInfo.recommendedRamGB;
+                    if (newProfileRamSlider && sysInfo.maxAllowedRamGB) {
+                        newProfileRamSlider.max = sysInfo.maxAllowedRamGB;
+                    }
+                    if (modalCreateProfile.style.display === 'flex') {
+                        applyNewProfileRamSelection(sysInfo.recommendedRamGB);
+                    }
+                }
+            }).catch(() => { });
         }
         setCreateProfileVersion('26.4');
         setCreateProfileLoader('fabric');
@@ -843,6 +865,7 @@
                 loader: ldr,
                 comingSoon: isCs,
                 optimizedChosen: ldr === 'fabric' ? 'optimized' : 'vanilla',
+                defaultsApplied: ldr !== 'fabric',
                 desc: isCs
                     ? `Připravovaná verze Minecraft ${ver} — Coming Soon.`
                     : `${rawName} (${ver}${ldr !== 'vanilla' ? ' • ' + ldr : ''})`,

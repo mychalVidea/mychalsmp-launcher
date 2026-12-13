@@ -1312,6 +1312,52 @@
             }
         }
 
+        // ── Automatická instalace FPS balíčku + Simple Voice Chat při prvním spuštění Fabric profilu ──
+        if (targetProf && targetProf.loader === 'fabric' && targetProf.optimizedChosen !== 'vanilla'
+                && !targetProf.defaultsApplied && !targetProf.modpackProjectId && !isRunning) {
+            try {
+                const optStatus = await window.api.checkProfileOptimizationStatus(targetPid);
+                const wantVoicechat = currentConfig?.mods?.voicechat !== false;
+                const needsDefaults = !optStatus?.hasSodium
+                    || !optStatus?.hasLithium
+                    || (wantVoicechat && !optStatus?.hasVoicechat);
+
+                if (needsDefaults) {
+                    if (progressContainer) progressContainer.style.display = 'flex';
+                    if (globalDownloadChip) globalDownloadChip.style.display = 'inline-flex';
+                    if (progressText) progressText.textContent = 'Stahuji FPS módy a Simple Voice Chat...';
+                    if (globalDownloadText) globalDownloadText.textContent = 'Stahuji FPS módy a Voice Chat...';
+                    appendLog('[SMPCLIENT] Automaticky instaluji výchozí FPS balíček a Simple Voice Chat...');
+
+                    let unlistenOpt = null;
+                    if (typeof window.api.onOptimizationProgress === 'function') {
+                        unlistenOpt = await window.api.onOptimizationProgress((p) => {
+                            const pct = Math.max(5, Math.min(95, Number(p?.percent) || 10));
+                            if (progressBar) progressBar.style.width = `${pct}%`;
+                            if (progressPercent) progressPercent.textContent = `${pct}%`;
+                            if (progressText && p?.status) progressText.textContent = p.status;
+                            if (globalDownloadBar) globalDownloadBar.style.width = `${pct}%`;
+                            if (globalDownloadText && p?.status) globalDownloadText.textContent = `${p.status} (${pct}%)`;
+                        });
+                    }
+                    try {
+                        await window.api.applyProfileOptimization(targetPid);
+                    } finally {
+                        if (typeof unlistenOpt === 'function') {
+                            try { unlistenOpt(); } catch (_) { }
+                        }
+                    }
+                }
+
+                targetProf.defaultsApplied = true;
+                try {
+                    await window.api.saveConfig({ profiles: currentConfig.profiles });
+                } catch (_) { }
+            } catch (optErr) {
+                console.warn('[SMPCLIENT] Výchozí instalace FPS/VoiceChat selhala:', optErr);
+            }
+        }
+
         // ── Automatická kontrola a stažení aktualizací módů před spuštěním ──
         if (targetProf && targetProf.loader !== 'vanilla' && currentConfig.autoUpdateMods !== false && !isRunning) {
             try {
@@ -1530,6 +1576,7 @@
                 }
                 btnOpt.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> Optimalizuji...</span>';
                 profile.optimizedChosen = 'optimized';
+                profile.defaultsApplied = true;
                 profile.loader = 'fabric';
                 try {
                     await window.api.applyProfileOptimization(profile.id);

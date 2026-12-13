@@ -100,11 +100,11 @@ pub fn default_config() -> Value {
         "deletedDefaultProfiles": [],
         "gameDirectory": game_dir,
         "javaPath": "auto",
-        "jvmArgs": "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch",
+        "jvmArgs": "",
         "mods": {
             "sodium": true,
             "lithium": true,
-            "iris": true,
+            "iris": false,
             "ferritecore": true,
             "entityculling": true,
             "immediatelyfast": true,
@@ -186,6 +186,15 @@ pub fn merge_and_normalize_config(saved: Option<Value>) -> Value {
         base["accountType"] = base["authType"].clone();
     } else if !had_auth_type && had_account_type {
         base["authType"] = base["accountType"].clone();
+    }
+
+    // Upgrade untouched legacy G1GC default string so modern Generational ZGC activates cleanly
+    if let Some(jvm_str) = base.get("jvmArgs").and_then(|v| v.as_str()) {
+        if jvm_str.trim()
+            == "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch"
+        {
+            base["jvmArgs"] = json!("");
+        }
     }
 
     // Decrypt microsoftAccount
@@ -585,6 +594,29 @@ mod tests {
         assert!(!gen_nick.eq_ignore_ascii_case("hrac"));
         assert!(!gen_nick.eq_ignore_ascii_case("player"));
         assert_eq!(loaded_empty.get("activeProfileId"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn test_default_performance_and_iris_settings() {
+        let cfg = default_config();
+        assert_eq!(cfg.pointer("/mods/iris").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(cfg.pointer("/mods/voicechat").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(cfg.get("jvmArgs").and_then(|v| v.as_str()), Some(""));
+
+        let legacy = json!({
+            "jvmArgs": "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch"
+        });
+        let upgraded = merge_and_normalize_config(Some(legacy));
+        assert_eq!(upgraded.get("jvmArgs").and_then(|v| v.as_str()), Some(""));
+
+        let custom = json!({
+            "jvmArgs": "-XX:+UseZGC -XX:+DisableExplicitGC"
+        });
+        let preserved = merge_and_normalize_config(Some(custom));
+        assert_eq!(
+            preserved.get("jvmArgs").and_then(|v| v.as_str()),
+            Some("-XX:+UseZGC -XX:+DisableExplicitGC")
+        );
     }
 }
 
