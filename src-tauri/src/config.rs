@@ -143,6 +143,7 @@ pub fn default_config() -> Value {
             ("enableNativeWayland", json!(false)),
             ("preferSystemGlfw", json!(false)),
             ("enableZink", json!(false)),
+            ("enableMimalloc", json!(true)),
             ("customEnvVars", json!("")),
             ("winHighPriority", json!(true)),
             ("winDedicatedGpu", json!(true)),

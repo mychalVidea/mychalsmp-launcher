@@ -27,6 +27,7 @@ fn get_config() -> Value {
 #[tauri::command]
 fn save_config(cfg: Value) -> Value {
     let saved = crate::config::save_config(&cfg);
+    crate::launcher::invalidate_prewarmed_launch_cache();
     if !crate::services::is_discord_rpc_enabled(&saved) {
         crate::services::clear_discord_activity();
     } else if !crate::launcher::is_game_running() {
@@ -156,145 +157,185 @@ async fn launch_game(
     let server_clone = server_ip.clone();
 
     tokio::spawn(async move {
-        let app_prog = app_clone.clone();
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 5, "text": "Hledání běhového prostředí Java..." }),
-        );
-        let java_path = match crate::launcher::ensure_java_for_version(
-            &cfg,
-            &base_dir,
-            &mc_ver_owned,
-            move |pct, text| {
-                let _ = app_prog.emit("launch-progress", json!({ "percent": pct, "text": text }));
-            },
-        )
-        .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = app_clone.emit(
-                    "launch-crash",
-                    json!({
-                        "hasCrash": true,
-                        "title": "Chyba běhového prostředí Java",
-                        "message": format!("Nepodařilo se připravit Javu: {}", e)
-                    }),
-                );
-                return;
-            }
-        };
-
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 15, "text": "Příprava herního manifestu..." }),
-        );
         let loader_type = profile
             .get("loader")
             .and_then(|v| v.as_str())
             .unwrap_or("fabric");
-        let manifest_res = if loader_type.eq_ignore_ascii_case("vanilla") {
-            crate::launcher::fetch_or_cache_mojang_manifest(&base_dir, &mc_ver_owned).await
-        } else {
-            crate::launcher::ensure_fabric_profile(&base_dir, &mc_ver_owned).await
-        };
-        let manifest = match manifest_res {
-            Ok(m) => m,
-            Err(e) => {
-                let _ = app_clone.emit(
-                    "launch-crash",
-                    json!({
-                        "hasCrash": true,
-                        "title": "Chyba manifestu",
-                        "message": format!("Nepodařilo se načíst manifest verze: {}", e),
-                        "description": format!("Nepodařilo se načíst manifest verze: {}", e)
-                    }),
-                );
-                return;
-            }
-        };
+        let custom_java_path = cfg
+            .get("javaPath")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
 
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 25, "text": "Ověřování integrity herního klienta..." }),
-        );
-        if let Err(e) =
-            crate::launcher::ensure_vanilla_client_jar(&base_dir, &mc_ver_owned, &manifest).await
-        {
-            let _ = app_clone.emit(
-                "launch-crash",
-                json!({
-                    "hasCrash": true,
-                    "title": "Chyba herního klienta",
-                    "message": format!("Nepodařilo se ověřit Minecraft client JAR: {}", e)
-                }),
-            );
-            return;
-        }
-
-        let app_lib = app_clone.clone();
         let target_os = crate::launcher::TargetOs::current();
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 35, "text": "Ověřování knihoven..." }),
-        );
-        if let Err(e) = crate::launcher::ensure_libraries(
-            &base_dir,
-            &manifest.libraries,
-            target_os,
-            move |pct, text| {
-                let _ = app_lib.emit("launch-progress", json!({ "percent": pct, "text": text }));
-            },
-        )
-        .await
-        {
-            let _ = app_clone.emit(
-                "launch-crash",
-                json!({
-                    "hasCrash": true,
-                    "title": "Chyba knihoven",
-                    "message": format!("Nepodařilo se stáhnout knihovny: {}", e)
-                }),
-            );
-            return;
-        }
-
-        let app_nat = app_clone.clone();
-        let _ = app_nat.emit(
-            "launch-progress",
-            json!({ "percent": 45, "text": "Příprava nativních knihoven (LWJGL)..." }),
-        );
-        if let Err(e) = crate::launcher::extract_natives(&base_dir, &manifest.id, &manifest.libraries, target_os) {
-            eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", manifest.id, e);
-        }
-
-        let app_ast = app_clone.clone();
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 50, "text": "Ověřování herních assetů..." }),
-        );
-        if let Some(ref asset_ref) = manifest.asset_index {
-            if let Err(e) = crate::launcher::ensure_assets(
+        let (java_path, manifest) = {
+            let _inflight = crate::launcher::prewarm_inflight_lock().lock().await;
+            if let Some(prewarmed) = crate::launcher::get_fresh_prewarmed_launch_entry(
+                &pid_clone,
+                &mc_ver_owned,
+                loader_type,
+                &custom_java_path,
                 &base_dir,
-                asset_ref,
-                false,
-                move |pct, text| {
-                    let _ = app_ast.emit("launch-progress", json!({ "percent": pct, "text": text }));
-                },
             )
             .await
             {
                 let _ = app_clone.emit(
-                    "launch-crash",
-                    json!({
-                        "hasCrash": true,
-                        "title": "Chyba herních assetů",
-                        "message": format!("Nepodařilo se stáhnout assety: {}", e)
-                    }),
+                    "launch-progress",
+                    json!({ "percent": 60, "text": "Prostředí přednačteno — okamžité spuštění..." }),
                 );
-                return;
+                (prewarmed.java_path, prewarmed.manifest)
+            } else {
+                let app_prog = app_clone.clone();
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 5, "text": "Hledání běhového prostředí Java..." }),
+                );
+                let java_path = match crate::launcher::ensure_java_for_version(
+                    &cfg,
+                    &base_dir,
+                    &mc_ver_owned,
+                    move |pct, text| {
+                        let _ = app_prog.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                    },
+                )
+                .await
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = app_clone.emit(
+                            "launch-crash",
+                            json!({
+                                "hasCrash": true,
+                                "title": "Chyba běhového prostředí Java",
+                                "message": format!("Nepodařilo se připravit Javu: {}", e)
+                            }),
+                        );
+                        return;
+                    }
+                };
+
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 15, "text": "Příprava herního manifestu..." }),
+                );
+                let manifest_res = if loader_type.eq_ignore_ascii_case("vanilla") {
+                    crate::launcher::fetch_or_cache_mojang_manifest(&base_dir, &mc_ver_owned).await
+                } else {
+                    crate::launcher::ensure_fabric_profile(&base_dir, &mc_ver_owned).await
+                };
+                let manifest = match manifest_res {
+                    Ok(m) => m,
+                    Err(e) => {
+                        let _ = app_clone.emit(
+                            "launch-crash",
+                            json!({
+                                "hasCrash": true,
+                                "title": "Chyba manifestu",
+                                "message": format!("Nepodařilo se načíst manifest verze: {}", e),
+                                "description": format!("Nepodařilo se načíst manifest verze: {}", e)
+                            }),
+                        );
+                        return;
+                    }
+                };
+
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 25, "text": "Ověřování integrity herního klienta..." }),
+                );
+                if let Err(e) = crate::launcher::ensure_vanilla_client_jar(&base_dir, &mc_ver_owned, &manifest).await {
+                    let _ = app_clone.emit(
+                        "launch-crash",
+                        json!({
+                            "hasCrash": true,
+                            "title": "Chyba herního klienta",
+                            "message": format!("Nepodařilo se ověřit Minecraft client JAR: {}", e)
+                        }),
+                    );
+                    return;
+                }
+
+                let app_lib = app_clone.clone();
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 35, "text": "Ověřování knihoven..." }),
+                );
+                if let Err(e) = crate::launcher::ensure_libraries(
+                    &base_dir,
+                    &manifest.libraries,
+                    target_os,
+                    move |pct, text| {
+                        let _ = app_lib.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                    },
+                )
+                .await
+                {
+                    let _ = app_clone.emit(
+                        "launch-crash",
+                        json!({
+                            "hasCrash": true,
+                            "title": "Chyba knihoven",
+                            "message": format!("Nepodařilo se stáhnout knihovny: {}", e)
+                        }),
+                    );
+                    return;
+                }
+
+                let app_nat = app_clone.clone();
+                let _ = app_nat.emit(
+                    "launch-progress",
+                    json!({ "percent": 45, "text": "Příprava nativních knihoven (LWJGL)..." }),
+                );
+                if let Err(e) = crate::launcher::extract_natives(&base_dir, &manifest.id, &manifest.libraries, target_os) {
+                    eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", manifest.id, e);
+                }
+
+                let app_ast = app_clone.clone();
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 50, "text": "Ověřování herních assetů..." }),
+                );
+                if let Some(ref asset_ref) = manifest.asset_index {
+                    if let Err(e) = crate::launcher::ensure_assets(
+                        &base_dir,
+                        asset_ref,
+                        false,
+                        move |pct, text| {
+                            let _ = app_ast.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                        },
+                    )
+                    .await
+                    {
+                        let _ = app_clone.emit(
+                            "launch-crash",
+                            json!({
+                                "hasCrash": true,
+                                "title": "Chyba herních assetů",
+                                "message": format!("Nepodařilo se stáhnout assety: {}", e)
+                            }),
+                        );
+                        return;
+                    }
+                }
+
+                crate::launcher::store_prewarmed_launch_entry(
+                    crate::launcher::PrewarmedLaunchEntry {
+                        profile_id: pid_clone.clone(),
+                        mc_version: mc_ver_owned.clone(),
+                        loader_type: loader_type.to_string(),
+                        custom_java_path: custom_java_path.clone(),
+                        base_dir: base_dir.clone(),
+                        java_path: java_path.clone(),
+                        manifest: manifest.clone(),
+                        warmed_at: std::time::Instant::now(),
+                    },
+                )
+                .await;
+
+                (java_path, manifest)
             }
-        }
+        };
 
         let is_mychal_srv = server_clone
             .as_deref()
@@ -344,26 +385,53 @@ async fn launch_game(
             .unwrap_or("none");
 
         let auth_session = if auth_type.eq_ignore_ascii_case("microsoft") {
-            let prev_ms_name = cfg
-                .get("microsoftAccount")
-                .and_then(|m| m.get("name"))
+            let cached_ms = cfg.get("microsoftAccount").cloned().unwrap_or(Value::Null);
+            let prev_ms_name = cached_ms
+                .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let ms_account = match crate::auth::refresh_microsoft_session(false).await {
-                Ok(refreshed) => {
-                    let live_name = refreshed.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                    if !live_name.is_empty() && live_name != prev_ms_name {
-                        let _ = app_clone.emit(
-                            "auth-profile-updated",
-                            crate::auth::format_login_response_for_renderer(&refreshed),
-                        );
+            let cached_expires_at = cached_ms.get("expiresAt").and_then(|v| v.as_u64()).unwrap_or(0);
+            let cached_has_token = cached_ms
+                .get("accessToken")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty());
+            let token_is_fresh = cached_ms.is_object()
+                && cached_has_token
+                && cached_expires_at > crate::auth::now_ms() + 300_000;
+
+            let ms_account = if token_is_fresh {
+                // Skip blocking HTTP /minecraft/profile sync when token has >5 min left; sync silently in background.
+                let bg_app = app_clone.clone();
+                let bg_prev_name = prev_ms_name.clone();
+                tokio::spawn(async move {
+                    if let Ok(refreshed) = crate::auth::refresh_microsoft_session(false).await {
+                        let live_name = refreshed.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if !live_name.is_empty() && live_name != bg_prev_name {
+                            let _ = bg_app.emit(
+                                "auth-profile-updated",
+                                crate::auth::format_login_response_for_renderer(&refreshed),
+                            );
+                        }
                     }
-                    refreshed
-                }
-                Err(e) => {
-                    eprintln!("[LAUNCHER] Varování při obnově Microsoft session: {}", e);
-                    cfg.get("microsoftAccount").cloned().unwrap_or(Value::Null)
+                });
+                cached_ms
+            } else {
+                match crate::auth::refresh_microsoft_session(false).await {
+                    Ok(refreshed) => {
+                        let live_name = refreshed.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if !live_name.is_empty() && live_name != prev_ms_name {
+                            let _ = app_clone.emit(
+                                "auth-profile-updated",
+                                crate::auth::format_login_response_for_renderer(&refreshed),
+                            );
+                        }
+                        refreshed
+                    }
+                    Err(e) => {
+                        eprintln!("[LAUNCHER] Varování při obnově Microsoft session: {}", e);
+                        cached_ms
+                    }
                 }
             };
             if ms_account.is_object() {
@@ -573,6 +641,7 @@ fn get_installed_versions() -> Value {
 
 #[tauri::command]
 async fn preload_launch_environment(_app: AppHandle, profile_id: Option<String>) -> Value {
+    let started_at = std::time::Instant::now();
     let cfg = crate::config::load_config();
     if !crate::config::has_profiles(&cfg) {
         return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
@@ -610,11 +679,37 @@ async fn preload_launch_environment(_app: AppHandle, profile_id: Option<String>)
         return json!({ "success": false, "comingSoon": true });
     }
 
-    let _ = crate::launcher::ensure_java_for_version(&cfg, &base_dir, mc_ver, |_, _| {}).await;
-    if let Ok(manifest) = crate::launcher::ensure_fabric_profile(&base_dir, mc_ver).await {
-        let _ = crate::launcher::ensure_vanilla_client_jar(&base_dir, mc_ver, &manifest).await;
+    let loader_type = profile
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fabric");
+    let custom_java_path = cfg
+        .get("javaPath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+
+    match crate::launcher::prewarm_launch_environment_full(
+        &cfg,
+        &resolved_pid,
+        mc_ver,
+        loader_type,
+        custom_java_path,
+        &base_dir,
+    )
+    .await
+    {
+        Ok((_entry, was_cached)) => json!({
+            "success": true,
+            "cached": was_cached,
+            "warmed": true,
+            "elapsedMs": started_at.elapsed().as_millis() as u64
+        }),
+        Err(e) => json!({
+            "success": false,
+            "error": format!("{}", e)
+        }),
     }
-    json!({ "success": true })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

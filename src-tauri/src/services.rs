@@ -829,7 +829,9 @@ pub fn get_system_info() -> Value {
         "hasSystemGlfw": caps.has_system_glfw,
         "systemGlfwPath": caps.system_glfw_path,
         "systemGlfwWayland": caps.system_glfw_wayland,
-        "hasVulkan": caps.has_vulkan
+        "hasVulkan": caps.has_vulkan,
+        "hasMimalloc": caps.has_mimalloc,
+        "mimallocPath": caps.mimalloc_path
     })
 }
 
@@ -868,6 +870,8 @@ pub struct SystemCapabilities {
     pub system_glfw_path: Option<String>,
     pub system_glfw_wayland: bool,
     pub has_vulkan: bool,
+    pub has_mimalloc: bool,
+    pub mimalloc_path: Option<String>,
 }
 
 impl Default for SystemCapabilities {
@@ -895,6 +899,8 @@ impl Default for SystemCapabilities {
             system_glfw_path: None,
             system_glfw_wayland: false,
             has_vulkan: false,
+            has_mimalloc: false,
+            mimalloc_path: None,
         }
     }
 }
@@ -1316,6 +1322,28 @@ fn detect_linux_system_glfw() -> (bool, Option<String>, bool) {
 }
 
 #[cfg(target_os = "linux")]
+fn detect_linux_mimalloc_path() -> Option<String> {
+    const CANDIDATE_PATHS: &[&str] = &[
+        "/usr/lib/libmimalloc.so.2",
+        "/usr/lib/libmimalloc.so",
+        "/usr/lib64/libmimalloc.so.2",
+        "/usr/lib64/libmimalloc.so",
+        "/usr/lib/x86_64-linux-gnu/libmimalloc.so.2",
+        "/usr/lib/x86_64-linux-gnu/libmimalloc.so",
+        "/usr/lib/aarch64-linux-gnu/libmimalloc.so.2",
+        "/usr/lib/aarch64-linux-gnu/libmimalloc.so",
+        "/usr/local/lib/libmimalloc.so.2",
+        "/usr/local/lib/libmimalloc.so",
+    ];
+    for p in CANDIDATE_PATHS {
+        if std::path::Path::new(p).is_file() {
+            return Some((*p).to_string());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
 fn detect_linux_vulkan() -> bool {
     const VULKAN_LIBS: &[&str] = &[
         "/usr/lib/libvulkan.so.1",
@@ -1472,6 +1500,10 @@ pub fn detect_system_capabilities() -> SystemCapabilities {
         caps.system_glfw_wayland = glfw_wayland;
 
         caps.has_vulkan = detect_linux_vulkan();
+
+        let mimalloc_path = detect_linux_mimalloc_path();
+        caps.has_mimalloc = mimalloc_path.is_some();
+        caps.mimalloc_path = mimalloc_path;
     }
 
     #[cfg(target_os = "windows")]

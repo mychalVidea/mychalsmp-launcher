@@ -1028,6 +1028,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 available: hasDedicatedOrHybrid,
                 reasonText: 'Detekována pouze integrovaná grafika — není na co přepínat.'
             });
+            renderEnvVarSuggestions(info);
             return;
         }
 
@@ -1092,6 +1093,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             available: hasVulkan && !isVulkanActive && !hasNvidiaProprietary,
             reasonText: zinkReason
         });
+
+        const hasMimalloc = !!info?.hasMimalloc;
+        setPerfCardState('cardMimalloc', 'checkMimalloc', 'reasonMimalloc', {
+            available: hasMimalloc,
+            reasonText: 'Knihovna libmimalloc.so nebyla nalezena (nainstalujte balíček mimalloc).',
+            readyText: info?.mimallocPath ? `Alokátor: ${info.mimallocPath}` : ''
+        });
+
+        renderEnvVarSuggestions(info);
 
         // Conditional NVIDIA OpenGL subsection
         const nvidiaSection = document.getElementById('nvidiaOpenGlSection');
@@ -1251,6 +1261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 cachedSystemInfo = sysInfo || null;
                 renderHardwareCapabilityBar(cachedSystemInfo);
+                renderEnvVarSuggestions(cachedSystemInfo);
 
                 // Auto-Detekce dedikované / hybridní grafiky (Windows i Linux)
                 const gpuNameText = document.getElementById('gpuNameText');
@@ -1387,6 +1398,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const checkZink = document.getElementById('checkZink');
             if (checkZink) checkZink.checked = !!currentConfig.enableZink;
 
+            const checkMimalloc = document.getElementById('checkMimalloc');
+            if (checkMimalloc) checkMimalloc.checked = currentConfig.enableMimalloc !== false;
+
             const checkDisableVsync = document.getElementById('checkDisableVsync');
             if (checkDisableVsync) checkDisableVsync.checked = !!currentConfig.disableVsync;
 
@@ -1424,7 +1438,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             const jvmArgsInput = document.getElementById('jvmArgsInput');
-            if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+ZGenerational\s*/g, '').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
+            if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
 
             const customEnvVarsInput = document.getElementById('customEnvVarsInput');
             if (customEnvVarsInput) {
@@ -1440,6 +1454,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     customEnvVarsInput.value = '';
                 }
             }
+            renderEnvVarSuggestions(cachedSystemInfo);
 
             // Vyřešíme aktivní nebo naposledy hraný profil hned při načtení
             currentConfig.activeProfileId = resolveLaunchProfileId();
@@ -3122,6 +3137,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const updateModal = document.getElementById('updateModal');
+    const updateModalCard = updateModal ? updateModal.querySelector('.update-modal-card') : null;
     const updateProgressContainer = document.getElementById('updateProgressContainer');
     const updateProgressBar = document.getElementById('updateProgressBar');
     const updateProgressText = document.getElementById('updateProgressText');
@@ -3130,45 +3146,81 @@ document.addEventListener('DOMContentLoaded', async () => {
     const updateCountdownSec = document.getElementById('updateCountdownSec');
     const updateModalFoot = document.getElementById('updateModalFoot');
     let isUpdatingCurrently = false;
+    let visualUpdatePct = 0;
+    let targetUpdatePct = 0;
+    let updateLiquidRaf = null;
+
+    function applyLiquidVisualPct(pct) {
+        if (!updateProgressContainer) return;
+        const clamped = Math.max(0, Math.min(100, pct));
+        updateProgressContainer.style.setProperty('--update-fill', `${clamped.toFixed(2)}%`);
+        const glowAlpha = (0.42 + (clamped / 100) * 0.56).toFixed(3);
+        updateProgressContainer.style.setProperty('--update-glow-alpha', glowAlpha);
+        if (updateProgressBar) updateProgressBar.style.width = `${clamped.toFixed(1)}%`;
+    }
+
+    function stepLiquidUpdateAnimation() {
+        updateLiquidRaf = null;
+        const diff = targetUpdatePct - visualUpdatePct;
+        if (Math.abs(diff) < 0.15) {
+            visualUpdatePct = targetUpdatePct;
+            applyLiquidVisualPct(visualUpdatePct);
+            return;
+        }
+        visualUpdatePct += diff * 0.18;
+        applyLiquidVisualPct(visualUpdatePct);
+        updateLiquidRaf = requestAnimationFrame(stepLiquidUpdateAnimation);
+    }
+
+    function setAppleUpdateStageState(pct, headline, meta, immediate = false) {
+        targetUpdatePct = Math.max(0, Math.min(100, Number(pct) || 0));
+        if (updateProgressText && headline) {
+            updateProgressText.textContent = headline;
+        }
+        if (updateProgressSize && meta !== undefined) {
+            updateProgressSize.textContent = meta;
+        }
+        if (immediate) {
+            if (updateLiquidRaf) {
+                cancelAnimationFrame(updateLiquidRaf);
+                updateLiquidRaf = null;
+            }
+            visualUpdatePct = targetUpdatePct;
+            applyLiquidVisualPct(visualUpdatePct);
+        } else if (!updateLiquidRaf) {
+            updateLiquidRaf = requestAnimationFrame(stepLiquidUpdateAnimation);
+        }
+    }
 
     // Příjem průběžných dat o stahování a instalaci aktualizace
     if (window.api && window.api.onUpdateProgress) {
         window.api.onUpdateProgress((data) => {
             if (!updateProgressContainer) return;
-            updateProgressContainer.style.display = 'block';
+            updateProgressContainer.style.display = 'flex';
+            if (updateModalCard) updateModalCard.classList.add('is-updating-stage');
 
             if (data.status === 'downloading') {
                 const rawPct = data.percent || 0;
                 const pct = calculatePerceptualProgress(rawPct);
-                if (updateProgressBar) updateProgressBar.style.width = `${pct}%`;
-                if (updateProgressText) {
-                    const stepLabel = data.isDiff ? 'Stahuji bleskový balíček změn...' : (data.step || 'Stahuji aktualizaci...');
-                    updateProgressText.textContent = `${stepLabel} ${pct} %`;
-                }
-                if (updateProgressSize && data.total) {
+                const headline = data.isDiff ? 'Stahuji rychlý balíček' : 'Stahuji aktualizaci';
+                let sizeMeta = `${pct} %`;
+                if (data.total) {
                     if (data.total < 1048576) {
                         const curKb = Math.round(data.current / 1024);
                         const totKb = Math.round(data.total / 1024);
-                        updateProgressSize.textContent = `${curKb} KB / ${totKb} KB`;
+                        sizeMeta = `${pct} %  •  ${curKb} KB / ${totKb} KB`;
                     } else {
                         const curMb = (data.current / 1048576).toFixed(1);
                         const totMb = (data.total / 1048576).toFixed(1);
-                        updateProgressSize.textContent = `${curMb} MB / ${totMb} MB`;
+                        sizeMeta = `${pct} %  •  ${curMb} MB / ${totMb} MB`;
                     }
                 }
+                setAppleUpdateStageState(pct, headline, sizeMeta);
             } else if (data.status === 'extracting') {
-                const pct = Math.max(90, calculatePerceptualProgress(data.percent || 90));
-                if (updateProgressBar) updateProgressBar.style.width = `${pct}%`;
-                if (updateProgressText) {
-                    updateProgressText.textContent = data.step || 'Aplikuji aktualizaci do launcheru...';
-                }
-                if (updateProgressSize) updateProgressSize.textContent = 'Instalace';
+                const pct = Math.max(92, calculatePerceptualProgress(data.percent || 94));
+                setAppleUpdateStageState(pct, 'Instaluji aktualizaci', `${pct} %  •  Rozbalování`);
             } else if (data.status === 'installing') {
-                if (updateProgressBar) updateProgressBar.style.width = '100%';
-                if (updateProgressText) {
-                    updateProgressText.textContent = data.step || 'Aktualizace byla úspěšně připravena!';
-                }
-                if (updateProgressSize) updateProgressSize.textContent = '100 %';
+                setAppleUpdateStageState(100, 'Aktualizace připravena', '100 %');
             }
         });
     }
@@ -3211,8 +3263,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (iconWrap) {
             iconWrap.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--blue" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>`;
         }
+        if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
         if (updateProgressContainer) updateProgressContainer.style.display = 'none';
-        if (updateProgressBar) updateProgressBar.style.width = '0%';
+        setAppleUpdateStageState(0, 'Připravuji aktualizaci', '0 %', true);
         if (updateCountdownContainer) updateCountdownContainer.style.display = 'none';
         if (updateModalFoot) updateModalFoot.style.display = 'flex';
 
@@ -3227,6 +3280,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function closeUpdateModal() {
         if (isUpdatingCurrently) return;
+        if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
         const modal = document.getElementById('updateModal');
         if (modal) modal.style.display = 'none';
     }
@@ -3381,11 +3435,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (notesBox) notesBox.style.display = 'none';
             if (updateModalFoot) updateModalFoot.style.display = 'none';
 
+            if (updateModalCard) updateModalCard.classList.add('is-updating-stage');
             if (updateProgressContainer) {
-                updateProgressContainer.style.display = 'block';
-                if (updateProgressBar) updateProgressBar.style.width = '12%';
-                if (updateProgressText) updateProgressText.textContent = 'Připojuji a zahajuji stahování...';
-                if (updateProgressSize) updateProgressSize.textContent = 'Příprava';
+                updateProgressContainer.style.display = 'flex';
+                setAppleUpdateStageState(8, 'Připravuji aktualizaci', 'Příprava • 8 %');
             }
 
             try {
@@ -3395,13 +3448,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 const res = await window.api.applyUpdate(downloadUrl);
                 if (res && res.applied) {
-                    if (updateProgressBar) updateProgressBar.style.width = '100%';
-                    if (updateProgressText) updateProgressText.textContent = 'Aktualizace byla úspěšně připravena!';
-                    if (updateProgressSize) updateProgressSize.textContent = '100 %';
+                    setAppleUpdateStageState(100, 'Aktualizace připravena', '100 %');
 
-                    // Plynulá prodleva 650 ms, aby uživatel jasně viděl dokončení progress baru a neprobliklo to
-                    await new Promise(r => setTimeout(r, 650));
+                    // Plynulá prodleva 750 ms, aby si uživatel vychutnal doplnění loga i textu na 100 %
+                    await new Promise(r => setTimeout(r, 750));
 
+                    if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
                     if (updateProgressContainer) updateProgressContainer.style.display = 'none';
                     if (desc) desc.style.display = 'none';
                     if (updateModalFoot) updateModalFoot.style.display = 'none';
@@ -3467,6 +3519,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 showToast('Chyba při aktualizaci: ' + err.message, 'error');
                 const title = document.getElementById('updateModalTitle');
                 const desc = document.getElementById('updateModalDesc');
+                if (updateModalCard) updateModalCard.classList.remove('is-updating-stage');
                 if (title) title.textContent = 'Chyba aktualizace';
                 if (desc) desc.style.display = 'block';
                 if (updateProgressContainer) updateProgressContainer.style.display = 'none';
@@ -4444,18 +4497,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     let hoverPreloadTimer = null;
     let lastHoverPreloadedPid = null;
+    let lastHoverPreloadedAt = 0;
 
     function prewarmLaunchEnvironment(profileId) {
         if (hoverPreloadTimer) clearTimeout(hoverPreloadTimer);
         hoverPreloadTimer = setTimeout(() => {
             const targetPid = profileId || resolveLaunchProfileId();
             if (!targetPid) return;
-            if (targetPid === lastHoverPreloadedPid) return;
+            const now = Date.now();
+            if (targetPid === lastHoverPreloadedPid && (now - lastHoverPreloadedAt) < 120000) return;
             lastHoverPreloadedPid = targetPid;
+            lastHoverPreloadedAt = now;
             if (window.api && window.api.preloadLaunchEnvironment) {
                 window.api.preloadLaunchEnvironment(targetPid).catch(() => { });
             }
-        }, 160);
+        }, 120);
     }
 
     if (sidebarPlayBtn) {
@@ -9786,6 +9842,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const checkNvidiaThreadedOpt = document.getElementById('checkNvidiaThreadedOpt');
         const checkNvidiaBusyWait = document.getElementById('checkNvidiaBusyWait');
         const checkZink = document.getElementById('checkZink');
+        const checkMimalloc = document.getElementById('checkMimalloc');
         const checkDisableVsync = document.getElementById('checkDisableVsync');
         const checkNativeWayland = document.getElementById('checkNativeWayland');
         const checkSystemGlfw = document.getElementById('checkSystemGlfw');
@@ -9811,6 +9868,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             enableNvidiaThreadedOpt: checkNvidiaThreadedOpt ? checkNvidiaThreadedOpt.checked : true,
             enableNvidiaBusyWait: checkNvidiaBusyWait ? checkNvidiaBusyWait.checked : false,
             enableZink: checkZink ? checkZink.checked : false,
+            enableMimalloc: checkMimalloc ? checkMimalloc.checked : true,
             disableVsync: checkDisableVsync ? checkDisableVsync.checked : false,
             enableNativeWayland: checkNativeWayland ? checkNativeWayland.checked : false,
             preferSystemGlfw: checkSystemGlfw ? checkSystemGlfw.checked : false,
@@ -9848,6 +9906,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
                 const updated = collectCurrentSettings();
                 currentConfig = { ...currentConfig, ...updated };
+                lastHoverPreloadedPid = null;
                 await window.api.saveConfig(updated);
                 const saveBadge = document.getElementById('settingsAutoSaveStatus');
                 if (saveBadge) {
@@ -10017,6 +10076,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         'checkGameMode',
         'checkDiscreteGpu',
         'checkZink',
+        'checkMimalloc',
         'checkDisableVsync',
         'checkNativeWayland',
         'checkSystemGlfw',
@@ -10082,10 +10142,153 @@ document.addEventListener('DOMContentLoaded', async () => {
         jvmArgsEl.addEventListener('change', () => autoSaveSettings(true));
     }
 
+    function buildEnvVarSuggestions(info) {
+        const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
+        const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
+        if (isWindows) return [];
+
+        const list = [];
+        const hasAmdOrIntel = !!(info?.hasAmdGpu || info?.hasIntelGpu);
+        if (hasAmdOrIntel || !info?.hasNvidiaProprietary) {
+            list.push({
+                key: 'mesa_glthread',
+                value: 'true',
+                desc: 'Vícevláknový OpenGL v ovladači Mesa (vyšší FPS na multi-core CPU).'
+            });
+            list.push({
+                key: 'MESA_SHADER_CACHE_MAX_SIZE',
+                value: '2G',
+                desc: 'Rozšíří diskovou cache shaderů Mesa pro plynulejší načítání chunků.'
+            });
+        }
+        if (info?.hasAmdGpu && info?.hasVulkan) {
+            list.push({
+                key: 'RADV_PERFTEST',
+                value: 'gpl',
+                desc: 'RADV Graphics Pipeline Library — minimalizuje záseky při kompilaci shaderů.'
+            });
+        }
+        if (info?.hasNvidiaProprietary) {
+            list.push({
+                key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
+                value: '1',
+                desc: 'Zabrání ořezávání NVIDIA shader cache mezi spuštěními.'
+            });
+            list.push({
+                key: '__GL_MaxFramesAllowed',
+                value: '1',
+                desc: 'Omezí frontu předrenderovaných snímků v ovladači NVIDIA (nižší input lag).'
+            });
+        }
+        list.push({
+            key: 'PULSE_LATENCY_MSEC',
+            value: '30',
+            desc: 'Nižší latence zvuku v PipeWire/PulseAudio bez praskání.'
+        });
+        list.push({
+            key: 'MANGOHUD',
+            value: '1',
+            desc: 'Zapne MangoHud překryv s FPS a frametime grafem (je-li nainstalován).'
+        });
+        return list;
+    }
+
+    function parseEnvLinesMap(rawText) {
+        const map = new Map();
+        const lines = String(rawText || '').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            const k = trimmed.slice(0, eqIdx).trim();
+            const v = trimmed.slice(eqIdx + 1).trim();
+            map.set(k, v);
+        }
+        return map;
+    }
+
+    function toggleEnvSuggestion(key, value) {
+        const input = document.getElementById('customEnvVarsInput');
+        if (!input) return;
+        const lines = String(input.value || '').split(/\r?\n/).filter((l, idx, arr) => {
+            return !(idx === arr.length - 1 && l.trim() === '');
+        });
+        let foundIndex = -1;
+        let sameValue = false;
+        for (let i = 0; i < lines.length; i++) {
+            const trimmed = lines[i].trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            if (trimmed.slice(0, eqIdx).trim() === key) {
+                foundIndex = i;
+                sameValue = trimmed.slice(eqIdx + 1).trim() === value;
+                break;
+            }
+        }
+        if (foundIndex >= 0 && sameValue) {
+            lines.splice(foundIndex, 1);
+        } else if (foundIndex >= 0) {
+            lines[foundIndex] = `${key}=${value}`;
+        } else {
+            lines.push(`${key}=${value}`);
+        }
+        input.value = lines.filter(l => l.trim().length > 0).join('\n');
+        renderEnvVarSuggestions(cachedSystemInfo);
+        autoSaveSettings(true);
+    }
+
+    function renderEnvVarSuggestions(sysInfo) {
+        const info = sysInfo || cachedSystemInfo;
+        const grid = document.getElementById('envVarSuggestionsGrid');
+        const meta = document.getElementById('envVarSuggestionsMeta');
+        const input = document.getElementById('customEnvVarsInput');
+        if (!grid) return;
+
+        const suggestions = buildEnvVarSuggestions(info);
+        if (meta) {
+            const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
+            const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
+            if (isWindows) {
+                meta.textContent = info?.gpuName ? `Windows • ${info.gpuName}` : 'Windows';
+            } else {
+                const gpuLabel = info?.gpuName ? info.gpuName.replace(/NVIDIA Corporation\s*/i, '') : 'Linux';
+                meta.textContent = `Linux • ${gpuLabel}`;
+            }
+        }
+
+        if (suggestions.length === 0) {
+            grid.innerHTML = '<div class="env-suggestions-empty">Na Windows řídí GPU a prioritu přepínače Výkon systému výše. Vlastní KEY=VALUE můžete přidat ručně do pole výše.</div>';
+            return;
+        }
+
+        const activeMap = parseEnvLinesMap(input ? input.value : '');
+        grid.innerHTML = suggestions.map(item => {
+            const isApplied = activeMap.has(item.key) && activeMap.get(item.key) === item.value;
+            const iconSvg = isApplied
+                ? '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                : '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+            return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}"><div class="env-suggest-body"><div class="env-suggest-kv">${escapeHtml(item.key)}=${escapeHtml(item.value)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div></div>${iconSvg}</button>`;
+        }).join('');
+
+        grid.querySelectorAll('.env-suggest-card').forEach(btn => {
+            btn.addEventListener('click', () => {
+                toggleEnvSuggestion(btn.dataset.envKey, btn.dataset.envVal);
+            });
+        });
+    }
+
     const customEnvVarsEl = document.getElementById('customEnvVarsInput');
     if (customEnvVarsEl) {
-        customEnvVarsEl.addEventListener('input', () => autoSaveSettings(false));
-        customEnvVarsEl.addEventListener('change', () => autoSaveSettings(true));
+        customEnvVarsEl.addEventListener('input', () => {
+            renderEnvVarSuggestions(cachedSystemInfo);
+            autoSaveSettings(false);
+        });
+        customEnvVarsEl.addEventListener('change', () => {
+            renderEnvVarSuggestions(cachedSystemInfo);
+            autoSaveSettings(true);
+        });
     }
 
     const btnPresetZgc = document.getElementById('btnPresetZgc');

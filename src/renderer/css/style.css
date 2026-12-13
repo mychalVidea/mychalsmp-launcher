@@ -5680,9 +5680,13 @@ input[type="range"].slider.is-dragging::-webkit-slider-thumb {
     padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    max-height: 65vh;
+    gap: 12px;
+    max-height: 74vh;
     overflow-y: auto;
+}
+
+.modal-body > * {
+    flex-shrink: 0;
 }
 
 .modal-desc {
@@ -5893,13 +5897,14 @@ input[type="range"].slider.is-dragging::-webkit-slider-thumb {
     --prev-pad: 8px;
     --prev-border: 1px;
     --prev-inner-r: 12px;
-    margin-top: 12px;
+    flex-shrink: 0;
+    margin-top: 0;
     background: var(--bg2, #0f0f13);
     border: var(--prev-border) solid var(--border, rgba(255, 255, 255, 0.08));
     border-radius: calc(var(--prev-inner-r) + var(--prev-pad) + var(--prev-border));
     corner-shape: squircle;
     padding: var(--prev-pad);
-    max-height: 280px;
+    max-height: 260px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -5933,13 +5938,23 @@ input[type="range"].slider.is-dragging::-webkit-slider-thumb {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
+    min-height: 32px;
+    flex-shrink: 0;
     padding: 6px 10px;
     border-radius: var(--prev-inner-r, 12px);
     corner-shape: squircle;
     font-size: 12px;
+    line-height: 1.35;
     background: var(--surface, #121215);
     border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.upgrade-preview-item > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .upgrade-preview-item.is-blocked {
@@ -11130,6 +11145,352 @@ body.app-in-tray-paused #skinCanvas3D {
 
 .smp-boot-skip-btn:active {
     transform: scale(0.975);
+}
+
+/* ── Hardware-Aware 1-Click Env Var Suggestions ───────────────────── */
+.env-suggestions-box {
+    margin-top: 10px;
+    padding: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.env-suggestions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 0 2px;
+}
+
+.env-suggestions-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+
+.env-suggestions-title svg {
+    color: #0a67e5;
+}
+
+.env-suggestions-meta {
+    font-size: 11px;
+    color: #64748b;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.env-suggestions-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+    gap: 6px;
+}
+
+.env-suggestions-empty {
+    grid-column: 1 / -1;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #94a3b8;
+    padding: 6px 4px;
+}
+
+.env-suggest-card {
+    background: var(--surface, #121215);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 9px 11px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.env-suggest-card:hover {
+    background: var(--surface2, #18181c);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.env-suggest-card:active {
+    transform: scale(0.975);
+}
+
+.env-suggest-card.is-applied {
+    background: rgba(10, 103, 229, 0.12);
+    border-color: rgba(10, 103, 229, 0.45);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+}
+
+.env-suggest-body {
+    min-width: 0;
+    flex: 1;
+}
+
+.env-suggest-kv {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: #f8fafc;
+    word-break: break-all;
+}
+
+.env-suggest-desc {
+    font-size: 11px;
+    color: #94a3b8;
+    line-height: 1.35;
+    margin-top: 3px;
+}
+
+.env-suggest-action {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: #64748b;
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease;
+}
+
+.env-suggest-card:hover .env-suggest-action {
+    color: #cbd5e1;
+    transform: rotate(90deg);
+}
+
+.env-suggest-card.is-applied .env-suggest-action {
+    color: #21DE00;
+    transform: none;
+}
+
+/* ── Apple HomeView Liquid Update Stage ─────────────────────────────────────── */
+.update-modal-card.is-updating-stage {
+    background: #0a0a0c !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 28px 80px rgba(0, 0, 0, 0.92) !important;
+}
+
+.update-modal-card.is-updating-stage .modal-head {
+    display: none !important;
+}
+
+.update-modal-card.is-updating-stage .modal-body {
+    padding: 18px 20px 22px;
+}
+
+.apple-update-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 0 2px;
+    animation: successFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.apple-update-halo-stage {
+    position: relative;
+    width: 276px;
+    height: 276px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    overflow: visible;
+}
+
+.apple-update-orbital-glow {
+    position: absolute;
+    inset: 14px;
+    border-radius: 50%;
+    background: conic-gradient(
+        from 0deg,
+        transparent 0deg,
+        rgba(10, 103, 229, 0.12) 95deg,
+        rgba(56, 189, 248, 0.85) 175deg,
+        rgba(147, 197, 253, 0.98) 215deg,
+        rgba(10, 103, 229, 0.52) 265deg,
+        transparent 330deg
+    );
+    -webkit-mask-image: radial-gradient(circle, transparent 48%, rgba(0, 0, 0, 0.95) 64%, rgba(0, 0, 0, 0.95) 74%, transparent 90%);
+    mask-image: radial-gradient(circle, transparent 48%, rgba(0, 0, 0, 0.95) 64%, rgba(0, 0, 0, 0.95) 74%, transparent 90%);
+    filter: blur(18px);
+    opacity: var(--update-glow-alpha, 0.55);
+    pointer-events: none;
+    animation: appleOrbSpin 3.2s linear infinite, appleOrbBreathe 2.6s ease-in-out infinite;
+    transition: opacity 0.35s cubic-bezier(0.05, 1, 1, 0.55);
+}
+
+.apple-update-orbital-ring {
+    position: absolute;
+    inset: 28px;
+    border-radius: 50%;
+    background: conic-gradient(
+        from 20deg,
+        transparent 0deg,
+        rgba(96, 165, 250, 0.14) 130deg,
+        rgba(224, 242, 254, 0.82) 205deg,
+        rgba(56, 189, 248, 0.36) 255deg,
+        transparent 315deg
+    );
+    -webkit-mask-image: radial-gradient(circle, transparent 67%, #000 71%, #000 72.5%, transparent 76%);
+    mask-image: radial-gradient(circle, transparent 67%, #000 71%, #000 72.5%, transparent 76%);
+    opacity: calc(var(--update-glow-alpha, 0.55) * 0.85);
+    pointer-events: none;
+    animation: appleOrbSpin 3.2s linear infinite;
+}
+
+@keyframes appleOrbSpin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes appleOrbBreathe {
+    0%,
+    100% {
+        transform: rotate(0deg) scale(0.985);
+    }
+    50% {
+        transform: rotate(180deg) scale(1.03);
+    }
+}
+
+.apple-update-core {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 18px;
+}
+
+.apple-update-logo-stage {
+    position: relative;
+    width: 68px;
+    height: 68px;
+    margin-bottom: 14px;
+    flex-shrink: 0;
+    filter: drop-shadow(0 6px 18px rgba(10, 103, 229, 0.25));
+}
+
+.apple-update-logo-base {
+    position: absolute;
+    inset: 0;
+    width: 68px;
+    height: 68px;
+    object-fit: contain;
+    opacity: 0.22;
+    filter: grayscale(0.85) brightness(0.72);
+    user-select: none;
+    pointer-events: none;
+}
+
+.apple-update-logo-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--update-fill, 0%);
+    overflow: hidden;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 100' preserveAspectRatio='none'%3E%3Cpath d='M0 6 Q 17 0 34 6 T 68 6 T 102 6 T 136 6 V 100 H 0 Z' fill='black'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 100' preserveAspectRatio='none'%3E%3Cpath d='M0 6 Q 17 0 34 6 T 68 6 T 102 6 T 136 6 V 100 H 0 Z' fill='black'/%3E%3C/svg%3E");
+    -webkit-mask-size: 136px 100px;
+    mask-size: 136px 100px;
+    -webkit-mask-repeat: repeat-x;
+    mask-repeat: repeat-x;
+    -webkit-mask-position: 0px 0px;
+    mask-position: 0px 0px;
+    animation: appleLiquidWave 1.8s linear infinite;
+}
+
+.apple-update-logo-bright {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 68px;
+    height: 68px;
+    max-width: none;
+    object-fit: contain;
+    user-select: none;
+    pointer-events: none;
+}
+
+@keyframes appleLiquidWave {
+    from {
+        -webkit-mask-position-x: 0px;
+        mask-position-x: 0px;
+    }
+    to {
+        -webkit-mask-position-x: -68px;
+        mask-position-x: -68px;
+    }
+}
+
+.apple-update-headline-wrap {
+    max-width: 230px;
+}
+
+.apple-update-liquid-text {
+    font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    background: linear-gradient(
+        90deg,
+        #ffffff 0%,
+        #ffffff calc(var(--update-fill, 0%) - 4%),
+        #7dd3fc var(--update-fill, 0%),
+        rgba(255, 255, 255, 0.30) calc(var(--update-fill, 0%) + 6%),
+        rgba(255, 255, 255, 0.30) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    user-select: none;
+}
+
+.apple-update-meta {
+    margin-top: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: rgba(148, 163, 184, 0.86);
+    letter-spacing: 0.02em;
+}
+
+.apple-update-subbar {
+    width: 120px;
+    height: 2px;
+    margin-top: 2px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+}
+
+.apple-update-subbar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #0a67e5, #60a5fa);
+    transition: width 0.3s cubic-bezier(0.05, 1, 1, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {

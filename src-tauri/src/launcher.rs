@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
@@ -38,6 +38,136 @@ static IS_LAUNCHING: AtomicBool = AtomicBool::new(false);
 static IS_CANCELLED: AtomicBool = AtomicBool::new(false);
 static INTENTIONAL_TERMINATION: AtomicBool = AtomicBool::new(false);
 static AUDIO_DLC_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+const PREWARM_CACHE_TTL_SECS: u64 = 300;
+
+#[derive(Clone)]
+pub struct PrewarmedLaunchEntry {
+    pub profile_id: String,
+    pub mc_version: String,
+    pub loader_type: String,
+    pub custom_java_path: String,
+    pub base_dir: PathBuf,
+    pub java_path: PathBuf,
+    pub manifest: VersionManifest,
+    pub warmed_at: Instant,
+}
+
+impl PrewarmedLaunchEntry {
+    pub fn matches(
+        &self,
+        profile_id: &str,
+        mc_version: &str,
+        loader_type: &str,
+        custom_java_path: &str,
+        base_dir: &Path,
+    ) -> bool {
+        self.profile_id == profile_id
+            && self.mc_version == mc_version
+            && self.loader_type.eq_ignore_ascii_case(loader_type)
+            && self.custom_java_path == custom_java_path
+            && self.base_dir == base_dir
+            && self.java_path.is_file()
+            && self.warmed_at.elapsed() < Duration::from_secs(PREWARM_CACHE_TTL_SECS)
+    }
+}
+
+static PREWARMED_LAUNCH_CACHE: OnceLock<tokio::sync::Mutex<Option<PrewarmedLaunchEntry>>> =
+    OnceLock::new();
+static PREWARM_INFLIGHT_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+pub fn prewarm_inflight_lock() -> &'static tokio::sync::Mutex<()> {
+    PREWARM_INFLIGHT_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn prewarm_cache_slot() -> &'static tokio::sync::Mutex<Option<PrewarmedLaunchEntry>> {
+    PREWARMED_LAUNCH_CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+pub fn invalidate_prewarmed_launch_cache() {
+    if let Some(slot) = PREWARMED_LAUNCH_CACHE.get() {
+        if let Ok(mut guard) = slot.try_lock() {
+            *guard = None;
+        }
+    }
+}
+
+pub async fn get_fresh_prewarmed_launch_entry(
+    profile_id: &str,
+    mc_version: &str,
+    loader_type: &str,
+    custom_java_path: &str,
+    base_dir: &Path,
+) -> Option<PrewarmedLaunchEntry> {
+    let guard = prewarm_cache_slot().lock().await;
+    guard
+        .as_ref()
+        .filter(|e| e.matches(profile_id, mc_version, loader_type, custom_java_path, base_dir))
+        .cloned()
+}
+
+pub async fn store_prewarmed_launch_entry(entry: PrewarmedLaunchEntry) {
+    let mut guard = prewarm_cache_slot().lock().await;
+    *guard = Some(entry);
+}
+
+pub async fn prewarm_launch_environment_full(
+    cfg: &Value,
+    profile_id: &str,
+    mc_version: &str,
+    loader_type: &str,
+    custom_java_path: &str,
+    base_dir: &Path,
+) -> Result<(PrewarmedLaunchEntry, bool), LaunchError> {
+    let _inflight = prewarm_inflight_lock().lock().await;
+
+    if let Some(hit) = get_fresh_prewarmed_launch_entry(
+        profile_id,
+        mc_version,
+        loader_type,
+        custom_java_path,
+        base_dir,
+    )
+    .await
+    {
+        return Ok((hit, true));
+    }
+
+    let java_path = ensure_java_for_version(cfg, base_dir, mc_version, |_, _| {}).await?;
+    let manifest = if loader_type.eq_ignore_ascii_case("vanilla") {
+        fetch_or_cache_mojang_manifest(base_dir, mc_version).await?
+    } else {
+        ensure_fabric_profile(base_dir, mc_version).await?
+    };
+
+    ensure_vanilla_client_jar(base_dir, mc_version, &manifest).await?;
+
+    let target_os = TargetOs::current();
+    ensure_libraries(base_dir, &manifest.libraries, target_os, |_, _| {}).await?;
+    if let Err(e) = extract_natives(base_dir, &manifest.id, &manifest.libraries, target_os) {
+        eprintln!(
+            "[PREWARM] Varování při extrakci nativních knihoven pro {}: {}",
+            manifest.id, e
+        );
+    }
+
+    if let Some(ref asset_ref) = manifest.asset_index {
+        ensure_assets(base_dir, asset_ref, false, |_, _| {}).await?;
+    }
+
+    let entry = PrewarmedLaunchEntry {
+        profile_id: profile_id.to_string(),
+        mc_version: mc_version.to_string(),
+        loader_type: loader_type.to_string(),
+        custom_java_path: custom_java_path.to_string(),
+        base_dir: base_dir.to_path_buf(),
+        java_path,
+        manifest,
+        warmed_at: Instant::now(),
+    };
+    store_prewarmed_launch_entry(entry.clone()).await;
+    Ok((entry, false))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveSessionData {
@@ -379,6 +509,23 @@ pub fn apply_capability_launch_tuning(
             }
         }
 
+        // mimalloc native allocator preload (merges with existing LD_PRELOAD without clobbering)
+        let host_has_allocator = host_ld_preload.is_some_and(|v| {
+            let lower = v.to_lowercase();
+            lower.contains("mimalloc") || lower.contains("jemalloc") || lower.contains("tcmalloc")
+        });
+        if !host_has_allocator && cfg_bool(config, "enableMimalloc", true) && caps.has_mimalloc {
+            if let Some(ref mi_path) = caps.mimalloc_path {
+                if !mi_path.is_empty() {
+                    let merged = match host_ld_preload.map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(existing) => format!("{}:{}", mi_path, existing),
+                        None => mi_path.clone(),
+                    };
+                    env_vars.insert("LD_PRELOAD".to_string(), merged);
+                }
+            }
+        }
+
         // GameMode wrapper (prevent double-wrapping when libgamemodeauto is already preloaded)
         let host_has_gamemode = host_ld_preload
             .map(|v| v.contains("libgamemodeauto"))
@@ -423,7 +570,7 @@ mod capability_gating_tests {
     use super::*;
     use crate::services::{GpuDeviceInfo, SystemCapabilities};
 
-    fn base_linux_nvidia_wayland_caps() -> SystemCapabilities {
+    pub(super) fn base_linux_nvidia_wayland_caps() -> SystemCapabilities {
         SystemCapabilities {
             platform: "linux".to_string(),
             arch: "x86_64".to_string(),
@@ -453,6 +600,8 @@ mod capability_gating_tests {
             system_glfw_path: Some("/usr/lib/libglfw.so".to_string()),
             system_glfw_wayland: true,
             has_vulkan: true,
+            has_mimalloc: false,
+            mimalloc_path: None,
         }
     }
 
@@ -2799,6 +2948,47 @@ where
 // 7. Pure Launch Command Synthesizer (Acceptance Criterion 2)
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, java_major: u32) {
+    let needs_legacy_zgen = (21..=23).contains(&java_major);
+
+    if !custom_jvm.trim().is_empty() {
+        for arg in custom_jvm.split_whitespace() {
+            let trimmed = arg.trim();
+            if trimmed == "-XX:+AlwaysPreTouch" {
+                continue;
+            }
+            // Java 24+ runs Generational ZGC natively with -XX:+UseZGC and rejects/warns on -XX:+ZGenerational.
+            if trimmed == "-XX:+ZGenerational" && !needs_legacy_zgen {
+                continue;
+            }
+
+            // Filter out any user argument that attempts to override protected launcher brand properties
+            let key = trimmed.split('=').next().unwrap_or(trimmed);
+            if key == "-Dminecraft.launcher.brand"
+                || key == "-Dminecraft.launcher.version"
+                || key.starts_with("-Dsmpclient.")
+            {
+                continue;
+            }
+
+            jvm_args.push(trimmed.to_string());
+        }
+    } else {
+        jvm_args.push("-XX:+UseZGC".to_string());
+        jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
+        jvm_args.push("-XX:+DisableExplicitGC".to_string());
+    }
+
+    // Java 21–23 requires explicit -XX:+ZGenerational when -XX:+UseZGC is active.
+    let uses_zgc = jvm_args.iter().any(|a| a == "-XX:+UseZGC");
+    let has_zgen_flag = jvm_args
+        .iter()
+        .any(|a| a == "-XX:+ZGenerational" || a == "-XX:-ZGenerational");
+    if needs_legacy_zgen && uses_zgc && !has_zgen_flag {
+        jvm_args.push("-XX:+ZGenerational".to_string());
+    }
+}
+
 pub fn construct_launch_spec(
     config: &Value,
     profile: &Value,
@@ -2846,7 +3036,7 @@ pub fn construct_launch_spec(
     jvm_args.push(format!("-Xms{}G", ram_min_g));
     jvm_args.push(format!("-Xmx{}G", ram_max_g));
 
-    // 2. Custom or Default JVM Flags (Modern Java 25 ZGC)
+    // 2. Custom or Default JVM Flags (Generational ZGC gated by Java major version)
     let custom_jvm = profile
         .get("jvmArgs")
         .or_else(|| profile.get("customJvmArgs"))
@@ -2855,30 +3045,8 @@ pub fn construct_launch_spec(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    if !custom_jvm.trim().is_empty() {
-        for arg in custom_jvm.split_whitespace() {
-            let trimmed = arg.trim();
-            // Filter out deprecated flags that stall startup on modern Java 24/25
-            if trimmed == "-XX:+ZGenerational" || trimmed == "-XX:+AlwaysPreTouch" {
-                continue;
-            }
-
-            // Filter out any user argument that attempts to override protected launcher brand properties
-            let key = trimmed.split('=').next().unwrap_or(trimmed);
-            if key == "-Dminecraft.launcher.brand"
-                || key == "-Dminecraft.launcher.version"
-                || key.starts_with("-Dsmpclient.")
-            {
-                continue;
-            }
-
-            jvm_args.push(trimmed.to_string());
-        }
-    } else {
-        jvm_args.push("-XX:+UseZGC".to_string());
-        jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
-        jvm_args.push("-XX:+DisableExplicitGC".to_string());
-    }
+    let java_major = get_java_major_version(java_path);
+    build_jvm_gc_and_tuning_args(&mut jvm_args, custom_jvm, java_major);
 
     if !jvm_args.iter().any(|a| a.starts_with("-Dfile.encoding=")) {
         jvm_args.push("-Dfile.encoding=UTF-8".to_string());
@@ -4790,6 +4958,74 @@ mod tests {
         assert_eq!(cfg["profiles"][0]["playtimeSeconds"].as_u64(), Some(165));
         assert_eq!(cfg["profiles"][0]["lastPlayed"].as_i64(), Some(1_700_000_000_000));
         assert_eq!(cfg["servers"][0]["playtimeSeconds"].as_u64(), Some(105));
+    }
+
+    #[test]
+    fn test_build_jvm_gc_args_handles_generational_zgc_by_java_version() {
+        let mut java21 = vec!["-Xms2G".to_string(), "-Xmx4G".to_string()];
+        build_jvm_gc_and_tuning_args(&mut java21, "-XX:+UseZGC -XX:+DisableExplicitGC", 21);
+        assert!(java21.contains(&"-XX:+ZGenerational".to_string()));
+
+        let mut java21_opt_out = Vec::new();
+        build_jvm_gc_and_tuning_args(&mut java21_opt_out, "-XX:+UseZGC -XX:-ZGenerational", 21);
+        assert!(!java21_opt_out.contains(&"-XX:+ZGenerational".to_string()));
+        assert!(java21_opt_out.contains(&"-XX:-ZGenerational".to_string()));
+
+        let mut java25 = Vec::new();
+        build_jvm_gc_and_tuning_args(
+            &mut java25,
+            "-XX:+UseZGC -XX:+ZGenerational -XX:+DisableExplicitGC",
+            25,
+        );
+        assert!(java25.contains(&"-XX:+UseZGC".to_string()));
+        assert!(!java25.contains(&"-XX:+ZGenerational".to_string()));
+    }
+
+    #[test]
+    fn test_linux_mimalloc_ld_preload_injects_and_merges_cleanly() {
+        let mut caps = capability_gating_tests::base_linux_nvidia_wayland_caps();
+        caps.has_mimalloc = true;
+        caps.mimalloc_path = Some("/usr/lib/libmimalloc.so.2".to_string());
+
+        let cfg = json!({
+            "enableMimalloc": true,
+            "enableGameMode": true
+        });
+        let mut jvm = Vec::new();
+        let mut game = vec!["--version".into(), "26.4".into()];
+        let mut env = HashMap::new();
+        let (wrapper, _) = apply_capability_launch_tuning(
+            &cfg,
+            TargetOs::Linux,
+            &caps,
+            &[],
+            &mut jvm,
+            &mut game,
+            &mut env,
+            Some("/usr/lib/libgamemodeauto.so.0"),
+        );
+
+        assert!(wrapper.is_none(), "Host libgamemodeauto should disable wrapper");
+        assert_eq!(
+            env.get("LD_PRELOAD").map(String::as_str),
+            Some("/usr/lib/libmimalloc.so.2:/usr/lib/libgamemodeauto.so.0")
+        );
+
+        let mut env_jemalloc = HashMap::new();
+        apply_capability_launch_tuning(
+            &cfg,
+            TargetOs::Linux,
+            &caps,
+            &[],
+            &mut jvm,
+            &mut game,
+            &mut env_jemalloc,
+            Some("/usr/lib/libjemalloc.so.2"),
+        );
+        assert!(
+            !env_jemalloc.contains_key("LD_PRELOAD"),
+            "Custom host allocator jemalloc must not be overridden by mimalloc"
+        );
     }
 }
 
