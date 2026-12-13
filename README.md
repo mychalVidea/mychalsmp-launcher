@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://www.mychalsmp.net"><img src="https://img.shields.io/badge/Server-mychalsmp.net-0a67e5?style=flat-square" alt="Server mychalsmp.net"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Verze_launcheru-1.7.24-18181c?style=flat-square" alt="Verze 1.7.24"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Verze_launcheru-1.9.3-18181c?style=flat-square" alt="Verze 1.9.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/Doporučený_Minecraft-26.3-21de00?style=flat-square" alt="Minecraft 26.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/Stack-Rust_%2B_Tauri_v2-0a67e5?style=flat-square" alt="Rust + Tauri v2"></a>
 </p>
@@ -57,7 +57,7 @@ Podporované systémy:
 | `26.2` | Podporováno | Plná kompatibilita přes multi-version ProtocolBridge |
 | `26.1.2` | Podporováno | Starší stabilní větev kompatibilní s ProtocolBridge |
 | `1.21.11` | Podporováno | Stabilní verze 1.21 |
-| `26.4` | Coming Soon | Připravený placeholder v seznamu profilů (zatím nelze spustit) |
+| `26.4` | Podporováno | Plná podpora nejnovější verze 26.4 přes ProtocolBridge |
 
 ---
 

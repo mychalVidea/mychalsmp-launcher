@@ -2343,27 +2343,18 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
     let _ = fs::create_dir_all(game_dir);
     let options_path = game_dir.join("options.txt");
     if !options_path.exists() {
-        let default_opts = "guiScale:2\nmaxFps:260\nenableVsync:false\nrenderDistance:12\nsimulationDistance:10\ngamma:1.0\npauseOnLostFocus:false\n";
+        let default_opts = "guiScale:3\nmaxFps:260\nenableVsync:false\nrenderDistance:12\nsimulationDistance:10\ngamma:1.0\npauseOnLostFocus:false\n";
         let _ = fs::write(&options_path, default_opts);
     } else if let Ok(raw) = fs::read_to_string(&options_path) {
-        // Fix disproportionate guiScale:0 or >3 if unset
-        let mut modified = false;
-        let mut out_lines = Vec::new();
-        for line in raw.lines() {
-            if line.starts_with("guiScale:") {
-                let val = line.trim_start_matches("guiScale:").trim();
-                if val == "0" || val == "4" || val == "5" {
-                    out_lines.push("guiScale:2".to_string());
-                    modified = true;
-                } else {
-                    out_lines.push(line.to_string());
-                }
-            } else {
-                out_lines.push(line.to_string());
+        // Respect any imported or player-configured guiScale; only add default guiScale:3 if absent.
+        let has_gui_scale = raw.lines().any(|line| line.starts_with("guiScale:"));
+        if !has_gui_scale {
+            let mut next = raw;
+            if !next.is_empty() && !next.ends_with('\n') {
+                next.push('\n');
             }
-        }
-        if modified {
-            let _ = fs::write(&options_path, out_lines.join("\n") + "\n");
+            next.push_str("guiScale:3\n");
+            let _ = fs::write(&options_path, next);
         }
     }
 
@@ -2656,6 +2647,39 @@ mod tests {
             Some("26.3")
         );
         assert!(data["hits"][1].get("latest_version_number").is_none());
+    }
+
+    #[test]
+    fn test_ensure_default_options_defaults_guiscale_3_and_preserves_imported() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("smp_test_opts_{}", nonce));
+        let fresh_dir = temp_dir.join("fresh");
+        ensure_default_options_and_servers(&fresh_dir);
+        let fresh_opts = fs::read_to_string(fresh_dir.join("options.txt")).unwrap();
+        assert!(fresh_opts.lines().any(|l| l == "guiScale:3"));
+
+        let imported_dir = temp_dir.join("imported");
+        fs::create_dir_all(&imported_dir).unwrap();
+        fs::write(imported_dir.join("options.txt"), "guiScale:0\nfov:0.5\n").unwrap();
+        ensure_default_options_and_servers(&imported_dir);
+        let imported_opts = fs::read_to_string(imported_dir.join("options.txt")).unwrap();
+        assert!(
+            imported_opts.lines().any(|l| l == "guiScale:0"),
+            "Imported guiScale:0 must be preserved, got: {}",
+            imported_opts
+        );
+
+        let missing_scale_dir = temp_dir.join("missing_scale");
+        fs::create_dir_all(&missing_scale_dir).unwrap();
+        fs::write(missing_scale_dir.join("options.txt"), "fov:0.25\n").unwrap();
+        ensure_default_options_and_servers(&missing_scale_dir);
+        let repaired_opts = fs::read_to_string(missing_scale_dir.join("options.txt")).unwrap();
+        assert!(repaired_opts.lines().any(|l| l == "guiScale:3"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
 

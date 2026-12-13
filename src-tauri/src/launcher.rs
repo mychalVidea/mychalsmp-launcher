@@ -3063,6 +3063,12 @@ pub fn construct_launch_spec(
     if !jvm_args.iter().any(|a| a.starts_with("-Djava.net.preferIPv4Stack=")) {
         jvm_args.push("-Djava.net.preferIPv4Stack=true".to_string());
     }
+    // Avoid libnetty_transport_native_epoll SIGSEGV crashes on Linux (Java NIO is rock-solid for single-connection client)
+    if target_os == TargetOs::Linux
+        && !jvm_args.iter().any(|a| a.starts_with("-Dio.netty.transport.noNative="))
+    {
+        jvm_args.push("-Dio.netty.transport.noNative=true".to_string());
+    }
 
     // 3. Modern Java 21/25 Module & Memory Access Arguments
     if !jvm_args.iter().any(|a| a == "--sun-misc-unsafe-memory-access=allow") {
@@ -5026,6 +5032,36 @@ mod tests {
             !env_jemalloc.contains_key("LD_PRELOAD"),
             "Custom host allocator jemalloc must not be overridden by mimalloc"
         );
+    }
+
+    #[test]
+    fn test_linux_disables_netty_native_epoll_unless_overridden() {
+        let temp_dir = std::env::temp_dir().join("smp_test_netty_nonative");
+        let _ = fs::create_dir_all(&temp_dir);
+        let cfg = json!({ "ramMax": 4 });
+        let profile = json!({ "id": "p1", "version": "26.3", "loader": "vanilla" });
+        let auth = json!({ "name": "TestUser", "uuid": "00000000-0000-0000-0000-000000000000", "access_token": "x", "user_type": "msa" });
+        let manifest = VersionManifest {
+            id: "26.3".to_string(),
+            inherits_from: None,
+            main_class: "net.minecraft.client.main.Main".to_string(),
+            libraries: vec![],
+            asset_index: None,
+            assets: None,
+            downloads: None,
+            arguments: None,
+        };
+        let java_path = PathBuf::from("/usr/bin/java");
+
+        let spec = construct_launch_spec(&cfg, &profile, &auth, &manifest, &temp_dir, &java_path, TargetOs::Linux).unwrap();
+        assert!(spec.jvm_args.contains(&"-Dio.netty.transport.noNative=true".to_string()));
+
+        let cfg_override = json!({ "ramMax": 4, "customJvmArgs": "-Dio.netty.transport.noNative=false" });
+        let spec_override = construct_launch_spec(&cfg_override, &profile, &auth, &manifest, &temp_dir, &java_path, TargetOs::Linux).unwrap();
+        assert!(spec_override.jvm_args.contains(&"-Dio.netty.transport.noNative=false".to_string()));
+        assert!(!spec_override.jvm_args.contains(&"-Dio.netty.transport.noNative=true".to_string()));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
 

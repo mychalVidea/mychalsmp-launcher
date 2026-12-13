@@ -607,9 +607,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (window.api && window.api.onWindowRestoredFromTray) {
         window.api.onWindowRestoredFromTray(() => {
-            if (!isRunning) {
-                resumeLauncherBackgroundActivity();
-            }
+            resumeLauncherBackgroundActivity();
         });
     }
 
@@ -617,24 +615,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             pauseLauncherBackgroundActivity();
-        } else if (!isRunning) {
+        } else {
             resumeLauncherBackgroundActivity();
         }
     });
 
     window.addEventListener('blur', () => {
-        if (isRunning) {
+        if (isRunning && document.hidden) {
             pauseLauncherBackgroundActivity();
         }
     });
 
     window.addEventListener('focus', () => {
         document.body.classList.remove('launch-handoff');
-        if (!isRunning) {
-            document.body.classList.remove('app-in-tray-paused');
-            if (isLauncherSuspendedInTray) {
-                resumeLauncherBackgroundActivity();
-            }
+        document.body.classList.remove('app-in-tray-paused');
+        if (isLauncherSuspendedInTray) {
+            resumeLauncherBackgroundActivity();
         }
     });
 

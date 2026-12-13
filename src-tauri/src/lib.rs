@@ -641,6 +641,9 @@ fn get_installed_versions() -> Value {
 
 #[tauri::command]
 async fn preload_launch_environment(_app: AppHandle, profile_id: Option<String>) -> Value {
+    if crate::launcher::is_game_running() {
+        return json!({ "success": false, "running": true });
+    }
     let started_at = std::time::Instant::now();
     let cfg = crate::config::load_config();
     if !crate::config::has_profiles(&cfg) {
