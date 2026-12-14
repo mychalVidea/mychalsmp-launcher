@@ -5,7 +5,22 @@ use reqwest::multipart::{Form, Part};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static SKIN_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn skin_http_client() -> &'static reqwest::Client {
+    SKIN_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .pool_max_idle_per_host(4)
+            .user_agent(format!("SMPClient/{}", crate::config::APP_VERSION))
+            .build()
+            .unwrap_or_default()
+    })
+}
 
 pub fn get_curated_skin_catalog() -> Value {
     json!({
@@ -194,13 +209,14 @@ pub async fn get_mojang_profile_data() -> Result<Value, String> {
             };
 
             if let Some(token) = token_opt {
-                if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(12)).build() {
-                    if let Ok(resp) = client
-                        .get("https://api.minecraftservices.com/minecraft/profile")
-                        .bearer_auth(&token)
-                        .send()
-                        .await
-                    {
+                let client = skin_http_client();
+                if let Ok(resp) = client
+                    .get("https://api.minecraftservices.com/minecraft/profile")
+                    .bearer_auth(&token)
+                    .timeout(Duration::from_secs(12))
+                    .send()
+                    .await
+                {
                         if resp.status().is_success() {
                             if let Ok(profile) = resp.json::<Value>().await {
                                 let skins = profile.get("skins").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -236,7 +252,6 @@ pub async fn get_mojang_profile_data() -> Result<Value, String> {
                             }
                         }
                     }
-                }
             }
 
             // FALLBACK PŘI POMALÉM / NEDOSTUPNÉM INTERNETU:
@@ -349,10 +364,7 @@ pub async fn upload_custom_skin_file(file_path: &str, variant: &str) -> Value {
             .text("variant", variant_norm.to_string())
             .part("file", part);
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap_or_default();
+        let client = skin_http_client();
         let resp = match client
             .post("https://api.minecraftservices.com/minecraft/profile/skins")
             .bearer_auth(token)
@@ -443,12 +455,8 @@ pub async fn apply_preset_skin_url(skin_url: &str, variant: &str, skin_name: &st
     let cfg = load_config();
 
     if skin_url.starts_with("http://") || skin_url.starts_with("https://") {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
-            .user_agent("MychalSMP-Launcher/1.4.6")
-            .build()
-            .unwrap_or_default();
-        if let Ok(resp) = client.get(skin_url).send().await {
+        let client = skin_http_client();
+        if let Ok(resp) = client.get(skin_url).timeout(Duration::from_secs(12)).send().await {
             if let Ok(bytes) = resp.bytes().await {
                 sync_local_selfnametag_skin(Some(&bytes), None);
             }
@@ -460,7 +468,7 @@ pub async fn apply_preset_skin_url(skin_url: &str, variant: &str, skin_name: &st
     {
         if let Ok(ms) = refresh_microsoft_session(false).await {
             if let Some(token) = ms.get("accessToken").and_then(|v| v.as_str()) {
-                let client = reqwest::Client::new();
+                let client = skin_http_client();
                 if let Ok(resp) = client
                     .post("https://api.minecraftservices.com/minecraft/profile/skins")
                     .bearer_auth(token)
@@ -505,7 +513,7 @@ pub async fn reset_skin_to_default() -> Value {
     if cfg.get("authType").and_then(|v| v.as_str()) == Some("microsoft") {
         if let Ok(ms) = refresh_microsoft_session(false).await {
             if let Some(token) = ms.get("accessToken").and_then(|v| v.as_str()) {
-                let client = reqwest::Client::new();
+                let client = skin_http_client();
                 let _ = client
                     .delete("https://api.minecraftservices.com/minecraft/profile/skins/active")
                     .bearer_auth(token)
@@ -529,7 +537,7 @@ pub async fn reset_skin_to_default() -> Value {
 pub async fn set_mojang_active_cape(cape_id: Option<&str>) -> Value {
     if let Ok(ms) = refresh_microsoft_session(false).await {
         if let Some(token) = ms.get("accessToken").and_then(|v| v.as_str()) {
-            let client = reqwest::Client::new();
+            let client = skin_http_client();
             let cid = cape_id.unwrap_or("none");
             let res = if cid.is_empty() || cid == "none" {
                 client
@@ -564,7 +572,7 @@ pub async fn set_local_offline_cape(cape_value: &str) -> Value {
     if cape_value.is_empty() || cape_value == "none" {
         sync_local_selfnametag_skin(None, Some(&[]));
     } else if cape_value.starts_with("http://") || cape_value.starts_with("https://") {
-        let client = reqwest::Client::new();
+        let client = skin_http_client();
         if let Ok(resp) = client.get(cape_value).send().await {
             if let Ok(bytes) = resp.bytes().await {
                 sync_local_selfnametag_skin(None, Some(&bytes));

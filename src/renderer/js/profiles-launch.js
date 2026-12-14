@@ -1840,7 +1840,7 @@
         }
     });
 
-    window.api.onExit((data) => {
+    function handleLaunchExitEvent(data) {
         const exitCode = (typeof data === 'object' && data !== null) ? data.exitCode : data;
         appendLog(`[LAUNCHER] Proces hry ukončen (kód: ${exitCode}).`);
         if (typeof data === 'object' && data !== null && data.sessionSeconds > 0) {
@@ -1865,7 +1865,9 @@
                 }
             }
         });
-    });
+    }
+
+    window.api.onExit(handleLaunchExitEvent);
 
     // Live Playtime & Session Updates
     if (window.api && window.api.onPlaytimeUpdated) {
@@ -2176,8 +2178,7 @@
 
     let autoRelaunchAttempts = 0;
 
-    if (window.api && window.api.onCrash) {
-        window.api.onCrash((crashData) => {
+    function handleCrashReportEvent(crashData) {
             setHeroLaunchCelebration(false);
             if (!crashData || !modalCrashAnalyzer) return;
             if (userRequestedGameStop || crashData.isCleanShutdown || crashData.hasCrash === false) {
@@ -2510,7 +2511,31 @@
 
             modalCrashAnalyzer.style.display = 'flex';
             appendLog(`[CRASH ANALYZER] ${isAlreadyFixed ? 'Automaticky vyřešeno' : 'Zjištěna příčina pádu'}: ${crashData.title}`);
-        });
+    }
+
+    if (window.api && window.api.onCrash) {
+        window.api.onCrash(handleCrashReportEvent);
+    }
+
+    async function processPendingPostLaunchEvents() {
+        if (!window.api || typeof window.api.consumePendingPostLaunchEvents !== 'function') return;
+        try {
+            const pending = await window.api.consumePendingPostLaunchEvents();
+            if (!pending) return;
+            if (Array.isArray(pending.logs) && pending.logs.length > 0) {
+                for (const line of pending.logs) {
+                    appendLog(line);
+                }
+            }
+            if (pending.exit) {
+                handleLaunchExitEvent(pending.exit);
+            }
+            if (pending.crash) {
+                handleCrashReportEvent(pending.crash);
+            }
+        } catch (e) {
+            console.warn('[HIBERNATE] Chyba při obnově událostí po spuštění:', e);
+        }
     }
 
     if (btnApplyCrashFix) {

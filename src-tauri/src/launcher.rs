@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use crate::config::APP_VERSION;
 pub const DEFAULT_MIN_RAM_MB: u64 = 2048;
 pub const DEFAULT_MAX_RAM_MB: u64 = 4096;
 pub const MIN_CLIENT_JAR_SIZE: u64 = 1_000_000; // 1 MB minimum for a valid vanilla client jar
@@ -3477,12 +3477,23 @@ pub fn construct_launch_spec(
 // 8. Process Execution, Kinetic Progress & Life Cycle Streaming
 // ─────────────────────────────────────────────────────────────────────────────
 
+pub fn is_launching_before_game_spawn() -> bool {
+    IS_LAUNCHING.load(Ordering::SeqCst) && !is_game_running()
+}
+
 fn hide_main_window_to_tray_once<R: Runtime>(app: &AppHandle<R>, tray_hidden: &AtomicBool) {
     if !tray_hidden.swap(true, Ordering::SeqCst) {
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.hide();
             let _ = app.emit("window-hidden-to-tray", ());
         }
+        let app_hibernate = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if is_game_running() {
+                crate::hibernate_main_window(&app_hibernate);
+            }
+        });
     }
 }
 
@@ -4433,33 +4444,36 @@ pub async fn spawn_game_process<R: Runtime>(
         *session = None;
     }
 
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        let _ = app.emit("window-restored-from-tray", ());
-    }
+    let exit_payload = json!({
+        "exitCode": exit_code,
+        "profileId": profile_id,
+        "sessionSeconds": total_session_secs,
+        "totalPlaytime": final_total_playtime
+    });
 
-    let _ = app.emit("game-stopped", ());
-    crate::services::set_launcher_discord_activity(None, true);
-    let _ = app.emit(
-        "launch-exit",
-        json!({
-            "exitCode": exit_code,
-            "profileId": profile_id,
-            "sessionSeconds": total_session_secs,
-            "totalPlaytime": final_total_playtime
-        }),
-    );
-
-    // If abnormal exit and not intentionally stopped, run crash analysis
-    if exit_code != 0 && !was_termination_intentional() {
+    let crash_analysis = if exit_code != 0 && !was_termination_intentional() {
         let log_excerpt = {
             let l = combined_logs.lock().unwrap();
             l.join("\n")
         };
-        let crash_analysis = crate::crash::analyze_crash(&game_instance_dir, exit_code, &log_excerpt, None);
-        let _ = app.emit("launch-crash", crash_analysis);
+        Some(crate::crash::analyze_crash(&game_instance_dir, exit_code, &log_excerpt, None))
+    } else {
+        None
+    };
+
+    crate::services::set_launcher_discord_activity(None, true);
+
+    if app.get_webview_window("main").is_some() {
+        crate::wake_main_window(&app);
+        let _ = app.emit("game-stopped", ());
+        let _ = app.emit("launch-exit", exit_payload);
+        if let Some(crash_payload) = crash_analysis {
+            let _ = app.emit("launch-crash", crash_payload);
+        }
+    } else {
+        let logs_snapshot = combined_logs.lock().unwrap().clone();
+        crate::store_pending_post_launch_events(exit_payload, crash_analysis, logs_snapshot);
+        crate::wake_main_window(&app);
     }
 
     Ok(())

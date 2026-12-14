@@ -653,6 +653,9 @@
     }
 
     function switchTab(tabId) {
+        if (window.api && typeof window.api.setActiveTab === 'function') {
+            window.api.setActiveTab(tabId);
+        }
         if (typeof autoSaveSettings === 'function') {
             autoSaveSettings(true);
         }

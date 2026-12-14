@@ -730,6 +730,45 @@
         const minBtn = document.getElementById('bootSplashMin');
         const closeBtn = document.getElementById('bootSplashClose');
 
+        // Start loading configuration/UI behind the splash immediately
+        const configPromise = loadConfiguration().catch((e) => {
+            console.error('Chyba při načítání konfigurace:', e);
+        });
+
+        let bootFlags = null;
+        try {
+            if (window.api && window.api.getBootFlags) {
+                bootFlags = await window.api.getBootFlags();
+                if (bootFlags && bootFlags.version) {
+                    const bootVer = normalizeLauncherVersion(bootFlags.version);
+                    if (versionEl) {
+                        versionEl.textContent = `v${bootVer}`;
+                    }
+                    const versionStatus = document.getElementById('launcherVersionStatus');
+                    if (versionStatus && bootVer) {
+                        versionStatus.innerHTML = `Nainstalovaná verze: <strong>v${escapeHtml(bootVer)}</strong>`;
+                    }
+                }
+            }
+        } catch (_) { }
+
+        if (bootFlags && bootFlags.hibernatedRestore) {
+            if (splash) splash.style.display = 'none';
+            bootSplashHandledUpdateCheck = true;
+            await configPromise;
+            if (bootFlags.activeTab && bootFlags.activeTab !== 'play' && typeof switchTab === 'function') {
+                switchTab(bootFlags.activeTab);
+            }
+            if (typeof processPendingPostLaunchEvents === 'function') {
+                await processPendingPostLaunchEvents();
+            }
+            resumeLauncherBackgroundActivity();
+            if (typeof updateAllSegmentedIndicators === 'function') {
+                updateAllSegmentedIndicators();
+            }
+            return;
+        }
+
         let bootVisualPct = 24;
         let bootTargetPct = 36;
         let bootMode = 'default';
@@ -759,11 +798,6 @@
 
         if (minBtn) minBtn.addEventListener('click', () => window.api?.minimizeWindow?.());
         if (closeBtn) closeBtn.addEventListener('click', () => window.api?.closeWindow?.());
-
-        // Start loading configuration/UI behind the splash immediately
-        const configPromise = loadConfiguration().catch((e) => {
-            console.error('Chyba při načítání konfigurace:', e);
-        });
 
         if (!splash) {
             await configPromise;
@@ -891,23 +925,6 @@
                 }
             });
         }
-
-        let bootFlags = null;
-        try {
-            if (window.api && window.api.getBootFlags) {
-                bootFlags = await window.api.getBootFlags();
-                if (bootFlags && bootFlags.version) {
-                    const bootVer = normalizeLauncherVersion(bootFlags.version);
-                    if (versionEl) {
-                        versionEl.textContent = `v${bootVer}`;
-                    }
-                    const versionStatus = document.getElementById('launcherVersionStatus');
-                    if (versionStatus && bootVer) {
-                        versionStatus.innerHTML = `Nainstalovaná verze: <strong>v${escapeHtml(bootVer)}</strong>`;
-                    }
-                }
-            }
-        } catch (_) { }
 
         let update = null;
         if (window.api && window.api.checkForUpdates) {

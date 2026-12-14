@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       custom_version:
-        description: 'Vlastní verze k vydání (např. 1.0.1 nebo 1.4.6, prázdné = verze z package.json)'
+        description: 'Vlastní verze k vydání (např. 1.10.0.1 nebo 1.10.1, prázdné = verze z package.json)'
         required: false
         default: ''
 
@@ -95,6 +95,7 @@ jobs:
             VERSION="${{ github.ref_name }}"
           fi
           VERSION=$(echo "$VERSION" | sed 's/^v//')
+          SEMVER_VERSION=$(echo "$VERSION" | awk -F'.' '{print $1 "." $2 "." $3}')
           node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('./package.json'));
@@ -103,12 +104,12 @@ jobs:
               fs.writeFileSync('./package.json', JSON.stringify(pkg, null, 2) + '\n');
             }
             const tauriConf = JSON.parse(fs.readFileSync('./src-tauri/tauri.conf.json'));
-            if (tauriConf.version !== '$VERSION') {
-              tauriConf.version = '$VERSION';
+            if (tauriConf.version !== '$SEMVER_VERSION') {
+              tauriConf.version = '$SEMVER_VERSION';
               fs.writeFileSync('./src-tauri/tauri.conf.json', JSON.stringify(tauriConf, null, 2) + '\n');
             }
             const cargoRaw = fs.readFileSync('./src-tauri/Cargo.toml', 'utf8');
-            const cargoNext = cargoRaw.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + '$VERSION' + '\"');
+            const cargoNext = cargoRaw.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + '$SEMVER_VERSION' + '\"');
             if (cargoNext !== cargoRaw) {
               fs.writeFileSync('./src-tauri/Cargo.toml', cargoNext);
             }
@@ -175,7 +176,8 @@ jobs:
           mkdir -p artifacts/windows
           SETUP_EXE=$(find src-tauri/target/release/bundle/nsis -name "*setup*.exe" -o -name "*.exe" 2>/dev/null | head -n 1)
           if [ -n "$SETUP_EXE" ]; then
-            cp "$SETUP_EXE" artifacts/windows/
+            VERSION=$(node -p "require('./package.json').version")
+            cp "$SETUP_EXE" "artifacts/windows/mychalsmp-launcher-${VERSION}-setup.exe"
             cp "$SETUP_EXE" artifacts/windows/mychalsmp-launcher-setup.exe
           fi
 

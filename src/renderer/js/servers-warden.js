@@ -631,7 +631,7 @@
     }
 
     let serversPingInFlight = null;
-    async function pingAllServersLive() {
+    async function pingAllServersLive(force = false) {
         if (serversPingInFlight) return serversPingInFlight;
         const refreshBtn = document.getElementById('btnRefreshServersStatus');
         if (refreshBtn) refreshBtn.classList.add('is-refreshing');
@@ -640,28 +640,41 @@
             const servers = currentConfig.servers || [];
             let hasConfigChanges = false;
 
-            await Promise.allSettled(servers.map(async (s) => {
-                try {
-                    const res = await window.api.pingServer(s.ip, s.port || 25565);
-                    storeServerTelemetry(s, res);
-                    if (res && res.online) {
-                        if (s.online !== true || (res.favicon && s.icon !== res.favicon)) {
-                            s.online = true;
-                            if (res.favicon) s.icon = res.favicon;
-                            hasConfigChanges = true;
-                        }
-                    } else if (s.online !== false) {
-                        s.online = false;
+            const applyServerPingResult = (s, res) => {
+                storeServerTelemetry(s, res);
+                if (res && res.online) {
+                    if (s.online !== true || (res.favicon && s.icon !== res.favicon)) {
+                        s.online = true;
+                        if (res.favicon) s.icon = res.favicon;
                         hasConfigChanges = true;
                     }
-                } catch (_) {
-                    storeServerTelemetry(s, null);
-                    if (s.online !== false) {
-                        s.online = false;
-                        hasConfigChanges = true;
-                    }
+                } else if (s.online !== false) {
+                    s.online = false;
+                    hasConfigChanges = true;
                 }
-            }));
+            };
+
+            if (servers.length > 0 && window.api && typeof window.api.pingServersBatch === 'function') {
+                try {
+                    const targets = servers.map(s => ({ ip: s.ip, port: Number(s.port) || 25565 }));
+                    const batch = await window.api.pingServersBatch(targets, force);
+                    const results = Array.isArray(batch?.results) ? batch.results : [];
+                    servers.forEach((s, idx) => {
+                        applyServerPingResult(s, results[idx]?.status || null);
+                    });
+                } catch (_) {
+                    servers.forEach(s => applyServerPingResult(s, null));
+                }
+            } else {
+                await Promise.allSettled(servers.map(async (s) => {
+                    try {
+                        const res = await window.api.pingServer(s.ip, s.port || 25565, force);
+                        applyServerPingResult(s, res);
+                    } catch (_) {
+                        applyServerPingResult(s, null);
+                    }
+                }));
+            }
 
             renderServerTracker();
             if (isTabPaneVisible('servers')) {
@@ -720,7 +733,7 @@
     const btnRefreshServersStatus = document.getElementById('btnRefreshServersStatus');
     if (btnRefreshServersStatus) {
         btnRefreshServersStatus.addEventListener('click', () => {
-            pingAllServersLive();
+            pingAllServersLive(true);
         });
     }
 

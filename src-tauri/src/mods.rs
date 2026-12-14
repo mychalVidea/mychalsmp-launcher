@@ -325,12 +325,128 @@ pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
     dedup
 }
 
+static MODRINTH_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static MODRINTH_SEARCH_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>> =
+    std::sync::OnceLock::new();
+static MODRINTH_PROJECT_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>> =
+    std::sync::OnceLock::new();
+
+const MODRINTH_SEARCH_CACHE_TTL: Duration = Duration::from_secs(45);
+const MODRINTH_SEARCH_CACHE_MAX: usize = 40;
+const MODRINTH_PROJECT_CACHE_TTL: Duration = Duration::from_secs(600);
+const MODRINTH_PROJECT_CACHE_MAX: usize = 120;
+
 fn modrinth_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("MychalSMP-Launcher/1.4.6 (https://www.mychalsmp.net)")
-        .build()
-        .unwrap_or_default()
+    MODRINTH_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .pool_idle_timeout(Duration::from_secs(90))
+                .pool_max_idle_per_host(8)
+                .user_agent(format!(
+                    "SMPClient/{} (https://www.mychalsmp.net)",
+                    crate::config::APP_VERSION
+                ))
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+fn modrinth_search_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>> {
+    MODRINTH_SEARCH_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn modrinth_project_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>> {
+    MODRINTH_PROJECT_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn get_cached_ttl_entry(
+    cache_mutex: &std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>,
+    key: &str,
+    ttl: Duration,
+) -> Option<Value> {
+    let cache = cache_mutex.lock().ok()?;
+    let (ts, val) = cache.get(key)?;
+    if ts.elapsed() <= ttl {
+        Some(val.clone())
+    } else {
+        None
+    }
+}
+
+fn put_cached_ttl_entry(
+    cache_mutex: &std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>,
+    key: String,
+    val: Value,
+    ttl: Duration,
+    max_entries: usize,
+) {
+    if let Ok(mut cache) = cache_mutex.lock() {
+        if cache.len() >= max_entries {
+            cache.retain(|_, (ts, _)| ts.elapsed() <= ttl);
+            if cache.len() >= max_entries {
+                cache.clear();
+            }
+        }
+        cache.insert(key, (std::time::Instant::now(), val));
+    }
+}
+
+pub async fn get_modrinth_project_detail(id_or_slug: &str) -> Result<Value, String> {
+    let key = id_or_slug.trim().to_string();
+    if key.is_empty() {
+        return Err("Chybí ID nebo slug projektu.".to_string());
+    }
+    let cache_key = key.to_ascii_lowercase();
+    if let Some(hit) = get_cached_ttl_entry(modrinth_project_cache(), &cache_key, MODRINTH_PROJECT_CACHE_TTL) {
+        return Ok(hit);
+    }
+
+    let client = modrinth_client();
+    let url = format!(
+        "https://api.modrinth.com/v2/project/{}",
+        urlencoding::encode(&key)
+    );
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Modrinth project HTTP {}", resp.status().as_u16()));
+    }
+    let data: Value = resp.json().await.map_err(|e| e.to_string())?;
+
+    put_cached_ttl_entry(
+        modrinth_project_cache(),
+        cache_key,
+        data.clone(),
+        MODRINTH_PROJECT_CACHE_TTL,
+        MODRINTH_PROJECT_CACHE_MAX,
+    );
+    if let Some(pid) = data.get("id").and_then(|v| v.as_str()) {
+        put_cached_ttl_entry(
+            modrinth_project_cache(),
+            pid.to_ascii_lowercase(),
+            data.clone(),
+            MODRINTH_PROJECT_CACHE_TTL,
+            MODRINTH_PROJECT_CACHE_MAX,
+        );
+    }
+    if let Some(slug) = data.get("slug").and_then(|v| v.as_str()) {
+        put_cached_ttl_entry(
+            modrinth_project_cache(),
+            slug.to_ascii_lowercase(),
+            data.clone(),
+            MODRINTH_PROJECT_CACHE_TTL,
+            MODRINTH_PROJECT_CACHE_MAX,
+        );
+    }
+
+    Ok(data)
 }
 
 pub fn compute_sha1_file(path: &Path) -> Option<String> {
@@ -383,15 +499,32 @@ pub async fn search_modrinth_api(
     offset: u32,
     limit: u32,
 ) -> Result<Value, String> {
-    let client = modrinth_client();
     let facets_str = build_modrinth_catalog_facets(project_type, loader, category, version);
     let sort_index = if query.trim().is_empty() { "downloads" } else { "relevance" };
+    let clamped_limit = limit.clamp(1, 50);
+    let search_cache_key = format!(
+        "{}|{}|{}|{}|{}",
+        query.trim().to_ascii_lowercase(),
+        facets_str,
+        offset,
+        clamped_limit,
+        sort_index
+    );
+    if let Some(cached) = get_cached_ttl_entry(
+        modrinth_search_cache(),
+        &search_cache_key,
+        MODRINTH_SEARCH_CACHE_TTL,
+    ) {
+        return Ok(cached);
+    }
+
+    let client = modrinth_client();
     let url = format!(
         "https://api.modrinth.com/v2/search?query={}&facets={}&offset={}&limit={}&index={}",
         urlencoding::encode(query),
         urlencoding::encode(&facets_str),
         offset,
-        limit.clamp(1, 50),
+        clamped_limit,
         sort_index
     );
 
@@ -431,6 +564,14 @@ pub async fn search_modrinth_api(
             }
         }
     }
+
+    put_cached_ttl_entry(
+        modrinth_search_cache(),
+        search_cache_key,
+        data.clone(),
+        MODRINTH_SEARCH_CACHE_TTL,
+        MODRINTH_SEARCH_CACHE_MAX,
+    );
 
     Ok(data)
 }

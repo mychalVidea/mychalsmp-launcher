@@ -2894,18 +2894,28 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn parse_version_parts(raw: &str) -> Vec<u32> {
+    let clean = raw
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("");
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    clean
+        .split('.')
+        .filter_map(|s| s.trim().parse::<u32>().ok())
+        .collect()
+}
+
 fn is_newer_version(remote: &str, local: &str) -> bool {
-    if remote.is_empty() || local.is_empty() {
+    let r_parts = parse_version_parts(remote);
+    let l_parts = parse_version_parts(local);
+    if r_parts.is_empty() || l_parts.is_empty() {
         return false;
     }
-    let r_parts: Vec<u32> = remote
-        .split('.')
-        .filter_map(|s| s.parse::<u32>().ok())
-        .collect();
-    let l_parts: Vec<u32> = local
-        .split('.')
-        .filter_map(|s| s.parse::<u32>().ok())
-        .collect();
 
     for i in 0..r_parts.len().max(l_parts.len()) {
         let r = r_parts.get(i).copied().unwrap_or(0);
@@ -2998,6 +3008,16 @@ mod tests {
         assert!(!is_newer_version("1.7.13", "1.7.13"));
         assert!(!is_newer_version("1.7.12", "1.7.13"));
         assert!(!is_newer_version("", "1.7.13"));
+
+        // 4-part SMPClient versions: main.major.casual.patch (e.g. 1.10.0.1)
+        assert!(is_newer_version("1.10.0.1", "1.10.0"));
+        assert!(is_newer_version("v1.10.0.2", "1.10.0.1"));
+        assert!(is_newer_version("1.10.1", "1.10.0.9"));
+        assert!(is_newer_version("1.10.1.0", "1.10.0.9"));
+        assert!(is_newer_version("1.11.0.0", "1.10.9.9"));
+        assert!(!is_newer_version("1.10.0.1", "1.10.0.1"));
+        assert!(!is_newer_version("1.10.0", "1.10.0.1"));
+        assert!(!is_newer_version("1.10.0.0", "1.10.0"));
     }
 
     #[test]

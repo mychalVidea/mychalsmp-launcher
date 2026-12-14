@@ -2425,15 +2425,23 @@
         if (modProjectInFlight.has(modIdOrSlug)) {
             return modProjectInFlight.get(modIdOrSlug);
         }
-        if (typeof fetch !== 'function') return null;
-
         const reqPromise = (async () => {
             try {
-                const resp = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(modIdOrSlug)}`, {
-                    headers: { 'Accept': 'application/json' }
-                });
-                if (!resp.ok) return null;
-                const json = await resp.json();
+                let json = null;
+                if (window.api && typeof window.api.getModrinthProjectDetail === 'function') {
+                    const res = await window.api.getModrinthProjectDetail(modIdOrSlug);
+                    if (res && typeof res === 'object' && !res.error && !res.previewMode) {
+                        json = res;
+                    }
+                }
+                if (!json && typeof fetch === 'function') {
+                    const resp = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(modIdOrSlug)}`, {
+                        headers: { 'Accept': 'application/json' }
+                    });
+                    if (resp.ok) {
+                        json = await resp.json();
+                    }
+                }
                 if (!json || typeof json !== 'object') return null;
                 setCachedModProject(modIdOrSlug, json);
                 if (json.id && json.id !== modIdOrSlug) {

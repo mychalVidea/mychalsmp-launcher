@@ -22,8 +22,11 @@
       getActiveSession: async () => ({ running: false }),
       isGameRunning: async () => false,
       pingServer: async () => ({ online: false }),
+      pingServersBatch: async () => ({ results: [] }),
+      getModrinthProjectDetail: async () => null,
       detectJavas: async () => [],
-      checkUpdates: async () => ({ hasUpdate: false })
+      checkUpdates: async () => ({ hasUpdate: false }),
+      consumePendingPostLaunchEvents: async () => ({ exit: null, crash: null, logs: [], activeTab: null })
     }, {
       get(target, prop) {
         if (prop in target) return target[prop];
@@ -88,7 +91,8 @@
     saveConfig: (cfg) => invoke('save_config', { cfg }),
 
     // Server Status & Ping
-    pingServer: (ip, port) => invoke('ping_server', { ip, port: Number(port) || 25565 }),
+    pingServer: (ip, port, force = false) => invoke('ping_server', { ip, port: Number(port) || 25565, force }),
+    pingServersBatch: (servers, force = false) => invoke('ping_servers_batch', { servers, force }),
 
     // Authentication
     loginOffline: (username) => invoke('login_offline', { username }),
@@ -122,6 +126,7 @@
       }
       return (res && Array.isArray(res.hits)) ? res.hits : res;
     },
+    getModrinthProjectDetail: (idOrSlug) => invoke('get_modrinth_project_detail', { idOrSlug }),
     downloadModOrPack: (options) => invoke('download_mod_or_pack', { options }),
     installModpack: (options) => invoke('install_modrinth_modpack', { options }),
     checkProfileModUpdates: (profileId) => invoke('check_profile_mod_updates', { profileId: profileId ?? null }),
@@ -195,6 +200,8 @@
     isMaximized: () => invoke('window_is_maximized'),
     isTrayAvailable: () => invoke('is_tray_available_cmd'),
     trimMemory: () => send('trim_memory'),
+    setActiveTab: (tab) => send('set_active_tab', { tab }),
+    consumePendingPostLaunchEvents: () => invoke('consume_pending_post_launch_events'),
     onMaximizeChange: (callback) => on('window-maximize-change', callback),
 
     // File Dialogs & Shell

@@ -1,8 +1,66 @@
+use futures_util::future::join_all;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
+
+const PING_CACHE_TTL: Duration = Duration::from_secs(6);
+const PING_CACHE_MAX_ENTRIES: usize = 64;
+
+static PING_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static PING_CACHE: OnceLock<Mutex<HashMap<(String, u16), (Instant, Value)>>> = OnceLock::new();
+
+fn ping_http_client() -> &'static reqwest::Client {
+    PING_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_millis(4000))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .pool_max_idle_per_host(4)
+            .user_agent(format!("SMPClient/{}", crate::config::APP_VERSION))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+fn ping_cache() -> &'static Mutex<HashMap<(String, u16), (Instant, Value)>> {
+    PING_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn normalize_ping_target(host: &str, port: u16) -> (String, u16) {
+    let clean_host = if host.trim().is_empty() {
+        "mychalsmp.net".to_string()
+    } else {
+        host.trim().to_ascii_lowercase()
+    };
+    let clean_port = if port == 0 { 25565 } else { port };
+    (clean_host, clean_port)
+}
+
+fn get_cached_ping(host: &str, port: u16) -> Option<Value> {
+    let key = (host.to_string(), port);
+    let cache = ping_cache().lock().ok()?;
+    let (ts, val) = cache.get(&key)?;
+    if ts.elapsed() <= PING_CACHE_TTL {
+        Some(val.clone())
+    } else {
+        None
+    }
+}
+
+fn put_cached_ping(host: &str, port: u16, value: &Value) {
+    if let Ok(mut cache) = ping_cache().lock() {
+        if cache.len() >= PING_CACHE_MAX_ENTRIES {
+            cache.retain(|_, (ts, _)| ts.elapsed() <= PING_CACHE_TTL);
+            if cache.len() >= PING_CACHE_MAX_ENTRIES {
+                cache.clear();
+            }
+        }
+        cache.insert((host.to_string(), port), (Instant::now(), value.clone()));
+    }
+}
 
 fn write_varint(mut value: i32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(5);
@@ -165,11 +223,7 @@ async fn direct_slp_ping(host: &str, port: u16) -> Result<Value, String> {
 
 async fn http_fallback_ping(host: &str) -> Result<Value, String> {
     let url = format!("https://api.mcstatus.io/v2/status/java/{}", host);
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(4000))
-        .user_agent("MychalSMP-Launcher/1.4.6")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ping_http_client();
 
     let start = Instant::now();
     let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
@@ -212,35 +266,76 @@ async fn http_fallback_ping(host: &str) -> Result<Value, String> {
 }
 
 pub async fn ping_minecraft_server(host: &str, port: u16) -> Value {
-    let host = if host.trim().is_empty() {
-        "mychalsmp.net"
-    } else {
-        host.trim()
-    };
-    let port = if port == 0 { 25565 } else { port };
+    ping_minecraft_server_cached(host, port, false).await
+}
 
-    if let Ok(res) = direct_slp_ping(host, port).await {
-        return res;
-    }
-    if let Ok(res) = http_fallback_ping(host).await {
-        return res;
-    }
-    if host == "mychalsmp.net" || host == "mychalsmp.xyz" {
-        if let Ok(res) = direct_slp_ping("130.61.89.37", 25565).await {
-            return res;
+pub async fn ping_minecraft_server_cached(host: &str, port: u16, force_refresh: bool) -> Value {
+    let (clean_host, clean_port) = normalize_ping_target(host, port);
+
+    if !force_refresh {
+        if let Some(hit) = get_cached_ping(&clean_host, clean_port) {
+            return hit;
         }
     }
 
-    json!({
-        "online": false,
-        "players": {
-            "online": 0,
-            "max": 0,
-            "sample": []
-        },
-        "version": "Offline",
-        "motd": "Server je momentálně nedostupný",
-        "latency": 0
-    })
+    let result = if let Ok(res) = direct_slp_ping(&clean_host, clean_port).await {
+        res
+    } else if let Ok(res) = http_fallback_ping(&clean_host).await {
+        res
+    } else if clean_host == "mychalsmp.net" || clean_host == "mychalsmp.xyz" {
+        if let Ok(res) = direct_slp_ping("130.61.89.37", 25565).await {
+            res
+        } else {
+            json!({
+                "online": false,
+                "players": { "online": 0, "max": 0, "sample": [] },
+                "version": "Offline",
+                "motd": "Server je momentálně nedostupný",
+                "latency": 0
+            })
+        }
+    } else {
+        json!({
+            "online": false,
+            "players": { "online": 0, "max": 0, "sample": [] },
+            "version": "Offline",
+            "motd": "Server je momentálně nedostupný",
+            "latency": 0
+        })
+    };
+
+    put_cached_ping(&clean_host, clean_port, &result);
+    result
+}
+
+pub async fn ping_servers_batch(targets: Vec<(String, u16)>, force_refresh: bool) -> Vec<Value> {
+    let futs = targets.into_iter().map(|(host, port)| async move {
+        let (clean_host, clean_port) = normalize_ping_target(&host, port);
+        let status = ping_minecraft_server_cached(&clean_host, clean_port, force_refresh).await;
+        json!({
+            "ip": host,
+            "port": clean_port,
+            "status": status
+        })
+    });
+    join_all(futs).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ping_cache_stores_and_retrieves_normalized_targets() {
+        let (h, p) = normalize_ping_target("  MYCHALSMP.NET ", 0);
+        assert_eq!(h, "mychalsmp.net");
+        assert_eq!(p, 25565);
+
+        let sample = json!({ "online": true, "latency": 12 });
+        put_cached_ping("cache-test.local", 25565, &sample);
+        let hit = get_cached_ping("cache-test.local", 25565);
+        assert_eq!(hit, Some(sample));
+        assert_eq!(get_cached_ping("nonexistent-cache-test.local", 25565), None);
+    }
 }
 

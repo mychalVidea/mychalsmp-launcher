@@ -13,7 +13,9 @@ pub mod warden;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager, Window};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Window};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Configuration Commands
@@ -41,8 +43,29 @@ fn save_config(cfg: Value) -> Value {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-async fn ping_server(ip: String, port: u16) -> Value {
-    crate::ping::ping_minecraft_server(&ip, port).await
+async fn ping_server(ip: String, port: u16, force: Option<bool>) -> Value {
+    crate::ping::ping_minecraft_server_cached(&ip, port, force.unwrap_or(false)).await
+}
+
+#[tauri::command]
+async fn ping_servers_batch(servers: Vec<Value>, force: Option<bool>) -> Value {
+    let targets: Vec<(String, u16)> = servers
+        .into_iter()
+        .filter_map(|s| {
+            let ip = s.get("ip").and_then(|v| v.as_str())?.trim().to_string();
+            if ip.is_empty() {
+                return None;
+            }
+            let port = s
+                .get("port")
+                .and_then(|v| v.as_u64())
+                .and_then(|p| u16::try_from(p).ok())
+                .unwrap_or(25565);
+            Some((ip, port))
+        })
+        .collect();
+    let results = crate::ping::ping_servers_batch(targets, force.unwrap_or(false)).await;
+    json!({ "results": results })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -753,7 +776,16 @@ async fn search_modrinth(
 }
 
 #[tauri::command]
+async fn get_modrinth_project_detail(id_or_slug: String) -> Value {
+    match crate::mods::get_modrinth_project_detail(&id_or_slug).await {
+        Ok(v) => v,
+        Err(e) => json!({ "error": e }),
+    }
+}
+
+#[tauri::command]
 async fn download_mod_or_pack(app: AppHandle, options: Value) -> Value {
+    let _guard = BusyDownloadGuard::enter();
     match crate::mods::download_mod_or_pack_with_deps(&app, &options).await {
         Ok(v) => v,
         Err(e) => json!({ "success": false, "error": e }),
@@ -762,6 +794,7 @@ async fn download_mod_or_pack(app: AppHandle, options: Value) -> Value {
 
 #[tauri::command]
 async fn install_modrinth_modpack(app: AppHandle, options: Value) -> Value {
+    let _guard = BusyDownloadGuard::enter();
     match crate::mods::install_modrinth_modpack(Some(&app), &options).await {
         Ok(v) => v,
         Err(e) => json!({ "success": false, "error": e }),
@@ -1005,16 +1038,173 @@ fn open_keyarts_folder() -> Value {
 // 8. Window Controls Commands
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub static TRAY_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static ALLOW_APP_EXIT: AtomicBool = AtomicBool::new(false);
+static HIBERNATED_RESTORE: AtomicBool = AtomicBool::new(false);
+static WAKE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static MINIMIZE_HIBERNATE_PENDING: AtomicBool = AtomicBool::new(false);
+static ACTIVE_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+
+struct BusyDownloadGuard;
+
+impl BusyDownloadGuard {
+    fn enter() -> Self {
+        ACTIVE_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for BusyDownloadGuard {
+    fn drop(&mut self) {
+        ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default)]
+struct UiHibernationState {
+    active_tab: Option<String>,
+    pending_exit: Option<Value>,
+    pending_crash: Option<Value>,
+    pending_logs: Vec<String>,
+}
+
+static UI_HIBERNATION_STATE: OnceLock<Mutex<UiHibernationState>> = OnceLock::new();
+
+fn ui_hibernation_state() -> &'static Mutex<UiHibernationState> {
+    UI_HIBERNATION_STATE.get_or_init(|| Mutex::new(UiHibernationState::default()))
+}
+
+pub fn store_pending_post_launch_events(
+    exit_payload: Value,
+    crash_payload: Option<Value>,
+    logs_snapshot: Vec<String>,
+) {
+    if let Ok(mut st) = ui_hibernation_state().lock() {
+        st.pending_exit = Some(exit_payload);
+        st.pending_crash = crash_payload;
+        st.pending_logs = logs_snapshot;
+    }
+}
 
 pub fn is_tray_available() -> bool {
-    TRAY_AVAILABLE.load(std::sync::atomic::Ordering::SeqCst)
+    TRAY_AVAILABLE.load(Ordering::SeqCst)
+}
+
+fn trim_memory_internal() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn can_hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
+    (is_tray_available() || crate::launcher::is_game_running())
+        && app.get_webview_window("ms-auth").is_none()
+        && !crate::launcher::is_launching_before_game_spawn()
+        && ACTIVE_DOWNLOADS.load(Ordering::SeqCst) == 0
+}
+
+pub fn hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(win) = app.get_webview_window("main") else {
+        return true;
+    };
+
+    let _ = win.hide();
+    let _ = app.emit("window-hidden-to-tray", ());
+
+    if !can_hibernate_main_window(app) {
+        trim_memory_internal();
+        return false;
+    }
+
+    HIBERNATED_RESTORE.store(true, Ordering::SeqCst);
+    if !crate::launcher::is_game_running() {
+        crate::launcher::invalidate_prewarmed_launch_cache();
+    }
+
+    let app_destroy = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app_destroy.get_webview_window("main") {
+            let _ = w.destroy();
+        }
+    });
+
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        trim_memory_internal();
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        trim_memory_internal();
+    });
+
+    true
+}
+
+pub fn wake_main_window<R: Runtime>(app: &AppHandle<R>) {
+    let app_h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_h.get_webview_window("main") {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+            let _ = app_h.emit("window-restored-from-tray", ());
+            return;
+        }
+
+        if WAKE_IN_PROGRESS.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        HIBERNATED_RESTORE.store(true, Ordering::SeqCst);
+
+        let build_res = if let Some(win_cfg) = app_h.config().app.windows.first().cloned() {
+            match WebviewWindowBuilder::from_config(&app_h, &win_cfg) {
+                Ok(b) => b.visible(true).focused(true).build(),
+                Err(_) => WebviewWindowBuilder::new(&app_h, "main", WebviewUrl::App("index.html".into()))
+                    .title("SMPClient")
+                    .inner_size(1080.0, 700.0)
+                    .min_inner_size(980.0, 640.0)
+                    .decorations(false)
+                    .center()
+                    .visible(true)
+                    .focused(true)
+                    .build(),
+            }
+        } else {
+            WebviewWindowBuilder::new(&app_h, "main", WebviewUrl::App("index.html".into()))
+                .title("SMPClient")
+                .inner_size(1080.0, 700.0)
+                .min_inner_size(980.0, 640.0)
+                .decorations(false)
+                .center()
+                .visible(true)
+                .focused(true)
+                .build()
+        };
+
+        WAKE_IN_PROGRESS.store(false, Ordering::SeqCst);
+        if let Ok(win) = build_res {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    });
 }
 
 #[tauri::command]
 fn window_minimize(window: Window) {
     let _ = window.minimize();
     let _ = window.emit("window-hidden-to-tray", ());
+    if is_tray_available() {
+        let app_h = window.app_handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(180));
+            hibernate_main_window(&app_h);
+        });
+    }
 }
 
 #[tauri::command]
@@ -1031,9 +1221,9 @@ fn window_maximize(window: Window) {
 #[tauri::command]
 fn window_close(window: Window) {
     if is_tray_available() || crate::launcher::is_game_running() {
-        let _ = window.hide();
-        let _ = window.emit("window-hidden-to-tray", ());
+        hibernate_main_window(window.app_handle());
     } else {
+        ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
         window.app_handle().exit(0);
     }
 }
@@ -1045,15 +1235,34 @@ fn window_is_maximized(window: Window) -> bool {
 
 #[tauri::command]
 fn trim_memory() {
-    #[cfg(target_os = "linux")]
-    unsafe {
-        libc::malloc_trim(0);
+    trim_memory_internal();
+}
+
+#[tauri::command]
+fn set_active_tab(tab: String) {
+    let clean = tab.trim().to_string();
+    if !clean.is_empty() {
+        if let Ok(mut st) = ui_hibernation_state().lock() {
+            st.active_tab = Some(clean);
+        }
     }
-    #[cfg(target_os = "windows")]
-    unsafe {
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+}
+
+#[tauri::command]
+fn consume_pending_post_launch_events() -> Value {
+    if let Ok(mut st) = ui_hibernation_state().lock() {
+        let exit = st.pending_exit.take();
+        let crash = st.pending_crash.take();
+        let logs = std::mem::take(&mut st.pending_logs);
+        let active_tab = st.active_tab.clone();
+        return json!({
+            "exit": exit,
+            "crash": crash,
+            "logs": logs,
+            "activeTab": active_tab
+        });
     }
+    json!({ "exit": null, "crash": null, "logs": [], "activeTab": null })
 }
 
 #[tauri::command]
@@ -1365,6 +1574,7 @@ async fn check_for_updates() -> Value {
 
 #[tauri::command]
 async fn apply_update(app: AppHandle, asset_url: String) -> Value {
+    let _guard = BusyDownloadGuard::enter();
     crate::services::apply_update(Some(&app), &asset_url).await
 }
 
@@ -1384,15 +1594,23 @@ where
 #[tauri::command]
 fn get_boot_flags() -> Value {
     let post_update_tag = parse_post_update_arg(std::env::args());
+    let hibernated_restore = HIBERNATED_RESTORE.swap(false, Ordering::SeqCst);
+    let active_tab = ui_hibernation_state()
+        .lock()
+        .ok()
+        .and_then(|st| st.active_tab.clone());
     json!({
         "version": crate::config::APP_VERSION,
         "postUpdateTag": post_update_tag,
-        "isPostUpdate": post_update_tag.is_some()
+        "isPostUpdate": post_update_tag.is_some(),
+        "hibernatedRestore": hibernated_restore,
+        "activeTab": active_tab
     })
 }
 
 #[tauri::command]
 fn restart_launcher(app: AppHandle, target_version: Option<String>) {
+    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
     let post_update_arg = target_version
         .as_deref()
         .map(|v| v.trim().trim_start_matches('v'))
@@ -1701,11 +1919,7 @@ fn is_tray_supported_on_linux() -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-                let _ = window.emit("window-restored-from-tray", ());
-            }
+            wake_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
@@ -1713,6 +1927,7 @@ pub fn run() {
             get_config,
             save_config,
             ping_server,
+            ping_servers_batch,
             login_offline,
             login_microsoft,
             refresh_microsoft_profile,
@@ -1726,6 +1941,7 @@ pub fn run() {
             get_installed_versions,
             preload_launch_environment,
             search_modrinth,
+            get_modrinth_project_detail,
             download_mod_or_pack,
             install_modrinth_modpack,
             check_profile_mod_updates,
@@ -1794,7 +2010,9 @@ pub fn run() {
             toggle_profile_pack,
             delete_profile_pack,
             trim_memory,
-            is_tray_available_cmd
+            is_tray_available_cmd,
+            set_active_tab,
+            consume_pending_post_launch_events
         ])
         .setup(|app| {
             let cfg = crate::config::load_config();
@@ -1839,12 +2057,7 @@ pub fn run() {
                             .show_menu_on_left_click(false)
                             .on_menu_event(|app_handle, event| match event.id.as_ref() {
                                 "show" => {
-                                    if let Some(win) = app_handle.get_webview_window("main") {
-                                        let _ = win.show();
-                                        let _ = win.unminimize();
-                                        let _ = win.set_focus();
-                                        let _ = app_handle.emit("window-restored-from-tray", ());
-                                    }
+                                    wake_main_window(app_handle);
                                 }
                                 "kill_game" => {
                                     let _ = crate::launcher::kill_game();
@@ -1853,6 +2066,7 @@ pub fn run() {
                                     }
                                 }
                                 "quit" => {
+                                    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                                     let _ = crate::launcher::kill_game();
                                     app_handle.exit(0);
                                 }
@@ -1866,17 +2080,14 @@ pub fn run() {
                                 } = event
                                 {
                                     let app_handle = tray.app_handle();
-                                    if let Some(win) = app_handle.get_webview_window("main") {
-                                        let is_vis = win.is_visible().unwrap_or(false);
-                                        if is_vis {
-                                            let _ = win.hide();
-                                            let _ = app_handle.emit("window-hidden-to-tray", ());
-                                        } else {
-                                            let _ = win.show();
-                                            let _ = win.unminimize();
-                                            let _ = win.set_focus();
-                                            let _ = app_handle.emit("window-restored-from-tray", ());
-                                        }
+                                    let is_vis = app_handle
+                                        .get_webview_window("main")
+                                        .and_then(|win| win.is_visible().ok())
+                                        .unwrap_or(false);
+                                    if is_vis {
+                                        hibernate_main_window(app_handle);
+                                    } else {
+                                        wake_main_window(app_handle);
                                     }
                                 }
                             });
@@ -1915,17 +2126,47 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    if is_tray_available() || crate::launcher::is_game_running() {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        let _ = window.emit("window-hidden-to-tray", ());
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        if is_tray_available() || crate::launcher::is_game_running() {
+                            api.prevent_close();
+                            hibernate_main_window(window.app_handle());
+                        } else {
+                            ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+                        }
                     }
+                    tauri::WindowEvent::Resized(_) => {
+                        if is_tray_available()
+                            && window.is_minimized().unwrap_or(false)
+                            && !MINIMIZE_HIBERNATE_PENDING.swap(true, Ordering::SeqCst)
+                        {
+                            let app_h = window.app_handle().clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(250));
+                                MINIMIZE_HIBERNATE_PENDING.store(false, Ordering::SeqCst);
+                                if let Some(w) = app_h.get_webview_window("main") {
+                                    if w.is_minimized().unwrap_or(false) {
+                                        hibernate_main_window(&app_h);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if !ALLOW_APP_EXIT.load(Ordering::SeqCst)
+                    && (is_tray_available() || crate::launcher::is_game_running())
+                {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
