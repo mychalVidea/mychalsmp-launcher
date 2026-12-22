@@ -1196,8 +1196,8 @@
                     }
                 }
             }
-        } else {
-            // Žádné URL nebylo zadáno: okamžitě načteme vestavěný skin
+        } else if (skinUrl !== undefined) {
+            // Explicit null/empty skin URL: immediately render bundled Steve/Alex fallback
             try {
                 viewer.loadSkin(defaultFallbackSkin, { model });
                 if (viewer.playerObject) {
