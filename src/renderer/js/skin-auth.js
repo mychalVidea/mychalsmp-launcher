@@ -300,6 +300,143 @@
     let mojangProfileFetchAccountKey = null;
     let lastMojangProfileCache = { accountKey: null, fetchedAt: 0, res: null };
     let lastRenderedCapesSignature = '';
+    const CAPE_PREVIEW_DWELL_MS = 100;
+    const CAPE_PREVIEW_LEAVE_GRACE_MS = 120;
+    const CAPE_PREVIEW_TURN_MS = 420;
+    let capePreviewHoverTimer = null;
+    let capePreviewLeaveTimer = null;
+    let capePreviewTurnRaf = null;
+    let capePreviewActive = false;
+    let capePreviewSavedYaw = 0;
+    let capePreviewSavedBadgeVisible = false;
+    let capePreviewSavedBadgeText = '';
+
+    function getCharacterBackFacingYaw() {
+        if (!skinViewer || !skinViewer.camera) return Math.PI;
+        return Math.atan2(skinViewer.camera.position.x, skinViewer.camera.position.z) + Math.PI;
+    }
+
+    function normalizeShortestAngleDelta(fromRad, toRad) {
+        let delta = (toRad - fromRad) % (Math.PI * 2);
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+        return delta;
+    }
+
+    function animateCharacterViewerYaw(targetYaw, durationMs = CAPE_PREVIEW_TURN_MS, onComplete = null) {
+        if (capePreviewTurnRaf) {
+            window.cancelAnimationFrame(capePreviewTurnRaf);
+            capePreviewTurnRaf = null;
+        }
+        if (!skinViewer || skinViewer._disposed || !skinViewer.playerWrapper) {
+            if (typeof onComplete === 'function') onComplete();
+            return;
+        }
+        const startYaw = skinViewer.playerWrapper.rotation.y || 0;
+        const delta = normalizeShortestAngleDelta(startYaw, targetYaw);
+        if (Math.abs(delta) < 0.004) {
+            skinViewer.playerWrapper.rotation.y = targetYaw;
+            try { skinViewer.render(); } catch (_) { }
+            if (typeof onComplete === 'function') onComplete();
+            return;
+        }
+        const startTime = performance.now();
+        const step = (now) => {
+            if (!skinViewer || skinViewer._disposed || !skinViewer.playerWrapper) {
+                capePreviewTurnRaf = null;
+                return;
+            }
+            const t = Math.min(1, Math.max(0, (now - startTime) / durationMs));
+            const eased = 1 - Math.pow(1 - t, 4); // Apple spring-out curve
+            skinViewer.playerWrapper.rotation.y = startYaw + delta * eased;
+            try { skinViewer.render(); } catch (_) { }
+            if (t < 1) {
+                capePreviewTurnRaf = window.requestAnimationFrame(step);
+            } else {
+                capePreviewTurnRaf = null;
+                if (typeof onComplete === 'function') onComplete();
+            }
+        };
+        capePreviewTurnRaf = window.requestAnimationFrame(step);
+    }
+
+    function resetCapePreviewState(immediate = false) {
+        if (capePreviewHoverTimer) {
+            clearTimeout(capePreviewHoverTimer);
+            capePreviewHoverTimer = null;
+        }
+        if (capePreviewLeaveTimer) {
+            clearTimeout(capePreviewLeaveTimer);
+            capePreviewLeaveTimer = null;
+        }
+        if (!capePreviewActive) {
+            if (immediate && capePreviewTurnRaf) {
+                window.cancelAnimationFrame(capePreviewTurnRaf);
+                capePreviewTurnRaf = null;
+            }
+            return;
+        }
+        capePreviewActive = false;
+
+        const equippedBadge = document.getElementById('equippedCapeBadge');
+        const equippedName = document.getElementById('equippedCapeName');
+        if (equippedBadge && equippedName) {
+            equippedBadge.style.display = capePreviewSavedBadgeVisible ? 'block' : 'none';
+            equippedName.textContent = capePreviewSavedBadgeText;
+        }
+
+        if (skinViewer && !skinViewer._disposed) {
+            applySkinAndCapeToViewer(skinViewer, {
+                capeUrl: activeMojangCapeUrl || null,
+                backEquipment: isBackEquipmentElytra ? 'elytra' : 'cape'
+            });
+            if (immediate) {
+                if (capePreviewTurnRaf) {
+                    window.cancelAnimationFrame(capePreviewTurnRaf);
+                    capePreviewTurnRaf = null;
+                }
+                if (skinViewer.playerWrapper) {
+                    skinViewer.playerWrapper.rotation.y = capePreviewSavedYaw;
+                }
+                skinViewer.autoRotate = isAutoRotateActive;
+                try { skinViewer.render(); } catch (_) { }
+            } else {
+                animateCharacterViewerYaw(capePreviewSavedYaw, CAPE_PREVIEW_TURN_MS, () => {
+                    if (skinViewer && !skinViewer._disposed && !capePreviewActive) {
+                        skinViewer.autoRotate = isAutoRotateActive;
+                    }
+                });
+            }
+        }
+    }
+
+    function startCapePreview(cape) {
+        if (capePreviewLeaveTimer) {
+            clearTimeout(capePreviewLeaveTimer);
+            capePreviewLeaveTimer = null;
+        }
+        if (!cape || !cape.url || !skinViewer || skinViewer._disposed || !isTabPaneVisible('character')) {
+            return;
+        }
+        const equippedBadge = document.getElementById('equippedCapeBadge');
+        const equippedName = document.getElementById('equippedCapeName');
+        if (!capePreviewActive) {
+            capePreviewSavedYaw = skinViewer.playerWrapper ? (skinViewer.playerWrapper.rotation.y || 0) : 0;
+            capePreviewSavedBadgeVisible = !!(equippedBadge && equippedBadge.style.display !== 'none');
+            capePreviewSavedBadgeText = equippedName ? (equippedName.textContent || '') : '';
+            capePreviewActive = true;
+            skinViewer.autoRotate = false;
+        }
+        applySkinAndCapeToViewer(skinViewer, {
+            capeUrl: cape.url,
+            backEquipment: 'cape'
+        });
+        if (equippedBadge && equippedName) {
+            equippedBadge.style.display = 'block';
+            equippedName.textContent = cape.alias || 'Plášť';
+        }
+        animateCharacterViewerYaw(getCharacterBackFacingYaw(), CAPE_PREVIEW_TURN_MS);
+    }
     const MOJANG_PROFILE_CACHE_TTL_MS = 60000;
 
     // 🛡️ Globální pojistka smyčky pro skinview3d: zamezuje duplicitním requestAnimationFrame smyčkám a odemyká plný 60-240 FPS render
@@ -1127,6 +1264,7 @@
             heroSkinViewer = null;
             heroSkinNeedsSync = true;
         } else {
+            if (typeof resetCapePreviewState === 'function') resetCapePreviewState(true);
             skinViewer = null;
             characterSkinNeedsSync = true;
         }
@@ -1416,6 +1554,14 @@
             skinViewer.controls.enablePan = false;
             skinViewer.autoRotate = isAutoRotateActive;
             skinViewer.autoRotateSpeed = 1.8;
+            if (skinViewer.controls && typeof skinViewer.controls.addEventListener === 'function') {
+                skinViewer.controls.addEventListener('start', () => {
+                    if (capePreviewTurnRaf) {
+                        window.cancelAnimationFrame(capePreviewTurnRaf);
+                        capePreviewTurnRaf = null;
+                    }
+                });
+            }
             skinViewer.animation = isFlyingAnimationActive
                 ? (createCapeFlyingAnimation() || new window.skinview3d.FlyingAnimation())
                 : (createCapeIdleAnimation() || new window.skinview3d.IdleAnimation());
@@ -1812,13 +1958,56 @@
                         if (canvas) drawCapeModelThumb(c.url, canvas);
                     });
 
-                    // Bind click to equip cape on Mojang account
+                    const capesById = new Map(capes.map(c => [String(c.id), c]));
+
+                    // Bind click to equip cape + hover (>100ms) for 3D back-facing preview
                     container.querySelectorAll('.cape-item-card').forEach(card => {
+                        const capeId = card.dataset.capeId;
+                        const capeObj = capesById.get(String(capeId));
+
+                        card.addEventListener('pointerenter', () => {
+                            if (!capeObj) return;
+                            if (capePreviewLeaveTimer) {
+                                clearTimeout(capePreviewLeaveTimer);
+                                capePreviewLeaveTimer = null;
+                            }
+                            if (capePreviewHoverTimer) {
+                                clearTimeout(capePreviewHoverTimer);
+                            }
+                            capePreviewHoverTimer = setTimeout(() => {
+                                capePreviewHoverTimer = null;
+                                startCapePreview(capeObj);
+                            }, CAPE_PREVIEW_DWELL_MS);
+                        });
+
+                        card.addEventListener('pointerleave', () => {
+                            if (capePreviewHoverTimer) {
+                                clearTimeout(capePreviewHoverTimer);
+                                capePreviewHoverTimer = null;
+                            }
+                            if (!capePreviewActive) return;
+                            if (capePreviewLeaveTimer) {
+                                clearTimeout(capePreviewLeaveTimer);
+                            }
+                            capePreviewLeaveTimer = setTimeout(() => {
+                                capePreviewLeaveTimer = null;
+                                resetCapePreviewState(false);
+                            }, CAPE_PREVIEW_LEAVE_GRACE_MS);
+                        });
+
                         card.addEventListener('click', async () => {
-                            const capeId = card.dataset.capeId;
+                            if (capePreviewHoverTimer) {
+                                clearTimeout(capePreviewHoverTimer);
+                                capePreviewHoverTimer = null;
+                            }
                             showToast('Nastavuji plášť na Mojang účtu...', 'info');
                             const equipRes = await window.api.setMojangCape(capeId);
                             if (equipRes && equipRes.success) {
+                                if (capeObj && capePreviewActive) {
+                                    capePreviewSavedBadgeVisible = true;
+                                    capePreviewSavedBadgeText = capeObj.alias || 'Aktivní plášť';
+                                    if (capeObj.url) activeMojangCapeUrl = capeObj.url;
+                                }
                                 showToast('Plášť aktivován na Mojang účtu.', 'success');
                                 await loadMojangCapes(true);
                             } else {
