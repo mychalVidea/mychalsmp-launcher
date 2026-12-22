@@ -374,21 +374,6 @@
                     <div class="dash-right">
                         <!-- Server Tracker / Quick Play List -->
                         <div class="tracker-card">
-                            <div id="wardenBlockedAlert" class="warden-blocked-banner" style="display: none; margin-bottom: 10px;">
-                                <div class="warden-banner-content">
-                                    <span class="warden-banner-icon">
-                                        <svg class="ui-icon-svg ui-icon-svg--lg ui-icon-svg--red" viewBox="0 0 24 24">
-                                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                                        </svg>
-                                    </span>
-                                    <div class="warden-banner-text">
-                                        <strong>Quick Play zablokován</strong>
-                                        <span id="wardenBlockedCountText">V profilu jsou nepovolené módy</span>
-                                    </div>
-                                </div>
-                                <button type="button" class="btn-warden-action" id="btnOpenWardenModal">Vyřešit</button>
-                            </div>
-
                             <div class="tracked-servers-list" id="trackedServersList">
                                 <!-- Official Server -->
                                 <div class="tracked-server-item">
@@ -1486,21 +1471,31 @@
 
                                 <!-- Argumenty Javy -->
                                 <div class="form-group" style="margin-top: 16px;">
-                                    <label for="jvmArgsInput" class="setting-section-label">Argumenty Javy (JVM
-                                        Flags)</label>
+                                    <label for="jvmArgsInput" class="setting-section-label">Režim výkonu a argumenty Javy (JVM Flags)</label>
+                                    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px;">
+                                        <button type="button" id="btnPresetZgc" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; background: #141418; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); color: #fff; text-align: left; cursor: pointer;">
+                                            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700;">
+                                                <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                                                </svg>
+                                                Max Stabilita (bez záseků)
+                                            </span>
+                                            <span style="font-size: 11px; color: #94a3b8;">Generational ZGC · nejlepší 1% lows</span>
+                                        </button>
+                                        <button type="button" id="btnPresetMaxFps" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; background: #141418; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); color: #fff; text-align: left; cursor: pointer;">
+                                            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700;">
+                                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor" style="color: #21DE00;">
+                                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                                </svg>
+                                                Max FPS
+                                            </span>
+                                            <span style="font-size: 11px; color: #94a3b8;">ParallelGC bez bariér · nejvyšší špičkové FPS</span>
+                                        </button>
+                                    </div>
                                     <input type="text" id="jvmArgsInput" class="input-text"
                                         placeholder="-XX:+UseZGC -XX:+UnlockExperimentalVMOptions...">
                                     <div class="jvm-args-actions">
-                                        <button type="button" class="btn-pill-small" id="btnPresetZgc">
-                                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                viewBox="0 0 24 24" fill="currentColor">
-                                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"
-                                                    fill="currentColor"></polygon>
-                                            </svg>
-                                            ZGC (Generational)
-                                        </button>
-                                        <button type="button" class="btn-pill-small" id="btnPresetG1gc">Standardní
-                                            G1GC</button>
+                                        <button type="button" class="btn-pill-small" id="btnPresetG1gc">Vyvážený G1GC</button>
                                     </div>
                                 </div>
 
@@ -2123,6 +2118,14 @@
                         </button>
                     </div>
                 </div>
+
+                <label class="cp-optimized-row" id="newProfileOptimizedRow" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; background: #121215; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); cursor: pointer;">
+                    <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+                        <span style="font-size: 13px; font-weight: 700; color: #ffffff;">Recommended</span>
+                        <span style="font-size: 11.5px; color: #94a3b8; line-height: 1.35;">Předinstaluje Sodium, Lithium, Iris, FerriteCore, EntityCulling, Voice Chat a další optimalizační módy. Vypnutím získáš čistý Fabric.</span>
+                    </span>
+                    <input type="checkbox" id="newProfileOptimizedCheck" checked style="width: 17px; height: 17px; accent-color: #0a67e5; flex-shrink: 0; cursor: pointer;">
+                </label>
 
                 <details class="create-profile-advanced" id="createProfileAdvancedDetails">
                     <summary class="create-profile-advanced-summary">

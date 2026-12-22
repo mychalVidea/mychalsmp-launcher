@@ -4401,6 +4401,7 @@ pub async fn spawn_game_process<R: Runtime>(
 
     let wait_res = child.wait().await;
     process_exited.store(true, Ordering::SeqCst);
+    crate::mods::sync_shared_servers_after_exit(&game_instance_dir);
     if let Some(ref p) = transient_core_jar {
         let _ = fs::remove_file(p);
     }

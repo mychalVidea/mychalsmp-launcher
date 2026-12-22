@@ -1261,10 +1261,7 @@
                 const wardenScan = await window.api.checkWardenProbe(targetPid);
                 if (wardenScan && !wardenScan.clean) {
                     currentIllegalMods = wardenScan.illegalMods || [];
-                    const banner = document.getElementById('wardenBlockedAlert');
-                    const countText = document.getElementById('wardenBlockedCountText');
-                    if (banner) banner.style.display = 'flex';
-                    if (countText) countText.textContent = `${wardenScan.blockedCount} nepovolených módů pro MYCHAL SMP`;
+                    if (typeof syncWardenBlockedCardButtons === 'function') syncWardenBlockedCardButtons();
                     showToast(`Připojení k MYCHAL SMP zablokováno: V profilu je ${wardenScan.blockedCount} nepovolených módů.`, 'error');
                     appendLog(`[BEZPEČNOST] Připojení k MYCHAL SMP zablokováno systémem Warden. Nalezeny nepovolené modifikace (${wardenScan.blockedCount}).`);
                     resetPlayState();

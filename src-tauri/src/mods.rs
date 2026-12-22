@@ -294,6 +294,19 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "immediatelyfast", slug: "immediatelyfast", name: "ImmediatelyFast", file_prefix: "immediatelyfast" },
     OptimizationModDef { id: "modmenu", slug: "modmenu", name: "Mod Menu", file_prefix: "modmenu" },
     OptimizationModDef { id: "voicechat", slug: "simple-voice-chat", name: "Simple Voice Chat", file_prefix: "voicechat" },
+    OptimizationModDef { id: "appleskin", slug: "appleskin", name: "AppleSkin", file_prefix: "appleskin" },
+    OptimizationModDef { id: "asyncparticles", slug: "asyncparticles", name: "AsyncParticles", file_prefix: "asyncparticles" },
+    OptimizationModDef { id: "badoptimizations", slug: "badoptimizations", name: "BadOptimizations", file_prefix: "badoptimizations" },
+    OptimizationModDef { id: "chatanimation", slug: "chatanimation", name: "Chat Animation", file_prefix: "chatanimation" },
+    OptimizationModDef { id: "cloth-config", slug: "cloth-config", name: "Cloth Config API", file_prefix: "cloth-config" },
+    OptimizationModDef { id: "fast-ip-ping", slug: "fast-ip-ping", name: "Fast IP Ping", file_prefix: "fast-ip-ping" },
+    OptimizationModDef { id: "fastquit", slug: "fastquit", name: "FastQuit", file_prefix: "fastquit" },
+    OptimizationModDef { id: "indium", slug: "indium", name: "Indium", file_prefix: "indium" },
+    OptimizationModDef { id: "iris", slug: "iris", name: "Iris Shaders", file_prefix: "iris" },
+    OptimizationModDef { id: "krypton", slug: "krypton", name: "Krypton", file_prefix: "krypton" },
+    OptimizationModDef { id: "particle-core", slug: "particle-core", name: "Particle Core", file_prefix: "particle_core" },
+    OptimizationModDef { id: "placeholder-api", slug: "placeholder-api", name: "Placeholder API", file_prefix: "placeholder-api" },
+    OptimizationModDef { id: "reflex-antilag", slug: "reflex-antilag", name: "Reflex", file_prefix: "reflex" },
 ];
 
 pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
@@ -2696,11 +2709,132 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
         }
     }
 
-    // Write valid uncompressed NBT servers.dat if missing
-    let servers_dat = game_dir.join("servers.dat");
-    if !servers_dat.exists() {
-        let nbt = build_default_servers_dat_nbt();
-        let _ = fs::write(&servers_dat, nbt);
+    // Write valid uncompressed NBT servers.dat if missing, synced with shared master across all profiles/instances
+    sync_shared_servers_before_launch(game_dir);
+}
+
+fn shared_servers_dat_path() -> std::path::PathBuf {
+    crate::config::get_default_game_dir()
+        .join("shared")
+        .join("servers.dat")
+}
+
+fn file_mtime_nanos(path: &Path) -> u128 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn collect_all_profile_dirs() -> Vec<std::path::PathBuf> {
+    let base = crate::config::get_default_game_dir();
+    let mut dirs = Vec::new();
+    for bucket in ["profiles", "instances"] {
+        let root = base.join(bucket);
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// Ensures every profile/instance shares the same `servers.dat` (exact names & order)
+/// via `~/.mychalsmp/shared/servers.dat` — works on both Windows & Linux with zero symlinks.
+pub fn sync_shared_servers_before_launch(game_dir: &Path) {
+    let shared_path = shared_servers_dat_path();
+    if let Some(parent) = shared_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let instance_servers = game_dir.join("servers.dat");
+    let shared_mtime = file_mtime_nanos(&shared_path);
+
+    if !shared_path.exists() {
+        // First-time bootstrap: adopt the newest existing servers.dat across all profiles/instances
+        let mut newest: Option<(u128, std::path::PathBuf)> = None;
+        if instance_servers.exists() {
+            newest = Some((file_mtime_nanos(&instance_servers), instance_servers.clone()));
+        }
+        for dir in collect_all_profile_dirs() {
+            let cand = dir.join("servers.dat");
+            if cand.exists() {
+                let mt = file_mtime_nanos(&cand);
+                if newest.as_ref().map(|(best, _)| mt > *best).unwrap_or(true) {
+                    newest = Some((mt, cand));
+                }
+            }
+        }
+        if let Some((_, src)) = newest {
+            let _ = fs::copy(&src, &shared_path);
+        } else {
+            let _ = fs::write(&shared_path, build_default_servers_dat_nbt());
+        }
+    } else if instance_servers.exists() {
+        let inst_mtime = file_mtime_nanos(&instance_servers);
+        if inst_mtime > shared_mtime {
+            let _ = fs::copy(&instance_servers, &shared_path);
+        }
+    }
+
+    // Pull canonical shared servers.dat into launching profile/instance if missing or stale/different
+    let should_copy = if !instance_servers.exists() {
+        true
+    } else {
+        match (fs::read(&shared_path), fs::read(&instance_servers)) {
+            (Ok(s_bytes), Ok(i_bytes)) => s_bytes != i_bytes,
+            _ => false,
+        }
+    };
+    if should_copy {
+        let _ = fs::copy(&shared_path, &instance_servers);
+    }
+}
+
+/// After a profile/instance closes, pushes any updated `servers.dat` to the shared master
+/// and immediately mirrors it to every other profile/instance.
+pub fn sync_shared_servers_after_exit(game_dir: &Path) {
+    let instance_servers = game_dir.join("servers.dat");
+    if !instance_servers.exists() {
+        return;
+    }
+    let shared_path = shared_servers_dat_path();
+    if let Some(parent) = shared_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let inst_bytes = match fs::read(&instance_servers) {
+        Ok(b) if !b.is_empty() => b,
+        _ => return,
+    };
+
+    let shared_bytes = fs::read(&shared_path).ok();
+    let changed = shared_bytes.as_deref() != Some(inst_bytes.as_slice());
+    if !changed {
+        return;
+    }
+
+    let inst_mtime = file_mtime_nanos(&instance_servers);
+    let shared_mtime = file_mtime_nanos(&shared_path);
+    if shared_bytes.is_none() || inst_mtime >= shared_mtime {
+        if fs::write(&shared_path, &inst_bytes).is_ok() {
+            for dir in collect_all_profile_dirs() {
+                if dir == game_dir {
+                    continue;
+                }
+                let target = dir.join("servers.dat");
+                let same = fs::read(&target).ok().as_deref() == Some(inst_bytes.as_slice());
+                if !same {
+                    let _ = fs::write(&target, &inst_bytes);
+                }
+            }
+        }
     }
 }
 

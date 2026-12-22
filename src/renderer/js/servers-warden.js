@@ -3,31 +3,51 @@
  */
 
     // ── Server Tracker & Pinning Rendering ──────────────────────────────────
+    function computeQuickPlayScore(s, nowMs) {
+        const playCount = Math.max(0, Number(s.playCount) || 0);
+        const playHours = Math.max(0, Number(s.playtimeSeconds) || 0) / 3600;
+        const lastJoined = Number(s.lastJoined) || 0;
+        const addedAt = Number(s.addedAt) || 0;
+
+        // Smooth log-scaled frequency so one old favorite doesn't bury a server you play all week
+        const freqScore = Math.log1p(playCount) * 30 + Math.log1p(playHours * 4) * 18;
+
+        // Exponential recency boost (3-day halflife)
+        let recencyScore = 0;
+        if (lastJoined > 0) {
+            const ageDays = Math.max(0, (nowMs - lastJoined) / 86_400_000);
+            recencyScore = 48 * Math.pow(0.5, ageDays / 3);
+        }
+
+        // Freshly-added boost (decays over ~48h with 18h halflife) so newly added servers surface immediately
+        let newlyAddedScore = 0;
+        if (addedAt > 0) {
+            const addedHours = Math.max(0, (nowMs - addedAt) / 3_600_000);
+            if (addedHours <= 48) {
+                newlyAddedScore = 62 * Math.pow(0.5, addedHours / 18);
+            }
+        }
+
+        // Tiny tie-breaker keeping official network ahead on equal scores
+        const officialBonus = isMainMychalServer(s) ? 0.5 : 0;
+        return freqScore + recencyScore + newlyAddedScore + officialBonus;
+    }
+
     function getSortedServers() {
         const servers = currentConfig.servers || [];
+        const nowMs = Date.now();
         return [...servers].sort((a, b) => {
-            // Pinned servery mají přednost, pokud uživatel server explicitně připnul
+            // Pinned servery mají vždy přednost
             if (a.pinned && !b.pinned) return -1;
             if (!a.pinned && b.pinned) return 1;
 
-            // 1. Nejhranější servery podle počtu spuštění / připojení
-            const countA = Number(a.playCount) || 0;
-            const countB = Number(b.playCount) || 0;
-            if (countB !== countA) return countB - countA;
+            const scoreDiff = computeQuickPlayScore(b, nowMs) - computeQuickPlayScore(a, nowMs);
+            if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
 
-            // 2. Podle odehraného času (sekundy)
-            const timeA = Number(a.playtimeSeconds) || 0;
-            const timeB = Number(b.playtimeSeconds) || 0;
-            if (timeB !== timeA) return timeB - timeA;
-
-            // 3. Podle času posledního připojení
-            const lastA = Number(a.lastJoined) || 0;
-            const lastB = Number(b.lastJoined) || 0;
-            if (lastB !== lastA) return lastB - lastA;
-
-            // 4. Výchozí fallback: Oficiální síť nahoře
-            if (a.id === 'mychalsmp' || a.ip === 'mychalsmp.net' || a.ip === 'mychalsmp.xyz') return -1;
-            if (b.id === 'mychalsmp' || b.ip === 'mychalsmp.net' || b.ip === 'mychalsmp.xyz') return 1;
+            // Stabilní fallback: nejnověji přidaný / připojený
+            const recentA = Math.max(Number(a.lastJoined) || 0, Number(a.addedAt) || 0);
+            const recentB = Math.max(Number(b.lastJoined) || 0, Number(b.addedAt) || 0);
+            if (recentB !== recentA) return recentB - recentA;
 
             return 0;
         });
@@ -113,6 +133,57 @@
     function isMainMychalServer(s) {
         const lowerIp = String(s?.ip || '').toLowerCase().trim();
         return s?.id === 'mychalsmp' || lowerIp === 'mychalsmp.net' || lowerIp === 'mychalsmp.xyz';
+    }
+
+    function isMychalNetworkServer(s) {
+        if (isMainMychalServer(s)) return true;
+        const lowerIp = String(s?.ip || '').toLowerCase().trim();
+        const lowerId = String(s?.id || '').toLowerCase().trim();
+        return lowerId === 'duelsmp' || lowerId.includes('mychalsmp') || lowerIp.includes('mychalsmp') || lowerIp === '130.61.89.37';
+    }
+
+    const PLAY_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4.8a1.5 1.5 0 0 1 2.27-1.29l11.2 6.72a1.5 1.5 0 0 1 0 2.58l-11.2 6.72A1.5 1.5 0 0 1 7.5 18.24V4.8z"></path></svg>';
+    // Pure vector split-triangle + diagonal slash (zero duplicate <mask> IDs, crisp at 15px)
+    const PLAY_BLOCKED_ICON_SVG = '<svg class="play-blocked-svg" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<path class="play-blocked-tri" d="M7.5 6.4V4.8a1.5 1.5 0 0 1 2.27-1.29l6.3 3.78-8.57 8.57V6.4z" opacity="0.42"></path>'
+        + '<path class="play-blocked-tri" d="M18.6 9.6l2.37 1.42a1.5 1.5 0 0 1 0 2.58l-11.2 6.72A1.5 1.5 0 0 1 7.5 19.03v-.42L18.6 9.6z" opacity="0.42"></path>'
+        + '<line class="play-blocked-slash" x1="4.5" y1="19.5" x2="19.5" y2="4.5"></line>'
+        + '</svg>';
+
+    function isQuickJoinBlockedForServer(s) {
+        return currentIllegalMods.length > 0 && isMychalNetworkServer(s);
+    }
+
+    function applyWardenBlockedStateToCard(itemEl, serverObj) {
+        if (!itemEl) return;
+        const blocked = isQuickJoinBlockedForServer(serverObj);
+        const btn = itemEl.querySelector('.btn-quick-join');
+        if (btn) {
+            btn.classList.toggle('is-warden-blocked', blocked);
+            btn.innerHTML = blocked ? PLAY_BLOCKED_ICON_SVG : PLAY_ICON_SVG;
+            const label = blocked
+                ? `Zablokováno (${currentIllegalMods.length} nepovolených módů) — klikni pro vyřešení`
+                : 'Připojit se';
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+        }
+        const morphBtn = itemEl.querySelector('.btn-morph-join');
+        if (morphBtn) {
+            morphBtn.classList.toggle('is-warden-blocked', blocked);
+            morphBtn.innerHTML = blocked
+                ? `<span>${PLAY_BLOCKED_ICON_SVG}VYŘEŠIT MÓDY (${currentIllegalMods.length})</span>`
+                : '<span><svg class="ui-icon-svg ui-icon-svg--sm btn-quickplay-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>PŘIPOJIT SE</span>';
+        }
+    }
+
+    function syncWardenBlockedCardButtons() {
+        if (!trackedServersList) return;
+        const servers = getTrackedServersWithState();
+        trackedServersList.querySelectorAll('.tracked-server-item').forEach(itemEl => {
+            const key = itemEl.dataset.serverKey;
+            const srv = servers.find(s => getServerTelemetryKey(s) === key);
+            if (srv) applyWardenBlockedStateToCard(itemEl, srv);
+        });
     }
 
     function formatServerTitleHtml(name, server) {
@@ -377,6 +448,10 @@
                 metaParts.push('Zatím nehráno');
             }
             const playMeta = `<span class="server-play-meta">• ${metaParts.join(' • ')}</span>`;
+            const isBlocked = isQuickJoinBlockedForServer(s);
+            const quickJoinTitle = isBlocked
+                ? `Zablokováno (${currentIllegalMods.length} nepovolených módů) — klikni pro vyřešení`
+                : 'Připojit se';
             return `
                 <div class="tracked-server-item ${isExpanded ? 'is-expanded' : ''}" data-server-key="${escapeHtml(key)}">
                     <div class="tracked-server-main">
@@ -392,8 +467,8 @@
                             <div class="item-ip">${escapeHtml(joinAddr)} ${playMeta}</div>
                         </div>
                         <div class="tracked-server-actions">
-                            <button class="btn-quick-join" data-server="${escapeHtml(joinAddr)}" title="Připojit se" aria-label="Připojit se">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4.8a1.5 1.5 0 0 1 2.27-1.29l11.2 6.72a1.5 1.5 0 0 1 0 2.58l-11.2 6.72A1.5 1.5 0 0 1 7.5 18.24V4.8z"></path></svg>
+                            <button class="btn-quick-join${isBlocked ? ' is-warden-blocked' : ''}" data-server="${escapeHtml(joinAddr)}" title="${escapeHtml(quickJoinTitle)}" aria-label="${escapeHtml(quickJoinTitle)}">
+                                ${isBlocked ? PLAY_BLOCKED_ICON_SVG : PLAY_ICON_SVG}
                             </button>
                         </div>
                     </div>
@@ -402,11 +477,10 @@
                             <div class="tracked-telemetry-row">
                                 ${buildTrackedTelemetryHtml(s, false)}
                             </div>
-                            <button type="button" class="mc-btn mc-btn-quickplay btn-morph-join" data-server="${escapeHtml(joinAddr)}">
-                                <span>
-                                    <svg class="ui-icon-svg ui-icon-svg--sm btn-quickplay-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                                    PŘIPOJIT SE
-                                </span>
+                            <button type="button" class="mc-btn mc-btn-quickplay btn-morph-join${isBlocked ? ' is-warden-blocked' : ''}" data-server="${escapeHtml(joinAddr)}">
+                                ${isBlocked
+                                    ? `<span>${PLAY_BLOCKED_ICON_SVG}VYŘEŠIT MÓDY (${currentIllegalMods.length})</span>`
+                                    : '<span><svg class="ui-icon-svg ui-icon-svg--sm btn-quickplay-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>PŘIPOJIT SE</span>'}
                             </button>
                         </div>
                     </div>
@@ -887,6 +961,7 @@
                 pinned: isPinned,
                 icon: currentDetectedServerIcon || null,
                 online: currentDetectedServerOnline,
+                addedAt: Date.now(),
                 lastJoined: null,
                 playCount: 0,
                 playtimeSeconds: 0
@@ -907,13 +982,10 @@
     let currentIllegalMods = [];
 
     async function checkWardenProbe() {
-        const banner = document.getElementById('wardenBlockedAlert');
-        const countText = document.getElementById('wardenBlockedCountText');
-
         const profiles = currentConfig.profiles || [];
         if (profiles.length === 0 || !currentConfig.activeProfileId) {
             currentIllegalMods = [];
-            if (banner) banner.style.display = 'none';
+            syncWardenBlockedCardButtons();
             return;
         }
 
@@ -921,17 +993,13 @@
             const scan = await window.api.checkWardenProbe(currentConfig.activeProfileId);
             if (scan && !scan.clean) {
                 currentIllegalMods = scan.illegalMods || [];
-                if (banner) banner.style.display = 'flex';
-                if (countText) {
-                    countText.textContent = `${scan.blockedCount} nepovolených módů v profilu`;
-                }
             } else {
                 currentIllegalMods = [];
-                if (banner) banner.style.display = 'none';
             }
         } catch (e) {
             console.error('[MOD CHECK] Kontrola selhala:', e);
         }
+        syncWardenBlockedCardButtons();
     }
 
     function openWardenModal() {

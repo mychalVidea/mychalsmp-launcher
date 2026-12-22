@@ -522,27 +522,63 @@
     }
 
     const btnPresetZgc = document.getElementById('btnPresetZgc');
+    const btnPresetMaxFps = document.getElementById('btnPresetMaxFps');
+    const btnPresetG1gc = document.getElementById('btnPresetG1gc');
+
+    function syncJvmPresetHighlight() {
+        const val = document.getElementById('jvmArgsInput')?.value || '';
+        const isZgc = val.includes('-XX:+UseZGC');
+        const isMaxFps = val.includes('-XX:+UseParallelGC');
+        if (btnPresetZgc) {
+            btnPresetZgc.style.borderColor = isZgc ? 'rgba(10, 103, 229, 0.7)' : 'rgba(255,255,255,0.1)';
+            btnPresetZgc.style.background = isZgc ? 'rgba(10, 103, 229, 0.12)' : '#141418';
+        }
+        if (btnPresetMaxFps) {
+            btnPresetMaxFps.style.borderColor = isMaxFps ? 'rgba(33, 222, 0, 0.6)' : 'rgba(255,255,255,0.1)';
+            btnPresetMaxFps.style.background = isMaxFps ? 'rgba(33, 222, 0, 0.10)' : '#141418';
+        }
+    }
+
     if (btnPresetZgc) {
         btnPresetZgc.addEventListener('click', () => {
             const jvmInput = document.getElementById('jvmArgsInput');
             if (jvmInput) {
-                jvmInput.value = '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
+                jvmInput.value = '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:+UseStringDeduplication';
+                syncJvmPresetHighlight();
                 autoSaveSettings(true);
-                showToast('Nastaveny parametry ZGC.', 'info');
+                showToast('Režim Max Stabilita (ZGC bez záseků) aktivován.', 'info');
             }
         });
     }
 
-    const btnPresetG1gc = document.getElementById('btnPresetG1gc');
+    if (btnPresetMaxFps) {
+        btnPresetMaxFps.addEventListener('click', () => {
+            const jvmInput = document.getElementById('jvmArgsInput');
+            if (jvmInput) {
+                jvmInput.value = '-XX:+UseParallelGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:NewRatio=2 -XX:SurvivorRatio=8';
+                syncJvmPresetHighlight();
+                autoSaveSettings(true);
+                showToast('Režim Max FPS (ParallelGC) aktivován.', 'info');
+            }
+        });
+    }
+
     if (btnPresetG1gc) {
         btnPresetG1gc.addEventListener('click', () => {
             const jvmInput = document.getElementById('jvmArgsInput');
             if (jvmInput) {
                 jvmInput.value = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
+                syncJvmPresetHighlight();
                 autoSaveSettings(true);
                 showToast('Nastaveny parametry G1GC.', 'info');
             }
         });
+    }
+
+    const jvmArgsInputLive = document.getElementById('jvmArgsInput');
+    if (jvmArgsInputLive) {
+        jvmArgsInputLive.addEventListener('input', syncJvmPresetHighlight);
+        setTimeout(syncJvmPresetHighlight, 150);
     }
 
     window.addEventListener('beforeunload', () => {
@@ -690,12 +726,18 @@
 
     function setCreateProfileLoader(loader) {
         selectedCreateLoader = loader || 'fabric';
-        if (!createLoaderGrid) return;
-        createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
-            const isActive = card.dataset.loader === selectedCreateLoader;
-            card.classList.toggle('active', isActive);
-            card.setAttribute('aria-checked', isActive ? 'true' : 'false');
-        });
+        if (createLoaderGrid) {
+            createLoaderGrid.querySelectorAll('.cp-loader-card[data-loader]').forEach(card => {
+                const isActive = card.dataset.loader === selectedCreateLoader;
+                card.classList.toggle('active', isActive);
+                card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+            });
+        }
+        const optRow = document.getElementById('newProfileOptimizedRow');
+        if (optRow) {
+            const showOpt = !isComingSoonVersion(selectedCreateVersion) && selectedCreateLoader === 'fabric';
+            optRow.style.display = showOpt ? 'flex' : 'none';
+        }
     }
 
     function setCreateProfileVersion(version) {
@@ -854,6 +896,8 @@
             const ver = selectedCreateVersion || '26.4';
             const isCs = isComingSoonVersion(ver);
             const ldr = isCs ? 'vanilla' : (selectedCreateLoader || 'fabric');
+            const wantsOptimized = !isCs && ldr === 'fabric'
+                && Boolean(document.getElementById('newProfileOptimizedCheck')?.checked);
             const ram = newProfileRamSliderController ? newProfileRamSliderController.getTarget() : parseInt(newProfileRamSlider?.value || '4', 10);
             const rawJvm = document.getElementById('newProfileJvmArgsInput')?.value?.trim() || '';
             const newId = 'profile-' + Date.now();
@@ -864,11 +908,11 @@
                 version: ver,
                 loader: ldr,
                 comingSoon: isCs,
-                optimizedChosen: ldr === 'fabric' ? 'optimized' : 'vanilla',
-                defaultsApplied: ldr !== 'fabric',
+                optimizedChosen: wantsOptimized ? 'optimized' : 'vanilla',
+                defaultsApplied: !wantsOptimized,
                 desc: isCs
                     ? `Připravovaná verze Minecraft ${ver} — Coming Soon.`
-                    : `${rawName} (${ver}${ldr !== 'vanilla' ? ' • ' + ldr : ''})`,
+                    : `${rawName} (${ver}${ldr !== 'vanilla' ? ' • ' + ldr : ''}${wantsOptimized ? ' • Recommended' : ''})`,
                 icon: newProfileSelectedIcon,
                 ramMax: ram,
                 jvmArgs: rawJvm,
@@ -890,12 +934,25 @@
             renderProfilesList();
             renderModsProfileDropdown();
             refreshVersionStatuses();
-            showToast(
-                isCs
-                    ? `Profil "${rawName}" (${ver} • Coming Soon) byl vytvořen.`
-                    : `Profil "${rawName}" vytvořen.`,
-                'success'
-            );
+            if (wantsOptimized && window.api && typeof window.api.applyProfileOptimization === 'function') {
+                showToast(`Profil "${rawName}" vytvořen — instaluji Recommended módy…`, 'info');
+                window.api.applyProfileOptimization(newId)
+                    .then(res => {
+                        const cnt = res?.installedCount ?? 0;
+                        showToast(`Recommended módy připraveny (${cnt} módů).`, 'success');
+                        if (typeof loadModsList === 'function') loadModsList(newId);
+                    })
+                    .catch(() => {
+                        showToast('Některé optimalizační módy se nepodařilo stáhnout.', 'warning');
+                    });
+            } else {
+                showToast(
+                    isCs
+                        ? `Profil "${rawName}" (${ver} • Coming Soon) byl vytvořen.`
+                        : `Profil "${rawName}" vytvořen.`,
+                    'success'
+                );
+            }
         });
     }
 
