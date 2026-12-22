@@ -3036,13 +3036,16 @@ pub fn construct_launch_spec(
     jvm_args.push(format!("-Xms{}G", ram_min_g));
     jvm_args.push(format!("-Xmx{}G", ram_max_g));
 
-    // 2. Custom or Default JVM Flags (Generational ZGC gated by Java major version)
-    let custom_jvm = profile
-        .get("jvmArgs")
-        .or_else(|| profile.get("customJvmArgs"))
-        .or_else(|| config.get("jvmArgs"))
-        .or_else(|| config.get("customJvmArgs"))
-        .and_then(|v| v.as_str())
+    // 2. Custom or Default JVM Flags (skip empty/whitespace strings so global Max FPS / ZGC preset isn't shadowed!)
+    fn non_empty_str(v: Option<&Value>) -> Option<&str> {
+        v.and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+    let custom_jvm = non_empty_str(profile.get("jvmArgs"))
+        .or_else(|| non_empty_str(profile.get("customJvmArgs")))
+        .or_else(|| non_empty_str(config.get("jvmArgs")))
+        .or_else(|| non_empty_str(config.get("customJvmArgs")))
         .unwrap_or("");
 
     let java_major = get_java_major_version(java_path);

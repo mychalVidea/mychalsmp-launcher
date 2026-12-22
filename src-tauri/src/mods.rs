@@ -2690,22 +2690,71 @@ pub async fn install_optimization_pack_for_profile(
     })
 }
 
+pub fn apply_default_video_options(raw: &str) -> (String, bool) {
+    let mut changed = false;
+    let mut has_gui_scale = false;
+    let mut has_vsync = false;
+    let mut has_max_fps = false;
+    let mut lines: Vec<String> = Vec::new();
+
+    for line in raw.lines() {
+        if line.starts_with("guiScale:") {
+            has_gui_scale = true;
+            lines.push(line.to_string());
+        } else if line.starts_with("enableVsync:") {
+            has_vsync = true;
+            if line.trim() != "enableVsync:false" {
+                changed = true;
+            }
+            lines.push("enableVsync:false".to_string());
+        } else if line.starts_with("maxFps:") {
+            has_max_fps = true;
+            if line.trim() != "maxFps:260" {
+                changed = true;
+            }
+            lines.push("maxFps:260".to_string());
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+
+    if !has_gui_scale {
+        lines.push("guiScale:3".to_string());
+        changed = true;
+    }
+    if !has_vsync {
+        lines.push("enableVsync:false".to_string());
+        changed = true;
+    }
+    if !has_max_fps {
+        lines.push("maxFps:260".to_string());
+        changed = true;
+    }
+
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    (out, changed)
+}
+
 pub fn ensure_default_options_and_servers(game_dir: &Path) {
     let _ = fs::create_dir_all(game_dir);
     let options_path = game_dir.join("options.txt");
+    let defaults_marker = game_dir.join(".smpclient_video_defaults_v1");
     if !options_path.exists() {
         let default_opts = "guiScale:3\nmaxFps:260\nenableVsync:false\nrenderDistance:12\nsimulationDistance:10\ngamma:1.0\npauseOnLostFocus:false\n";
-        let _ = fs::write(&options_path, default_opts);
-    } else if let Ok(raw) = fs::read_to_string(&options_path) {
-        // Respect any imported or player-configured guiScale; only add default guiScale:3 if absent.
-        let has_gui_scale = raw.lines().any(|line| line.starts_with("guiScale:"));
-        if !has_gui_scale {
-            let mut next = raw;
-            if !next.is_empty() && !next.ends_with('\n') {
-                next.push('\n');
+        if fs::write(&options_path, default_opts).is_ok() {
+            let _ = fs::write(&defaults_marker, "1\n");
+        }
+    } else if !defaults_marker.exists() {
+        // Apply VSync off & unlimited FPS (260) ONCE per profile (Fabric & Vanilla).
+        // After the marker is written, any manual player changes in Video Settings are preserved.
+        if let Ok(raw) = fs::read_to_string(&options_path) {
+            let (next, changed) = apply_default_video_options(&raw);
+            if !changed || fs::write(&options_path, next).is_ok() {
+                let _ = fs::write(&defaults_marker, "1\n");
             }
-            next.push_str("guiScale:3\n");
-            let _ = fs::write(&options_path, next);
         }
     }
 
@@ -2797,8 +2846,8 @@ pub fn sync_shared_servers_before_launch(game_dir: &Path) {
     }
 }
 
-/// After a profile/instance closes, pushes any updated `servers.dat` to the shared master
-/// and immediately mirrors it to every other profile/instance.
+/// After a profile/instance closes, pushes any updated `servers.dat` to the shared master,
+/// mirrors it to every other profile/instance, and syncs newly added servers into launcher UI.
 pub fn sync_shared_servers_after_exit(game_dir: &Path) {
     let instance_servers = game_dir.join("servers.dat");
     if !instance_servers.exists() {
@@ -2817,6 +2866,7 @@ pub fn sync_shared_servers_after_exit(game_dir: &Path) {
     let shared_bytes = fs::read(&shared_path).ok();
     let changed = shared_bytes.as_deref() != Some(inst_bytes.as_slice());
     if !changed {
+        let _ = sync_servers_dat_into_config();
         return;
     }
 
@@ -2833,6 +2883,488 @@ pub fn sync_shared_servers_after_exit(game_dir: &Path) {
                 if !same {
                     let _ = fs::write(&target, &inst_bytes);
                 }
+            }
+            let _ = sync_servers_dat_into_config();
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServersDatEntry {
+    name: String,
+    ip: String,
+    port: u16,
+    icon_data_url: Option<String>,
+}
+
+fn read_u8(buf: &[u8], pos: &mut usize) -> Option<u8> {
+    let b = *buf.get(*pos)?;
+    *pos += 1;
+    Some(b)
+}
+
+fn read_u16_be(buf: &[u8], pos: &mut usize) -> Option<u16> {
+    let slice = buf.get(*pos..(*pos + 2))?;
+    *pos += 2;
+    Some(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn read_i32_be(buf: &[u8], pos: &mut usize) -> Option<i32> {
+    let slice = buf.get(*pos..(*pos + 4))?;
+    *pos += 4;
+    Some(i32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_nbt_string(buf: &[u8], pos: &mut usize) -> Option<String> {
+    let len = read_u16_be(buf, pos)? as usize;
+    let slice = buf.get(*pos..(*pos + len))?;
+    *pos += len;
+    Some(String::from_utf8_lossy(slice).into_owned())
+}
+
+fn skip_nbt_payload(buf: &[u8], pos: &mut usize, tag_id: u8) -> Option<()> {
+    match tag_id {
+        0 => Some(()),
+        1 => { *pos = pos.checked_add(1)?; buf.get(..*pos).map(|_| ()) }
+        2 => { *pos = pos.checked_add(2)?; buf.get(..*pos).map(|_| ()) }
+        3 | 5 => { *pos = pos.checked_add(4)?; buf.get(..*pos).map(|_| ()) }
+        4 | 6 => { *pos = pos.checked_add(8)?; buf.get(..*pos).map(|_| ()) }
+        7 => {
+            let n = read_i32_be(buf, pos)?.max(0) as usize;
+            *pos = pos.checked_add(n)?;
+            buf.get(..*pos).map(|_| ())
+        }
+        8 => { read_nbt_string(buf, pos).map(|_| ()) }
+        9 => {
+            let elem_tag = read_u8(buf, pos)?;
+            let n = read_i32_be(buf, pos)?.max(0) as usize;
+            for _ in 0..n {
+                skip_nbt_payload(buf, pos, elem_tag)?;
+            }
+            Some(())
+        }
+        10 => loop {
+            let tid = read_u8(buf, pos)?;
+            if tid == 0 { break Some(()); }
+            let _ = read_nbt_string(buf, pos)?;
+            skip_nbt_payload(buf, pos, tid)?;
+        },
+        11 => {
+            let n = read_i32_be(buf, pos)?.max(0) as usize;
+            let bytes = n.checked_mul(4)?;
+            *pos = pos.checked_add(bytes)?;
+            buf.get(..*pos).map(|_| ())
+        }
+        12 => {
+            let n = read_i32_be(buf, pos)?.max(0) as usize;
+            let bytes = n.checked_mul(8)?;
+            *pos = pos.checked_add(bytes)?;
+            buf.get(..*pos).map(|_| ())
+        }
+        _ => None,
+    }
+}
+
+fn split_host_and_port(raw: &str) -> (String, u16) {
+    let trimmed = raw.trim();
+    if let Some((host, port_str)) = trimmed.rsplit_once(':') {
+        if let Ok(port) = port_str.trim().parse::<u16>() {
+            if port > 0 && !host.trim().is_empty() && !host.contains(']') {
+                return (host.trim().to_string(), port);
+            }
+        }
+    }
+    (trimmed.to_string(), 25565)
+}
+
+fn normalize_server_key(host: &str, port: u16) -> String {
+    let h = host.trim().to_lowercase();
+    if h == "mychalsmp.xyz" || h == "mychalsmp.net" {
+        return "mychalsmp.net:25565".to_string();
+    }
+    if h == "pvp.mychalsmp.xyz" || h == "pvp.mychalsmp.net" {
+        return "pvp.mychalsmp.net:25565".to_string();
+    }
+    format!("{}:{}", h, port)
+}
+
+fn parse_servers_dat_entries(buf: &[u8]) -> Vec<ServersDatEntry> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    if read_u8(buf, &mut pos) != Some(10) {
+        return out;
+    }
+    if read_nbt_string(buf, &mut pos).is_none() {
+        return out;
+    }
+
+    while let Some(tag_id) = read_u8(buf, &mut pos) {
+        if tag_id == 0 {
+            break;
+        }
+        let field = match read_nbt_string(buf, &mut pos) {
+            Some(f) => f,
+            None => break,
+        };
+        if tag_id == 9 && field == "servers" {
+            let elem_tag = match read_u8(buf, &mut pos) {
+                Some(t) => t,
+                None => break,
+            };
+            let count = match read_i32_be(buf, &mut pos) {
+                Some(c) if c > 0 => (c as usize).min(256),
+                _ => break,
+            };
+            if elem_tag != 10 {
+                for _ in 0..count {
+                    if skip_nbt_payload(buf, &mut pos, elem_tag).is_none() {
+                        break;
+                    }
+                }
+                continue;
+            }
+            for _ in 0..count {
+                let mut name = String::new();
+                let mut ip_raw = String::new();
+                let mut icon: Option<String> = None;
+                let mut ok = true;
+                while let Some(ctid) = read_u8(buf, &mut pos) {
+                    if ctid == 0 {
+                        break;
+                    }
+                    let cfield = match read_nbt_string(buf, &mut pos) {
+                        Some(cf) => cf,
+                        None => { ok = false; break; }
+                    };
+                    if ctid == 8 && cfield == "name" {
+                        match read_nbt_string(buf, &mut pos) {
+                            Some(v) => name = v,
+                            None => { ok = false; break; }
+                        }
+                    } else if ctid == 8 && cfield == "ip" {
+                        match read_nbt_string(buf, &mut pos) {
+                            Some(v) => ip_raw = v,
+                            None => { ok = false; break; }
+                        }
+                    } else if ctid == 8 && cfield == "icon" {
+                        match read_nbt_string(buf, &mut pos) {
+                            Some(v) if !v.trim().is_empty() => {
+                                let clean = v.trim();
+                                icon = Some(if clean.starts_with("data:") {
+                                    clean.to_string()
+                                } else {
+                                    format!("data:image/png;base64,{}", clean)
+                                });
+                            }
+                            Some(_) => {}
+                            None => { ok = false; break; }
+                        }
+                    } else if skip_nbt_payload(buf, &mut pos, ctid).is_none() {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok {
+                    break;
+                }
+                let (ip, port) = split_host_and_port(&ip_raw);
+                if !ip.is_empty() {
+                    let display_name = if name.trim().is_empty() { ip.clone() } else { name.trim().to_string() };
+                    out.push(ServersDatEntry {
+                        name: display_name,
+                        ip,
+                        port,
+                        icon_data_url: icon,
+                    });
+                }
+            }
+        } else if skip_nbt_payload(buf, &mut pos, tag_id).is_none() {
+            break;
+        }
+    }
+    out
+}
+
+fn find_newest_servers_dat_bytes() -> Option<(Vec<u8>, u64)> {
+    let mut best: Option<(u128, Vec<u8>)> = None;
+    let shared = shared_servers_dat_path();
+    if shared.exists() {
+        if let Ok(b) = fs::read(&shared) {
+            if !b.is_empty() {
+                best = Some((file_mtime_nanos(&shared), b));
+            }
+        }
+    }
+    for dir in collect_all_profile_dirs() {
+        let p = dir.join("servers.dat");
+        if p.exists() {
+            let mt = file_mtime_nanos(&p);
+            if best.as_ref().map(|(bmt, _)| mt > *bmt).unwrap_or(true) {
+                if let Ok(b) = fs::read(&p) {
+                    if !b.is_empty() {
+                        best = Some((mt, b));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, bytes)| {
+        let mut hash: u64 = 14695981039346656037;
+        for byte in &bytes {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        (bytes, hash)
+    })
+}
+
+/// Imports any servers added inside Minecraft's Multiplayer screen (`servers.dat`)
+/// into `launcher-config.json` without resurrecting servers the user explicitly removed
+/// in the launcher (runs only when `servers.dat` bytes changed since the last sync).
+pub fn sync_servers_dat_into_config() -> bool {
+    let (bytes, sig_hash) = match find_newest_servers_dat_bytes() {
+        Some(v) => v,
+        None => return false,
+    };
+
+    let marker_path = crate::config::get_default_game_dir()
+        .join("shared")
+        .join(".servers_dat_sig");
+    let sig_str = format!("{:016x}:{}", sig_hash, bytes.len());
+    if fs::read_to_string(&marker_path).ok().as_deref().map(str::trim) == Some(sig_str.as_str()) {
+        return false;
+    }
+
+    let entries = parse_servers_dat_entries(&bytes);
+    if entries.is_empty() {
+        return false;
+    }
+
+    let mut cfg = load_config();
+    let mut servers = cfg
+        .get("servers")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut existing_idx_by_key: HashMap<String, usize> = HashMap::new();
+    for (idx, s) in servers.iter().enumerate() {
+        let ip = s.get("ip").and_then(|v| v.as_str()).unwrap_or("");
+        let port = s.get("port").and_then(|v| v.as_u64()).unwrap_or(25565) as u16;
+        if !ip.trim().is_empty() {
+            existing_idx_by_key.insert(normalize_server_key(ip, port), idx);
+        }
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut changed = false;
+
+    for (i, entry) in entries.into_iter().enumerate() {
+        let key = normalize_server_key(&entry.ip, entry.port);
+        if let Some(&idx) = existing_idx_by_key.get(&key) {
+            if let Some(obj) = servers.get_mut(idx).and_then(|v| v.as_object_mut()) {
+                let current_name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let is_official = key == "mychalsmp.net:25565" || key == "pvp.mychalsmp.net:25565";
+                if !entry.name.trim().is_empty() && entry.name.trim() != current_name
+                    && (!is_official || (entry.name.trim() != "Minecraft Server" && entry.name.trim() != entry.ip)) {
+                    obj.insert("name".to_string(), json!(entry.name.trim()));
+                    changed = true;
+                }
+                let has_icon = obj
+                    .get("icon")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_icon {
+                    if let Some(icon) = entry.icon_data_url {
+                        obj.insert("icon".to_string(), json!(icon));
+                        changed = true;
+                    }
+                }
+            }
+        } else {
+            let new_id = format!("srv-dat-{}-{}", now_ms, i);
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".to_string(), json!(new_id));
+            obj.insert("name".to_string(), json!(entry.name));
+            obj.insert("ip".to_string(), json!(entry.ip));
+            obj.insert("port".to_string(), json!(entry.port));
+            obj.insert("pinned".to_string(), json!(false));
+            obj.insert("icon".to_string(), json!(entry.icon_data_url));
+            obj.insert("online".to_string(), Value::Null);
+            obj.insert("addedAt".to_string(), json!(now_ms + i as u64));
+            obj.insert("lastJoined".to_string(), Value::Null);
+            obj.insert("playCount".to_string(), json!(0));
+            obj.insert("playtimeSeconds".to_string(), json!(0));
+            existing_idx_by_key.insert(key, servers.len());
+            servers.push(Value::Object(obj));
+            changed = true;
+        }
+    }
+
+    if let Some(parent) = marker_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&marker_path, &sig_str);
+
+    if changed {
+        if let Some(root) = cfg.as_object_mut() {
+            root.insert("servers".to_string(), Value::Array(servers));
+            let _ = crate::config::save_config(&cfg);
+        }
+    }
+    changed
+}
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 14695981039346656037;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    hash
+}
+
+fn build_servers_dat_nbt(entries: &[ServersDatEntry]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let put_string = |b: &mut Vec<u8>, s: &str| {
+        let bytes = s.as_bytes();
+        let len = bytes.len().min(u16::MAX as usize);
+        b.extend_from_slice(&(len as u16).to_be_bytes());
+        b.extend_from_slice(&bytes[..len]);
+    };
+
+    buf.push(0x0A); // Root TAG_Compound ("")
+    put_string(&mut buf, "");
+
+    buf.push(0x09); // TAG_List ("servers") of TAG_Compound (0x0A)
+    put_string(&mut buf, "servers");
+    buf.push(0x0A);
+    buf.extend_from_slice(&(entries.len() as i32).to_be_bytes());
+
+    for entry in entries {
+        let addr = if entry.port != 25565 && !entry.ip.contains(':') {
+            format!("{}:{}", entry.ip, entry.port)
+        } else {
+            entry.ip.clone()
+        };
+
+        buf.push(0x08); // name
+        put_string(&mut buf, "name");
+        put_string(&mut buf, &entry.name);
+
+        buf.push(0x08); // ip
+        put_string(&mut buf, "ip");
+        put_string(&mut buf, &addr);
+
+        buf.push(0x01); // acceptTextures = 1
+        put_string(&mut buf, "acceptTextures");
+        buf.push(1);
+
+        if let Some(ref raw_icon) = entry.icon_data_url {
+            let b64 = raw_icon
+                .strip_prefix("data:image/png;base64,")
+                .or_else(|| raw_icon.strip_prefix("data:image/jpeg;base64,"))
+                .unwrap_or(raw_icon.as_str())
+                .trim();
+            if !b64.is_empty() && b64.len() < 60_000 {
+                buf.push(0x08); // icon
+                put_string(&mut buf, "icon");
+                put_string(&mut buf, b64);
+            }
+        }
+
+        buf.push(0x00); // TAG_End entry
+    }
+
+    buf.push(0x00); // TAG_End root
+    buf
+}
+
+/// Pushes launcher `servers` array into `~/.mychalsmp/shared/servers.dat` and mirrors it
+/// to every profile/instance directory — preserving exact launcher names, icons, additions,
+/// and deletions across all Minecraft versions.
+pub fn push_config_servers_to_shared_dat(servers: &[Value]) {
+    let shared_path = shared_servers_dat_path();
+    if let Some(parent) = shared_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    // Read existing icons/order from shared servers.dat so we never wipe cached favicons
+    let existing_entries = fs::read(&shared_path)
+        .ok()
+        .map(|b| parse_servers_dat_entries(&b))
+        .unwrap_or_default();
+    let mut existing_icons: HashMap<String, String> = HashMap::new();
+    for e in &existing_entries {
+        if let Some(ref icon) = e.icon_data_url {
+            existing_icons.insert(normalize_server_key(&e.ip, e.port), icon.clone());
+        }
+    }
+
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut next_entries: Vec<ServersDatEntry> = Vec::with_capacity(servers.len());
+    for s in servers {
+        let ip_raw = s.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if ip_raw.is_empty() {
+            continue;
+        }
+        let (parsed_ip, parsed_port) = split_host_and_port(ip_raw);
+        let port = s
+            .get("port")
+            .and_then(|v| v.as_u64())
+            .map(|p| p as u16)
+            .filter(|&p| p > 0)
+            .unwrap_or(parsed_port);
+        let key = normalize_server_key(&parsed_ip, port);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let name = s
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&parsed_ip)
+            .to_string();
+        let icon = s
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|i| !i.is_empty())
+            .map(str::to_string)
+            .or_else(|| existing_icons.get(&key).cloned());
+        next_entries.push(ServersDatEntry {
+            name,
+            ip: parsed_ip,
+            port,
+            icon_data_url: icon,
+        });
+    }
+
+    if next_entries.is_empty() {
+        return;
+    }
+
+    let nbt = build_servers_dat_nbt(&next_entries);
+    if fs::read(&shared_path).ok().as_deref() == Some(nbt.as_slice()) {
+        return;
+    }
+
+    if fs::write(&shared_path, &nbt).is_ok() {
+        let sig_str = format!("{:016x}:{}", fnv1a_hash(&nbt), nbt.len());
+        let marker_path = crate::config::get_default_game_dir()
+            .join("shared")
+            .join(".servers_dat_sig");
+        let _ = fs::write(&marker_path, &sig_str);
+
+        for dir in collect_all_profile_dirs() {
+            let target = dir.join("servers.dat");
+            if fs::read(&target).ok().as_deref() != Some(nbt.as_slice()) {
+                let _ = fs::write(&target, &nbt);
             }
         }
     }

@@ -36,11 +36,20 @@
     if (btnDetectJava) {
         btnDetectJava.addEventListener('click', async () => {
             const detected = await window.api.detectJava();
+            const detectedPath = typeof detected === 'string'
+                ? detected.trim()
+                : (detected && typeof detected.path === 'string' ? detected.path.trim() : '');
+            const detectedVer = detected && typeof detected === 'object' && detected.version
+                ? `Java ${detected.version}`
+                : 'Java';
             if (javaPathInput) {
-                javaPathInput.value = detected || '';
+                javaPathInput.value = detectedPath;
                 autoSaveSettings(true);
-                appendLog(`[JAVA] Detekováno: ${detected || 'žádná'}`);
-                showToast(detected ? `Detekována Java: ${detected}` : 'Java nebyla nalezena.', detected ? 'success' : 'info');
+                appendLog(`[JAVA] Detekováno: ${detectedPath ? `${detectedVer} (${detectedPath})` : 'žádná'}`);
+                showToast(
+                    detectedPath ? `Detekována ${detectedVer}: ${detectedPath}` : 'Java nebyla nalezena.',
+                    detectedPath ? 'success' : 'info'
+                );
             }
         });
     }

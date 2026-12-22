@@ -1921,7 +1921,6 @@
             setTimeout(() => {
                 document.body.classList.remove('launch-handoff');
             }, 400);
-            pauseLauncherBackgroundActivity();
             stopClientProgressTicker();
             isRunning = true;
             autoRelaunchAttempts = 0;
@@ -1970,16 +1969,26 @@
             }
             renderProfilesList();
             refreshVersionStatuses();
-            pauseLauncherBackgroundActivity();
+            if (document.hidden) {
+                pauseLauncherBackgroundActivity();
+            }
         });
     }
 
     if (window.api && window.api.onGameStopped) {
-        window.api.onGameStopped(() => {
+        window.api.onGameStopped(async () => {
             document.body.classList.remove('launch-handoff');
             appendLog('[VÝKON] Hra ukončena – okno launcheru obnoveno ze systémové lišty.');
             resetPlayState();
             resumeLauncherBackgroundActivity();
+            try {
+                const fresh = await window.api.getConfig();
+                if (fresh && Array.isArray(fresh.servers)) {
+                    currentConfig.servers = fresh.servers;
+                    if (typeof renderServerTracker === 'function') renderServerTracker();
+                    if (typeof renderServersFullTab === 'function') renderServersFullTab();
+                }
+            } catch (_) { }
         });
     }
 

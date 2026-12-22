@@ -23,12 +23,18 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuild
 
 #[tauri::command]
 fn get_config() -> Value {
+    let _ = crate::mods::sync_servers_dat_into_config();
     crate::config::load_config()
 }
 
 #[tauri::command]
 fn save_config(cfg: Value) -> Value {
     let saved = crate::config::save_config(&cfg);
+    if cfg.get("servers").is_some() {
+        if let Some(servers) = saved.get("servers").and_then(|v| v.as_array()) {
+            crate::mods::push_config_servers_to_shared_dat(servers);
+        }
+    }
     crate::launcher::invalidate_prewarmed_launch_cache();
     if !crate::services::is_discord_rpc_enabled(&saved) {
         crate::services::clear_discord_activity();

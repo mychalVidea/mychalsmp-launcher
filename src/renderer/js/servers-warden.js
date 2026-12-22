@@ -142,7 +142,7 @@
         return lowerId === 'duelsmp' || lowerId.includes('mychalsmp') || lowerIp.includes('mychalsmp') || lowerIp === '130.61.89.37';
     }
 
-    const PLAY_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4.8a1.5 1.5 0 0 1 2.27-1.29l11.2 6.72a1.5 1.5 0 0 1 0 2.58l-11.2 6.72A1.5 1.5 0 0 1 7.5 18.24V4.8z"></path></svg>';
+    const PLAY_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.6a1.4 1.4 0 0 1 2.13-1.19l10.2 6.4a1.4 1.4 0 0 1 0 2.38l-10.2 6.4A1.4 1.4 0 0 1 6 18.4V5.6z"></path></svg>';
     // Pure vector split-triangle + diagonal slash (zero duplicate <mask> IDs, crisp at 15px)
     const PLAY_BLOCKED_ICON_SVG = '<svg class="play-blocked-svg" viewBox="0 0 24 24" aria-hidden="true">'
         + '<path class="play-blocked-tri" d="M7.5 6.4V4.8a1.5 1.5 0 0 1 2.27-1.29l6.3 3.78-8.57 8.57V6.4z" opacity="0.42"></path>'
@@ -325,7 +325,7 @@
         }
     }
 
-    function setTrackedServerExpanded(key) {
+    function setTrackedServerExpanded(key, isClickFast = false) {
         activeMorphedServerKey = key;
         if (!key) {
             stopServerHoverWatch();
@@ -334,7 +334,9 @@
         }
         if (!trackedServersList) return;
         trackedServersList.querySelectorAll('.tracked-server-item').forEach(el => {
-            el.classList.toggle('is-expanded', !!key && el.dataset.serverKey === key);
+            const expanded = !!key && el.dataset.serverKey === key;
+            el.classList.toggle('is-click-fast', expanded && isClickFast);
+            el.classList.toggle('is-expanded', expanded);
         });
     }
 
@@ -566,6 +568,22 @@
                 }
                 if (activeMorphedServerKey === key) {
                     scheduleServerCollapse(key);
+                }
+            });
+
+            // Instant click-to-expand with snappy spring animation (leaves hover-dwell unchanged)
+            itemEl.addEventListener('click', (e) => {
+                if (isOverTrackedActionBtn(e.target) || e.target?.closest?.('.btn-morph-join')) {
+                    return;
+                }
+                clearPendingServerExpand();
+                clearServerCollapseTimer();
+                if (activeMorphedServerKey === key) {
+                    setTrackedServerExpanded(null, true);
+                } else {
+                    lastExpandedHoverAt = Date.now();
+                    setTrackedServerExpanded(key, true);
+                    pingTrackedServerLive(serverObj);
                 }
             });
         });
