@@ -392,9 +392,8 @@
                             <div class="item-ip">${escapeHtml(joinAddr)} ${playMeta}</div>
                         </div>
                         <div class="tracked-server-actions">
-                            <button class="btn-quick-join" data-server="${escapeHtml(joinAddr)}" title="Připojit se">
-                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                                <span>Hrát</span>
+                            <button class="btn-quick-join" data-server="${escapeHtml(joinAddr)}" title="Připojit se" aria-label="Připojit se">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4.8a1.5 1.5 0 0 1 2.27-1.29l11.2 6.72a1.5 1.5 0 0 1 0 2.58l-11.2 6.72A1.5 1.5 0 0 1 7.5 18.24V4.8z"></path></svg>
                             </button>
                         </div>
                     </div>
