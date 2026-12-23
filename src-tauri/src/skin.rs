@@ -555,6 +555,43 @@ pub async fn set_mojang_active_cape(cape_id: Option<&str>) -> Value {
             };
             if let Ok(resp) = res {
                 if resp.status().is_success() {
+                    // Sync cached profile & activeCape in config.json immediately so cache fallbacks never show the old cape
+                    let cfg = load_config();
+                    if let Some(mut ms_acc) = cfg.get("microsoftAccount").cloned() {
+                        let target_id = if cid.is_empty() || cid == "none" { None } else { Some(cid) };
+                        let mut new_active_cape = Value::Null;
+
+                        if let Some(capes) = ms_acc.get_mut("capes").and_then(|v| v.as_array_mut()) {
+                            for c in capes.iter_mut() {
+                                let matches = target_id
+                                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
+                                    .unwrap_or(false);
+                                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
+                                if matches {
+                                    new_active_cape = c.clone();
+                                }
+                            }
+                        }
+
+                        if let Some(profile_capes) = ms_acc
+                            .get_mut("cachedProfile")
+                            .and_then(|p| p.get_mut("capes"))
+                            .and_then(|v| v.as_array_mut())
+                        {
+                            for c in profile_capes.iter_mut() {
+                                let matches = target_id
+                                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
+                                    .unwrap_or(false);
+                                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
+                                if matches && new_active_cape.is_null() {
+                                    new_active_cape = c.clone();
+                                }
+                            }
+                        }
+
+                        ms_acc["activeCape"] = new_active_cape;
+                        let _ = save_config(&json!({ "microsoftAccount": ms_acc }));
+                    }
                     return json!({ "success": true });
                 }
             }

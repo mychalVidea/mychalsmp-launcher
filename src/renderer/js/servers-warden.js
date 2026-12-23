@@ -178,7 +178,7 @@
 
     function syncWardenBlockedCardButtons() {
         if (!trackedServersList) return;
-        const servers = getTrackedServersWithState();
+        const servers = getSortedServers();
         trackedServersList.querySelectorAll('.tracked-server-item').forEach(itemEl => {
             const key = itemEl.dataset.serverKey;
             const srv = servers.find(s => getServerTelemetryKey(s) === key);
