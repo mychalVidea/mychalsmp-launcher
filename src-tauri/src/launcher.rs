@@ -3919,14 +3919,39 @@ async fn spawn_persistent_launcher_gate(
                         } else if let Some(req_nonce) = req.strip_prefix("SKIN_INFO:") {
                             if req_nonce.trim() == expected_nonce {
                                 match crate::skin::get_mojang_profile_data().await {
-                                    Ok(data) => serde_json::to_string(&serde_json::json!({
-                                        "ok": true,
-                                        "name": data.get("name").and_then(|v| v.as_str()).unwrap_or(&player_name),
-                                        "skinUrl": data.get("skinUrl").cloned().unwrap_or(serde_json::Value::Null),
-                                        "capes": data.get("capes").cloned().unwrap_or_else(|| serde_json::json!([])),
-                                        "activeCapeId": data.get("activeCapeId").cloned().unwrap_or(serde_json::Value::Null),
-                                        "skinVariant": data.get("skinVariant").and_then(|v| v.as_str()).unwrap_or("classic")
-                                    })).ok(),
+                                    Ok(data) => {
+                                        let active_skin = data.get("activeSkin");
+                                        let skin_url = data.get("skinUrl")
+                                            .or_else(|| active_skin.and_then(|s| s.get("url")))
+                                            .cloned()
+                                            .unwrap_or(serde_json::Value::Null);
+                                        let skin_variant = data.get("skinVariant")
+                                            .or_else(|| active_skin.and_then(|s| s.get("variant")))
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("classic");
+                                        let active_cape_id = data.get("activeCapeId")
+                                            .or_else(|| data.get("activeCape").and_then(|c| c.get("id")))
+                                            .or_else(|| {
+                                                data.get("capes")
+                                                    .and_then(|v| v.as_array())
+                                                    .and_then(|arr| {
+                                                        arr.iter().find(|c| {
+                                                            c.get("state").and_then(|s| s.as_str()) == Some("ACTIVE")
+                                                        })
+                                                    })
+                                                    .and_then(|c| c.get("id"))
+                                            })
+                                            .cloned()
+                                            .unwrap_or(serde_json::Value::Null);
+                                        serde_json::to_string(&serde_json::json!({
+                                            "ok": true,
+                                            "name": data.get("name").and_then(|v| v.as_str()).unwrap_or(&player_name),
+                                            "skinUrl": skin_url,
+                                            "capes": data.get("capes").cloned().unwrap_or_else(|| serde_json::json!([])),
+                                            "activeCapeId": active_cape_id,
+                                            "skinVariant": skin_variant.to_lowercase()
+                                        })).ok()
+                                    }
                                     Err(err) => serde_json::to_string(&serde_json::json!({
                                         "ok": false,
                                         "error": err
