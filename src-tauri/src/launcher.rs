@@ -3916,6 +3916,55 @@ async fn spawn_persistent_launcher_gate(
                             } else {
                                 None
                             }
+                        } else if let Some(req_nonce) = req.strip_prefix("SKIN_INFO:") {
+                            if req_nonce.trim() == expected_nonce {
+                                match crate::skin::get_mojang_profile_data().await {
+                                    Ok(data) => serde_json::to_string(&serde_json::json!({
+                                        "ok": true,
+                                        "name": data.get("name").and_then(|v| v.as_str()).unwrap_or(&player_name),
+                                        "capes": data.get("capes").cloned().unwrap_or_else(|| serde_json::json!([])),
+                                        "activeCapeId": data.get("activeCapeId").cloned().unwrap_or(serde_json::Value::Null),
+                                        "skinVariant": data.get("skinVariant").and_then(|v| v.as_str()).unwrap_or("classic")
+                                    })).ok(),
+                                    Err(err) => serde_json::to_string(&serde_json::json!({
+                                        "ok": false,
+                                        "error": err
+                                    })).ok(),
+                                }
+                            } else {
+                                None
+                            }
+                        } else if let Some(rest) = req.strip_prefix("SET_CAPE:") {
+                            let mut parts = rest.splitn(2, ':');
+                            let req_nonce = parts.next().unwrap_or("").trim();
+                            let raw_id = parts.next().unwrap_or("").trim();
+                            if req_nonce == expected_nonce {
+                                let cape_opt = if raw_id.is_empty() || raw_id.eq_ignore_ascii_case("none") {
+                                    None
+                                } else {
+                                    Some(raw_id)
+                                };
+                                let res = crate::skin::set_mojang_active_cape(cape_opt).await;
+                                serde_json::to_string(&res).ok()
+                            } else {
+                                None
+                            }
+                        } else if let Some(rest) = req.strip_prefix("UPLOAD_SKIN:") {
+                            let mut parts = rest.splitn(3, ':');
+                            let req_nonce = parts.next().unwrap_or("").trim();
+                            let raw_variant = parts.next().unwrap_or("classic").trim();
+                            let raw_path = parts.next().unwrap_or("").trim();
+                            if req_nonce == expected_nonce && !raw_path.is_empty() {
+                                let variant = if raw_variant.eq_ignore_ascii_case("slim") {
+                                    "slim"
+                                } else {
+                                    "classic"
+                                };
+                                let res = crate::skin::upload_custom_skin_file(raw_path, variant).await;
+                                serde_json::to_string(&res).ok()
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         };
