@@ -35,7 +35,7 @@ pub fn default_servers() -> Value {
         {
             "id": "mychalsmp-pvp",
             "name": "MYCHAL PvP — Arény & Duely",
-            "ip": "pvp.mychalsmp.net",
+            "ip": "pvp.mychalsmp.xyz",
             "port": 25565,
             "badge": "PVP PRACTICE",
             "description": "Dedikovaný tréninkový PvP server: Custom Kity, Duely 1v1, FFA arény a 0ms odezva.",
@@ -91,6 +91,7 @@ pub fn default_config() -> Value {
         },
         "autoConnect": false,
         "closeOnLaunch": false,
+        "closeToTray": true,
         "autoTrimMemory": true,
         "discordRpc": true,
         "downloadAudioDlc": false,
@@ -317,8 +318,8 @@ pub fn merge_and_normalize_config(saved: Option<Value>) -> Value {
             {
                 if ip == "mychalsmp.xyz" {
                     s["ip"] = json!("mychalsmp.net");
-                } else if ip == "pvp.mychalsmp.xyz" {
-                    s["ip"] = json!("pvp.mychalsmp.net");
+                } else if ip == "pvp.mychalsmp.net" {
+                    s["ip"] = json!("pvp.mychalsmp.xyz");
                 }
             }
         }

@@ -87,6 +87,7 @@
         const checkDiscordRpc = document.getElementById('checkDiscordRpc');
         const checkAutoUpdateMods = document.getElementById('checkAutoUpdateMods');
         const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
+        const checkCloseToTray = document.getElementById('checkCloseToTray');
         const checkShowFpsCounter = document.getElementById('checkShowFpsCounter');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
@@ -111,6 +112,7 @@
             enableDiscordRpc: checkDiscordRpc ? checkDiscordRpc.checked : true,
             autoUpdateMods: checkAutoUpdateMods ? checkAutoUpdateMods.checked : true,
             screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
+            closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             showFpsCounter: checkShowFpsCounter ? checkShowFpsCounter.checked : false,
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
@@ -371,6 +373,9 @@
 
     const checkScreenshotClipboardEl = document.getElementById('checkScreenshotClipboard');
     if (checkScreenshotClipboardEl) checkScreenshotClipboardEl.addEventListener('change', () => autoSaveSettings(true));
+
+    const checkCloseToTrayEl = document.getElementById('checkCloseToTray');
+    if (checkCloseToTrayEl) checkCloseToTrayEl.addEventListener('change', () => autoSaveSettings(true));
 
     const checkShowFpsCounterEl = document.getElementById('checkShowFpsCounter');
     if (checkShowFpsCounterEl) {

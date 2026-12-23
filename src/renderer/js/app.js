@@ -1436,6 +1436,9 @@
             const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
             if (checkScreenshotClipboard) checkScreenshotClipboard.checked = currentConfig.screenshotToClipboard !== false;
 
+            const checkCloseToTray = document.getElementById('checkCloseToTray');
+            if (checkCloseToTray) checkCloseToTray.checked = currentConfig.closeToTray !== false;
+
             const showFpsCounter = currentConfig.showFpsCounter === true;
             const checkShowFpsCounter = document.getElementById('checkShowFpsCounter');
             if (checkShowFpsCounter) checkShowFpsCounter.checked = showFpsCounter;

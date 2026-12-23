@@ -2983,7 +2983,7 @@ fn normalize_server_key(host: &str, port: u16) -> String {
         return "mychalsmp.net:25565".to_string();
     }
     if h == "pvp.mychalsmp.xyz" || h == "pvp.mychalsmp.net" {
-        return "pvp.mychalsmp.net:25565".to_string();
+        return "pvp.mychalsmp.xyz:25565".to_string();
     }
     format!("{}:{}", h, port)
 }
@@ -3167,7 +3167,7 @@ pub fn sync_servers_dat_into_config() -> bool {
         if let Some(&idx) = existing_idx_by_key.get(&key) {
             if let Some(obj) = servers.get_mut(idx).and_then(|v| v.as_object_mut()) {
                 let current_name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-                let is_official = key == "mychalsmp.net:25565" || key == "pvp.mychalsmp.net:25565";
+                let is_official = key == "mychalsmp.net:25565" || key == "pvp.mychalsmp.xyz:25565" || key == "pvp.mychalsmp.net:25565";
                 if !entry.name.trim().is_empty() && entry.name.trim() != current_name
                     && (!is_official || (entry.name.trim() != "Minecraft Server" && entry.name.trim() != entry.ip)) {
                     obj.insert("name".to_string(), json!(entry.name.trim()));
@@ -3390,7 +3390,7 @@ fn build_default_servers_dat_nbt() -> Vec<u8> {
 
     let entries = [
         ("MYCHAL SMP — Hlavní Server", "mychalsmp.net"),
-        ("MYCHAL PvP — Arény & Duely", "pvp.mychalsmp.net"),
+        ("MYCHAL PvP — Arény & Duely", "pvp.mychalsmp.xyz"),
     ];
 
     for (name, ip) in entries {

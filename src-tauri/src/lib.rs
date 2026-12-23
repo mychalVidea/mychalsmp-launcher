@@ -1224,9 +1224,21 @@ fn window_maximize(window: Window) {
     }
 }
 
+fn should_hide_to_tray_on_close() -> bool {
+    if crate::launcher::is_game_running() {
+        return true;
+    }
+    let cfg = crate::config::load_config();
+    let close_to_tray = cfg
+        .get("closeToTray")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    close_to_tray && is_tray_available()
+}
+
 #[tauri::command]
 fn window_close(window: Window) {
-    if is_tray_available() || crate::launcher::is_game_running() {
+    if should_hide_to_tray_on_close() {
         hibernate_main_window(window.app_handle());
     } else {
         ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
@@ -2134,7 +2146,7 @@ pub fn run() {
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
-                        if is_tray_available() || crate::launcher::is_game_running() {
+                        if should_hide_to_tray_on_close() {
                             api.prevent_close();
                             hibernate_main_window(window.app_handle());
                         } else {
