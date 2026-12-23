@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MYCHAL SMP Launcher - Automatický instalátor pro CachyOS & Arch Linux
+# SMPClient - Automatický instalátor pro CachyOS & Arch Linux
 # ==============================================================================
 
 set -e
@@ -60,7 +60,7 @@ cp "$DIR/build/icon.png" "$ICON_DIR/mychalsmp-launcher.png"
 # 4. Desktop entry
 cat <<EOF > "$DESKTOP_DIR/mychalsmp-launcher.desktop"
 [Desktop Entry]
-Name=MYCHAL SMP Launcher
+Name=SMPClient
 Comment=Oficiální Minecraft launcher sítě MYCHAL SMP
 Exec=$BIN_DIR/mychalsmp-launcher %U
 Icon=$ICON_DIR/mychalsmp-launcher.png
@@ -72,7 +72,7 @@ EOF
 
 chmod +x "$DESKTOP_DIR/mychalsmp-launcher.desktop"
 
-echo "✅ [HOTOVO] MYCHAL SMP Launcher byl úspěšně nainstalován!"
+echo "✅ [HOTOVO] SMPClient byl úspěšně nainstalován!"
 
 # Pokud běží grafické prostředí (X11 nebo Wayland), automaticky spustíme launcher a zavřeme terminál
 if ([ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]) && [ "$NO_START" != "1" ] && [ "$1" != "--no-start" ]; then

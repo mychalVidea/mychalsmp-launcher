@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MYCHAL SMP Launcher - Interaktivní Release & Verze Skript
+# SMPClient - Interaktivní Release & Verze Skript
 # ==============================================================================
 
 set -e
@@ -31,7 +31,7 @@ NEXT_MAIN="$(( V_MAIN + 1 )).0.0.0"
 
 echo ""
 echo "=================================================================="
-echo "⚡ [MYCHAL SMP Launcher] Vydání nové verze a automatický build"
+echo "⚡ [SMPClient] Vydání nové verze a automatický build"
 echo "=================================================================="
 echo "Aktuální verze: $CURRENT_VERSION"
 echo "Doporučené možnosti (main.major.casual_update.patch):"

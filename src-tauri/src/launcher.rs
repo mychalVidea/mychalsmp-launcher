@@ -3922,6 +3922,7 @@ async fn spawn_persistent_launcher_gate(
                                     Ok(data) => serde_json::to_string(&serde_json::json!({
                                         "ok": true,
                                         "name": data.get("name").and_then(|v| v.as_str()).unwrap_or(&player_name),
+                                        "skinUrl": data.get("skinUrl").cloned().unwrap_or(serde_json::Value::Null),
                                         "capes": data.get("capes").cloned().unwrap_or_else(|| serde_json::json!([])),
                                         "activeCapeId": data.get("activeCapeId").cloned().unwrap_or(serde_json::Value::Null),
                                         "skinVariant": data.get("skinVariant").and_then(|v| v.as_str()).unwrap_or("classic")

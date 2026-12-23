@@ -249,7 +249,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg_version.outputs.version }}
-          name: "MYCHAL SMP Launcher v${{ steps.pkg_version.outputs.version }}"
+          name: "SMPClient v${{ steps.pkg_version.outputs.version }}"
           body_path: release_notes.txt
           draft: false
           prerelease: false

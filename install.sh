@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MYCHAL SMP Launcher - Univerzální 1-click instalátor pro Linux
+# SMPClient - Univerzální 1-click instalátor pro Linux
 # Oficiální web: https://www.mychalsmp.net
 # ==============================================================================
 
