@@ -3416,9 +3416,9 @@ pub fn construct_launch_spec(
 
     // Window Resolution / Fullscreen
     let fullscreen = config
-        .get("borderlessFullscreen")
-        .and_then(|v| v.as_bool())
-        .or_else(|| config.get("resolution").and_then(|r| r.get("fullscreen")).and_then(|f| f.as_bool()))
+        .get("resolution")
+        .and_then(|r| r.get("fullscreen"))
+        .and_then(|f| f.as_bool())
         .unwrap_or(false);
 
     if fullscreen {

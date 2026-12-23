@@ -1086,6 +1086,10 @@
 
         let zinkReason = '';
         const hasNvidiaProprietary = !!info?.hasNvidiaProprietary;
+        const zinkCheckbox = document.getElementById('checkZink');
+        if (hasNvidiaProprietary && zinkCheckbox && zinkCheckbox.checked) {
+            zinkCheckbox.checked = false;
+        }
         if (hasNvidiaProprietary) {
             zinkReason = 'Nedoporučeno pro NVIDIA (nativní ovladač je rychlejší a Zink způsobuje pád Blaze3D).';
         } else if (!hasVulkan) {
@@ -1222,12 +1226,20 @@
                 const ramRecommendedVal = document.getElementById('ramRecommendedVal');
                 const btnApplyRecommendedRam = document.getElementById('btnApplyRecommendedRam');
                 if (ramTotalText && sysInfo?.totalRamGB) {
-                    ramTotalText.textContent = `${sysInfo.totalRamGB} GB RAM`;
+                    ramTotalText.textContent = `${sysInfo.totalRamGB} GB`;
                 }
                 if (ramRecommendedVal && sysInfo?.recommendedRamGB) {
                     ramRecommendedVal.textContent = `${sysInfo.recommendedRamGB} GB`;
                 }
+                const btnRamHighPreset = document.getElementById('btnRamHighPreset');
+                if (btnRamHighPreset) {
+                    const highTarget = Math.min(16, maxRam);
+                    btnRamHighPreset.setAttribute('data-ram', String(highTarget));
+                    btnRamHighPreset.textContent = highTarget < 16 ? `${highTarget} GB (Max)` : '16 GB';
+                    btnRamHighPreset.style.display = (highTarget > 4 && highTarget !== sysInfo?.recommendedRamGB) ? 'inline-flex' : 'none';
+                }
                 if (btnApplyRecommendedRam && sysInfo?.recommendedRamGB) {
+                    btnApplyRecommendedRam.setAttribute('data-ram', String(sysInfo.recommendedRamGB));
                     btnApplyRecommendedRam.style.display = 'inline-flex';
                     btnApplyRecommendedRam.onclick = () => {
                         if (ramSlider && ramValueBadge) {
@@ -1239,15 +1251,15 @@
                             }
                             currentConfig.ramMax = sysInfo.recommendedRamGB;
                             autoSaveSettings(true);
-                            showToast(`Nastavena optimální paměť: ${sysInfo.recommendedRamGB} GB RAM`, 'success');
                         }
                     };
                 }
 
-                // Rychlé předvolby RAM tlačítek (4 GB, 16 GB atd.)
+                // Rychlé předvolby RAM tlačítek (bez toast šumu, stav je hned na tlačítku i hodnotě)
                 document.querySelectorAll('.btn-ram-preset[data-ram]').forEach(btn => {
+                    if (btn.id === 'btnApplyRecommendedRam') return;
                     btn.onclick = () => {
-                        const val = parseInt(btn.getAttribute('data-ram'), 10);
+                        const val = Math.min(maxRam, parseInt(btn.getAttribute('data-ram'), 10));
                         if (val && ramSlider && ramValueBadge) {
                             if (ramSliderController) {
                                 ramSliderController.setTarget(val, false, true);
@@ -1257,7 +1269,6 @@
                             }
                             currentConfig.ramMax = val;
                             autoSaveSettings(true);
-                            showToast(`Nastavena paměť: ${val} GB RAM`, 'info');
                         }
                     };
                 });
@@ -1316,7 +1327,7 @@
 
             // Resolution
             if (currentConfig.resolution) {
-                const resVal = (currentConfig.borderlessFullscreen === true || currentConfig.resolution.fullscreen)
+                const resVal = currentConfig.resolution.fullscreen
                     ? 'fullscreen'
                     : `${currentConfig.resolution.width}x${currentConfig.resolution.height}`;
                 const radio = document.querySelector(`input[name="res"][value="${resVal}"]`);
@@ -1430,15 +1441,6 @@
             if (checkShowFpsCounter) checkShowFpsCounter.checked = showFpsCounter;
             setFpsMonitorEnabled(showFpsCounter);
 
-            const checkBorderlessFullscreen = document.getElementById('checkBorderlessFullscreen');
-            if (checkBorderlessFullscreen) {
-                checkBorderlessFullscreen.checked = currentConfig.borderlessFullscreen === true;
-                if (checkBorderlessFullscreen.checked) {
-                    const fullRadio = document.querySelector('input[name="res"][value="fullscreen"]');
-                    if (fullRadio) fullRadio.checked = true;
-                }
-            }
-
             const jvmArgsInput = document.getElementById('jvmArgsInput');
             if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
 
@@ -1536,6 +1538,18 @@
 
         const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
         slider.style.setProperty('--slider-fill', `${pct.toFixed(2)}%`);
+
+        if (slider.id === 'ramSlider') {
+            const fillEl = document.getElementById('ramSliderFill');
+            if (fillEl) {
+                fillEl.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+            }
+            const intRam = Math.round(val);
+            document.querySelectorAll('.btn-ram-preset[data-ram]').forEach(btn => {
+                const target = parseInt(btn.getAttribute('data-ram'), 10);
+                btn.classList.toggle('is-active', !isNaN(target) && target === intRam);
+            });
+        }
 
         if (badgeEl) {
             const intVal = Math.round(val);

@@ -56,22 +56,19 @@
 
     function collectCurrentSettings() {
         const resVal = document.querySelector('input[name="res"]:checked')?.value || '1280x720';
-        const isBorderless = Boolean(document.getElementById('checkBorderlessFullscreen')?.checked);
         let resObj;
-        if (resVal === 'fullscreen' || isBorderless) {
+        if (resVal === 'fullscreen') {
             resObj = {
                 width: currentConfig?.resolution?.width || 1280,
                 height: currentConfig?.resolution?.height || 720,
-                fullscreen: true,
-                borderlessFullscreen: isBorderless
+                fullscreen: true
             };
         } else {
             const [wStr, hStr] = resVal.split('x');
             resObj = {
                 width: parseInt(wStr, 10) || 1280,
                 height: parseInt(hStr, 10) || 720,
-                fullscreen: false,
-                borderlessFullscreen: false
+                fullscreen: false
             };
         }
 
@@ -106,7 +103,7 @@
             enableDiscreteGpu: checkDiscreteGpu ? checkDiscreteGpu.checked : true,
             enableNvidiaThreadedOpt: checkNvidiaThreadedOpt ? checkNvidiaThreadedOpt.checked : true,
             enableNvidiaBusyWait: checkNvidiaBusyWait ? checkNvidiaBusyWait.checked : false,
-            enableZink: checkZink ? checkZink.checked : false,
+            enableZink: (checkZink && !cachedSystemInfo?.hasNvidiaProprietary) ? checkZink.checked : false,
             enableMimalloc: checkMimalloc ? checkMimalloc.checked : true,
             disableVsync: checkDisableVsync ? checkDisableVsync.checked : false,
             enableNativeWayland: checkNativeWayland ? checkNativeWayland.checked : false,
@@ -115,7 +112,6 @@
             autoUpdateMods: checkAutoUpdateMods ? checkAutoUpdateMods.checked : true,
             screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
             showFpsCounter: checkShowFpsCounter ? checkShowFpsCounter.checked : false,
-            borderlessFullscreen: isBorderless,
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
@@ -245,13 +241,37 @@
             });
         };
 
+        const navList = workbench.querySelector('.settings-nav-list');
+        const navIndicator = document.getElementById('settingsNavIndicator');
+
+        const moveNavIndicator = (targetBtn, instant = false) => {
+            if (!navIndicator || !navList || !targetBtn) return;
+            const listRect = navList.getBoundingClientRect();
+            const btnRect = targetBtn.getBoundingClientRect();
+            if (listRect.width === 0 || btnRect.width === 0) return;
+            const x = Math.round(btnRect.left - listRect.left);
+            const y = Math.round(btnRect.top - listRect.top);
+            if (instant) navIndicator.style.transition = 'none';
+            navIndicator.style.width = `${Math.round(btnRect.width)}px`;
+            navIndicator.style.height = `${Math.round(btnRect.height)}px`;
+            navIndicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+            navIndicator.style.opacity = '1';
+            if (instant) {
+                void navIndicator.offsetHeight;
+                navIndicator.style.transition = '';
+            }
+        };
+
         const switchSettingsCategory = (catId) => {
             clearSearchState();
+            let activeBtn = null;
             navBtns.forEach(btn => {
                 const active = btn.dataset.settingsCat === catId;
                 btn.classList.toggle('is-active', active);
                 btn.setAttribute('aria-selected', active ? 'true' : 'false');
+                if (active) activeBtn = btn;
             });
+            if (activeBtn) moveNavIndicator(activeBtn, false);
             panels.forEach(panel => {
                 panel.classList.toggle('is-active', panel.dataset.settingsPanel === catId);
             });
@@ -266,6 +286,16 @@
                 const cat = btn.dataset.settingsCat;
                 if (cat) switchSettingsCategory(cat);
             });
+        });
+
+        const syncActiveIndicator = (instant = true) => {
+            const current = navBtns.find(b => b.classList.contains('is-active')) || navBtns[0];
+            if (current) moveNavIndicator(current, instant);
+        };
+        requestAnimationFrame(() => syncActiveIndicator(true));
+        window.addEventListener('resize', () => syncActiveIndicator(true));
+        document.querySelectorAll('[data-tab="settings"]').forEach(el => {
+            el.addEventListener('click', () => requestAnimationFrame(() => syncActiveIndicator(true)));
         });
 
         if (searchInput) {
@@ -350,22 +380,8 @@
         });
     }
 
-    const checkBorderlessFullscreenEl = document.getElementById('checkBorderlessFullscreen');
-    if (checkBorderlessFullscreenEl) {
-        checkBorderlessFullscreenEl.addEventListener('change', () => {
-            if (checkBorderlessFullscreenEl.checked) {
-                const fullRadio = document.querySelector('input[name="res"][value="fullscreen"]');
-                if (fullRadio) fullRadio.checked = true;
-            }
-            autoSaveSettings(true);
-        });
-    }
-
     document.querySelectorAll('input[name="res"]').forEach(radio => {
         radio.addEventListener('change', () => {
-            if (radio.value !== 'fullscreen' && checkBorderlessFullscreenEl && checkBorderlessFullscreenEl.checked) {
-                checkBorderlessFullscreenEl.checked = false;
-            }
             autoSaveSettings(true);
         });
     });
@@ -600,21 +616,46 @@
     const btnScanCache = document.getElementById('btnScanCache');
     const btnCleanCache = document.getElementById('btnCleanCache');
     const cacheCleanerSummary = document.getElementById('cacheCleanerSummary');
+    const cacheCleanerCard = btnCleanCache?.closest('.cache-cleaner-card') || null;
+    const cacheCleanerProgressFill = document.getElementById('cacheCleanerProgressFill');
+
+    const setCacheBusy = (busy, stateClass = '', pct = 0) => {
+        if (cacheCleanerCard) {
+            cacheCleanerCard.classList.toggle('is-busy', busy);
+            cacheCleanerCard.classList.toggle('is-done', stateClass === 'done');
+        }
+        if (cacheCleanerProgressFill) {
+            cacheCleanerProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, pct))})`;
+        }
+    };
 
     if (btnScanCache) {
         btnScanCache.addEventListener('click', async () => {
             btnScanCache.disabled = true;
-            if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Probíhá skenování disku a cache...';
+            if (btnCleanCache) btnCleanCache.disabled = true;
+            if (cacheCleanerSummary) {
+                cacheCleanerSummary.classList.remove('is-success', 'is-error');
+                cacheCleanerSummary.textContent = 'Skenuji složky a logy...';
+            }
+            setCacheBusy(true, '', 0.45);
             try {
                 const res = await window.api.scanLauncherCache();
+                setCacheBusy(true, '', 1);
                 if (cacheCleanerSummary) {
-                    cacheCleanerSummary.textContent = `Nalezeno ${res.fileCount} souborů k vyčištění (${res.formattedSize}). Staré logy: ${res.breakdown?.logs?.formatted || '0 B'}, Dočasná data: ${res.breakdown?.temps?.formatted || '0 B'}.`;
+                    const logsSize = res.breakdown?.logs?.formatted || '0 B';
+                    const tempsSize = res.breakdown?.temps?.formatted || '0 B';
+                    cacheCleanerSummary.textContent = `${res.fileCount} souborů · ${res.formattedSize} (logy ${logsSize}, temp ${tempsSize})`;
                 }
-                showToast(`Analýza dokončena: ${res.formattedSize} volného místa lze uvolnit.`, 'info');
+                setTimeout(() => setCacheBusy(false, '', 0), 380);
             } catch (err) {
-                if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Chyba při analýze: ' + err.message;
+                setCacheBusy(false, '', 0);
+                if (cacheCleanerSummary) {
+                    cacheCleanerSummary.classList.add('is-error');
+                    cacheCleanerSummary.textContent = `Chyba analýzy: ${err.message}`;
+                }
             } finally {
                 btnScanCache.disabled = false;
+                if (btnCleanCache) btnCleanCache.disabled = false;
             }
         });
     }
@@ -622,20 +663,31 @@
     if (btnCleanCache) {
         btnCleanCache.addEventListener('click', async () => {
             btnCleanCache.disabled = true;
-            if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Probíhá bezpečné promazávání starých logů a cache...';
+            if (btnScanCache) btnScanCache.disabled = true;
+            if (cacheCleanerSummary) {
+                cacheCleanerSummary.classList.remove('is-success', 'is-error');
+                cacheCleanerSummary.textContent = 'Mažu staré logy a cache...';
+            }
+            setCacheBusy(true, '', 0.65);
             try {
                 const res = await window.api.cleanLauncherCache();
-                const msg = (res && res.message) || (res && res.formattedFreed ? `Vyčištěno (uvolněno ${res.formattedFreed})` : 'Cache byla úspěšně vyčištěna.');
+                setCacheBusy(true, 'done', 1);
+                const msg = (res && res.message) || (res && res.formattedFreed ? `Uvolněno ${res.formattedFreed}` : 'Vyčištěno.');
                 if (cacheCleanerSummary) {
+                    cacheCleanerSummary.classList.add('is-success');
                     cacheCleanerSummary.textContent = msg;
                 }
-                showToast(msg, 'success');
                 appendLog(`[ČIŠTĚNÍ CACHE] ${msg}`);
+                setTimeout(() => setCacheBusy(false, '', 0), 900);
             } catch (err) {
-                if (cacheCleanerSummary) cacheCleanerSummary.textContent = 'Chyba při čištění: ' + err.message;
-                showToast('Chyba při čištění: ' + err.message, 'error');
+                setCacheBusy(false, '', 0);
+                if (cacheCleanerSummary) {
+                    cacheCleanerSummary.classList.add('is-error');
+                    cacheCleanerSummary.textContent = `Chyba čištění: ${err.message}`;
+                }
             } finally {
                 btnCleanCache.disabled = false;
+                if (btnScanCache) btnScanCache.disabled = false;
             }
         });
     }

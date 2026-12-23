@@ -87,8 +87,7 @@ pub fn default_config() -> Value {
         "resolution": {
             "width": 1280,
             "height": 720,
-            "fullscreen": true,
-            "borderlessFullscreen": true
+            "fullscreen": true
         },
         "autoConnect": false,
         "closeOnLaunch": false,
@@ -484,14 +483,8 @@ pub fn resolve_profile_dir(config: &Value, profile_id: Option<&str>) -> PathBuf 
 }
 
 pub fn sync_self_nametag_config(config: &Value) {
-    let nt = config.get("selfNametag").cloned().unwrap_or_else(|| json!({}));
-    let res = config.get("resolution").cloned().unwrap_or_else(|| json!({}));
     let payload = json!({
-        "enabled": nt.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
-        "showInThirdPerson": nt.get("showInThirdPerson").and_then(|v| v.as_bool()).unwrap_or(true),
-        "showBackground": nt.get("showBackground").and_then(|v| v.as_bool()).unwrap_or(true),
-        "style": nt.get("style").and_then(|v| v.as_str()).unwrap_or("CLEAN"),
-        "borderlessFullscreen": res.get("borderlessFullscreen").and_then(|v| v.as_bool()).unwrap_or(true)
+        "screenshotToClipboard": config.get("screenshotToClipboard").and_then(|v| v.as_bool()).unwrap_or(true)
     });
 
     let serialized = match serde_json::to_string_pretty(&payload) {

@@ -530,33 +530,29 @@
             isCheckingUpdates = true;
             const updateCard = btnManualCheckUpdate.closest('.update-checker-card');
             const origHTML = `
-                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                    <polyline points="23 4 23 10 17 10"></polyline>
-                    <polyline points="1 20 1 14 7 14"></polyline>
-                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                    <path d="M4.93 4.93a10 10 0 0 1 14.14 0M19.07 19.07a10 10 0 0 1-14.14 0"></path>
+                    <path d="M7.76 7.76a6 6 0 0 1 8.48 0M16.24 16.24a6 6 0 0 1-8.48 0"></path>
+                    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"></circle>
                 </svg>
                 <span>Zkontrolovat</span>
             `;
 
-            // Spustit vizuální kontrolu s horním specular odleskem na kartě
+            // Spustit signálovou kontrolu na řádku i tlačítku
             if (updateCard) updateCard.classList.add('card-is-checking');
             btnManualCheckUpdate.classList.remove('is-success', 'is-error', 'is-available');
             btnManualCheckUpdate.classList.add('is-checking');
             btnManualCheckUpdate.innerHTML = `
-                <svg class="ui-icon-svg ui-icon-svg--sm icon-spin-smooth" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-                    <path d="M3 3v5h5"></path>
-                    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
-                    <path d="M16 21h5v-5"></path>
-                </svg>
-                <span>Hledám...</span>
+                <span class="signal-bars" aria-hidden="true">
+                    <span></span><span></span><span></span>
+                </span>
+                <span>Ověřuji...</span>
             `;
 
             try {
-                // Minimální perception práh (850ms) pro plynulý, prémiový pocit
                 const [update] = await Promise.all([
                     checkLauncherUpdates(true),
-                    new Promise((resolve) => setTimeout(resolve, 850))
+                    new Promise((resolve) => setTimeout(resolve, 1100))
                 ]);
 
                 if (updateCard) updateCard.classList.remove('card-is-checking');
@@ -574,26 +570,25 @@
                     `;
                     setTimeout(() => {
                         if (pendingUpdateData) openUpdateModal(pendingUpdateData);
-                    }, 500);
+                    }, 450);
                 } else {
                     btnManualCheckUpdate.classList.add('is-success');
                     btnManualCheckUpdate.innerHTML = `
-                        <svg class="ui-icon-svg ui-icon-svg--xs checkmark-spring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <svg class="ui-icon-svg ui-icon-svg--xs checkmark-spring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="20 6 9 17 4 12"></polyline>
                         </svg>
                         <span>Aktuální</span>
                     `;
                     const versionStatus = document.getElementById('launcherVersionStatus');
                     if (versionStatus && update && update.currentVersion) {
-                        versionStatus.innerHTML = `Nainstalovaná verze: <strong>v${update.currentVersion}</strong> • <span class="update-status-fresh" style="display: inline-flex; align-items: center; gap: 4px;"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Aktuální</span>`;
+                        versionStatus.innerHTML = `Verze <strong>v${update.currentVersion}</strong> <span class="update-status-sep">·</span> <span class="update-status-fresh">Aktuální</span>`;
                     }
-                    showToast('Launcher je plně aktuální (v' + (update?.currentVersion || '1.4.7') + ')', 'info');
 
                     setTimeout(() => {
                         btnManualCheckUpdate.classList.remove('is-success');
                         btnManualCheckUpdate.innerHTML = origHTML;
                         isCheckingUpdates = false;
-                    }, 2200);
+                    }, 2400);
                     return;
                 }
             } catch (err) {
@@ -606,14 +601,13 @@
                         <line x1="12" y1="8" x2="12" y2="12"></line>
                         <line x1="12" y1="16" x2="12.01" y2="16"></line>
                     </svg>
-                    <span>Chyba sítě</span>
+                    <span>Bez spojení</span>
                 `;
-                showToast('Nepodařilo se zkontrolovat aktualizace.', 'error');
                 setTimeout(() => {
                     btnManualCheckUpdate.classList.remove('is-error');
                     btnManualCheckUpdate.innerHTML = origHTML;
                     isCheckingUpdates = false;
-                }, 2200);
+                }, 2400);
                 return;
             }
 

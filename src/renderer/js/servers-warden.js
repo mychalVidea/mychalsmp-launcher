@@ -604,7 +604,34 @@
         if (!fullList) return;
         const servers = getSortedServers();
 
-        fullList.innerHTML = servers.map(s => {
+        if (!servers || servers.length === 0) {
+            fullList.innerHTML = `
+                <div class="servers-empty-state">
+                    <span class="servers-empty-icon" aria-hidden="true">
+                        <svg class="ui-icon-svg ui-icon-svg--lg" viewBox="0 0 24 24">
+                            <rect x="3" y="4" width="18" height="6" rx="1.5"></rect>
+                            <rect x="3" y="14" width="18" height="6" rx="1.5"></rect>
+                            <line x1="7" y1="7" x2="7.01" y2="7"></line>
+                            <line x1="7" y1="17" x2="7.01" y2="17"></line>
+                        </svg>
+                    </span>
+                    <strong class="servers-empty-title">Žádné uložené servery</strong>
+                    <p class="servers-empty-desc">Přidej si svůj první server nebo obnov stav připojení.</p>
+                    <button type="button" class="mc-btn mc-btn-primary btn-compact" id="btnEmptyAddServer">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <line x1="12" y1="5" x2="12" y2="19"></line>
+                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                        </svg>
+                        <span>Přidat server</span>
+                    </button>
+                </div>
+            `;
+            const btnEmpty = document.getElementById('btnEmptyAddServer');
+            if (btnEmpty) btnEmpty.addEventListener('click', openAddServerModal);
+            return;
+        }
+
+        const rowsHtml = servers.map(s => {
             const rawIp = String(s.ip || '').trim();
             const lowerIp = rawIp.toLowerCase();
             const isMainMychal = s.id === 'mychalsmp' || lowerIp === 'mychalsmp.net' || lowerIp === 'mychalsmp.xyz';
@@ -656,7 +683,7 @@
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z"></path></svg>
                         </button>
                         ${!isMainMychal ? `<button type="button" class="server-icon-btn is-danger btn-del-server" data-server-id="${escapeHtml(s.id)}" title="Odstranit server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg></button>` : ''}
-                        <button type="button" class="mc-btn mc-btn-green btn-quick-join btn-server-join" data-server="${escapeHtml(displayAddr)}">
+                        <button type="button" class="mc-btn btn-quick-join btn-server-join ${isOfficial ? 'btn-server-join--primary' : 'btn-server-join--secondary'}" data-server="${escapeHtml(displayAddr)}">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                             <span>Hrát</span>
                         </button>
@@ -664,6 +691,8 @@
                 </article>
             `;
         }).join('');
+
+        fullList.innerHTML = `<div class="servers-roster-surface">${rowsHtml}</div>`;
 
         // Inline IP Copy feedback
         fullList.querySelectorAll('.server-ip-copy-btn').forEach(btn => {
@@ -828,31 +857,52 @@
         });
     }
 
+    const newServerPreviewCard = document.getElementById('newServerPreviewCard');
+    const newServerPreviewPlaceholder = document.getElementById('newServerPreviewPlaceholder');
     const newServerPreviewIcon = document.getElementById('newServerPreviewIcon');
     const newServerOfflineCross = document.getElementById('newServerOfflineCross');
     const newServerStatusDot = document.getElementById('newServerStatusDot');
     const newServerStatusBadge = document.getElementById('newServerStatusBadge');
     const newServerPingDetails = document.getElementById('newServerPingDetails');
     let addServerPingDebounce = null;
+    let addServerPingSeq = 0;
     let currentDetectedServerIcon = null;
     let currentDetectedServerOnline = false;
 
+    function setPreviewIcon(src) {
+        if (src) {
+            if (newServerPreviewIcon) {
+                newServerPreviewIcon.src = src;
+                newServerPreviewIcon.style.display = 'block';
+            }
+            if (newServerPreviewPlaceholder) newServerPreviewPlaceholder.style.display = 'none';
+        } else {
+            if (newServerPreviewIcon) {
+                newServerPreviewIcon.removeAttribute('src');
+                newServerPreviewIcon.style.display = 'none';
+            }
+            if (newServerPreviewPlaceholder) newServerPreviewPlaceholder.style.display = 'inline-flex';
+        }
+    }
+
     function resetAddServerPreview() {
         if (addServerPingDebounce) clearTimeout(addServerPingDebounce);
+        addServerPingSeq++;
         currentDetectedServerIcon = null;
         currentDetectedServerOnline = false;
-        if (newServerPreviewIcon) newServerPreviewIcon.src = 'assets/server-icon.png';
+        if (newServerPreviewCard) newServerPreviewCard.classList.remove('is-checking', 'is-online', 'is-offline');
+        setPreviewIcon(null);
         if (newServerOfflineCross) newServerOfflineCross.style.display = 'none';
         if (newServerStatusDot) {
             newServerStatusDot.className = 'status-dot';
             newServerStatusDot.style.background = '#64748b';
         }
         if (newServerStatusBadge) {
-            newServerStatusBadge.textContent = 'Zadej IP adresu serveru...';
+            newServerStatusBadge.textContent = 'Zadej adresu serveru';
             newServerStatusBadge.style.color = '#94a3b8';
         }
         if (newServerPingDetails) {
-            newServerPingDetails.textContent = 'Automatická detekce dostupnosti, latence a ikony';
+            newServerPingDetails.textContent = 'Stav, latence a ikona';
         }
     }
 
@@ -871,22 +921,51 @@
         resetAddServerPreview();
     }
 
+    if (modalAddServer) {
+        modalAddServer.addEventListener('click', (e) => {
+            if (e.target === modalAddServer) closeAddServerModal();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && modalAddServer.style.display === 'flex') {
+                closeAddServerModal();
+            }
+        });
+    }
+    [newServerNameInput, newServerIpInput].forEach(inp => {
+        if (!inp) return;
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && btnConfirmAddServer) {
+                e.preventDefault();
+                btnConfirmAddServer.click();
+            }
+        });
+    });
+
     if (newServerIpInput) {
         newServerIpInput.addEventListener('input', () => {
             if (addServerPingDebounce) clearTimeout(addServerPingDebounce);
+            const seq = ++addServerPingSeq;
             const val = newServerIpInput.value.trim();
             if (!val) {
                 resetAddServerPreview();
                 return;
             }
 
-            if (newServerStatusBadge) {
-                newServerStatusBadge.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> Ověřuji server...';
-                newServerStatusBadge.style.color = '#38bdf8';
+            if (newServerPreviewCard) {
+                newServerPreviewCard.classList.remove('is-online', 'is-offline');
+                newServerPreviewCard.classList.add('is-checking');
             }
+            if (newServerOfflineCross) newServerOfflineCross.style.display = 'none';
             if (newServerStatusDot) {
                 newServerStatusDot.className = 'status-dot';
-                newServerStatusDot.style.background = '#38bdf8';
+                newServerStatusDot.style.background = '#0a67e5';
+            }
+            if (newServerStatusBadge) {
+                newServerStatusBadge.innerHTML = '<span class="signal-bars" aria-hidden="true"><span></span><span></span><span></span></span><span>Ověřuji spojení...</span>';
+                newServerStatusBadge.style.color = '#e2e8f0';
+            }
+            if (newServerPingDetails) {
+                newServerPingDetails.textContent = val;
             }
 
             addServerPingDebounce = setTimeout(async () => {
@@ -900,25 +979,25 @@
 
                 try {
                     const status = await window.api.pingServer(cleanIp, port);
+                    if (seq !== addServerPingSeq) return;
+                    if (newServerPreviewCard) newServerPreviewCard.classList.remove('is-checking');
                     if (status && status.online) {
                         currentDetectedServerOnline = true;
                         currentDetectedServerIcon = status.favicon || null;
-                        if (newServerPreviewIcon) {
-                            newServerPreviewIcon.src = status.favicon || 'assets/server-icon.png';
-                        }
+                        setPreviewIcon(status.favicon || null);
+                        if (newServerPreviewCard) newServerPreviewCard.classList.add('is-online');
                         if (newServerOfflineCross) newServerOfflineCross.style.display = 'none';
                         if (newServerStatusDot) {
                             newServerStatusDot.className = 'status-dot';
                             newServerStatusDot.style.background = '#21DE00';
                         }
                         if (newServerStatusBadge) {
-                            newServerStatusBadge.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Online (${status.latency} ms) • ${status.players.online}/${status.players.max} hráčů`;
+                            newServerStatusBadge.textContent = `Online · ${status.latency} ms · ${status.players.online}/${status.players.max}`;
                             newServerStatusBadge.style.color = '#21DE00';
                         }
                         if (newServerPingDetails) {
                             newServerPingDetails.textContent = status.motd ? status.motd.split('\n')[0].replace(/§./g, '').trim() : `${cleanIp}:${port}`;
                         }
-                        // If name is empty, auto-suggest
                         if (newServerNameInput && !newServerNameInput.value.trim()) {
                             const suggested = status.motd ? status.motd.split('\n')[0].replace(/§./g, '').trim().slice(0, 32) : cleanIp;
                             newServerNameInput.value = suggested || cleanIp;
@@ -927,23 +1006,28 @@
                         throw new Error('Server neodpovídá');
                     }
                 } catch (e) {
+                    if (seq !== addServerPingSeq) return;
                     currentDetectedServerOnline = false;
                     currentDetectedServerIcon = null;
-                    if (newServerPreviewIcon) newServerPreviewIcon.src = 'assets/server-icon.png';
-                    if (newServerOfflineCross) newServerOfflineCross.style.display = 'flex';
+                    setPreviewIcon(null);
+                    if (newServerPreviewCard) {
+                        newServerPreviewCard.classList.remove('is-checking', 'is-online');
+                        newServerPreviewCard.classList.add('is-offline');
+                    }
+                    if (newServerOfflineCross) newServerOfflineCross.style.display = 'inline-flex';
                     if (newServerStatusDot) {
                         newServerStatusDot.className = 'status-dot offline';
                         newServerStatusDot.style.background = '#f51515';
                     }
                     if (newServerStatusBadge) {
-                        newServerStatusBadge.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> Server neodpovídá (offline / neplatná adresa)';
+                        newServerStatusBadge.textContent = 'Offline nebo neplatná adresa';
                         newServerStatusBadge.style.color = '#f51515';
                     }
                     if (newServerPingDetails) {
-                        newServerPingDetails.textContent = 'Zkontroluj správnost IP adresy nebo portu.';
+                        newServerPingDetails.textContent = 'Zkontroluj adresu nebo port';
                     }
                 }
-            }, 450);
+            }, 420);
         });
     }
 
