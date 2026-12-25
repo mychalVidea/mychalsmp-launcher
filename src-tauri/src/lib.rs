@@ -372,7 +372,7 @@ async fn launch_game(
                     if let Err(e) = crate::launcher::ensure_assets(
                         &base_dir,
                         asset_ref,
-                        false,
+                        true,
                         move |pct, text| {
                             let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
                             let _ = app_ast.emit(

@@ -94,7 +94,7 @@ pub fn default_config() -> Value {
         "closeToTray": true,
         "autoTrimMemory": true,
         "discordRpc": true,
-        "downloadAudioDlc": false,
+        "downloadAudioDlc": true,
         "enableSnapshots": false,
         "showFpsCounter": false,
         "deletedDefaultProfiles": [],

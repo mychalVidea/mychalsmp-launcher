@@ -171,7 +171,7 @@ pub async fn prewarm_launch_environment_full(
     }
 
     if let Some(ref asset_ref) = manifest.asset_index {
-        ensure_assets(base_dir, asset_ref, false, |_, _| {}).await?;
+        ensure_assets(base_dir, asset_ref, true, |_, _| {}).await?;
     }
 
     let entry = PrewarmedLaunchEntry {
@@ -3469,9 +3469,9 @@ where
         None => return Ok(()),
     };
 
-    let filtered_keys: Vec<&String> = objects
-        .keys()
-        .filter(|key| {
+    let filtered_items: Vec<(String, u64)> = objects
+        .iter()
+        .filter(|(key, _)| {
             if key.starts_with("minecraft/lang/") || key.contains("/lang/") {
                 let name = key
                     .rsplit('/')
@@ -3486,49 +3486,101 @@ where
             }
             true
         })
+        .filter_map(|(_, obj)| {
+            let hash = obj.get("hash").and_then(|h| h.as_str())?;
+            if hash.len() < 2 {
+                return None;
+            }
+            let size = obj.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+            Some((hash.to_string(), size))
+        })
         .collect();
 
-    let total = filtered_keys.len();
-    let total_asset_bytes: u64 = filtered_keys
-        .iter()
-        .filter_map(|key| objects.get(*key).and_then(|o| o.get("size")).and_then(|s| s.as_u64()))
-        .sum();
-    let mut done_asset_bytes: u64 = 0;
+    // Deduplicate identical asset hashes (e.g. reused sounds across keys)
+    let mut seen_hashes = std::collections::HashSet::with_capacity(filtered_items.len());
+    let mut tasks: Vec<(String, u64)> = Vec::with_capacity(filtered_items.len());
+    for (hash, size) in filtered_items {
+        if seen_hashes.insert(hash.clone()) {
+            tasks.push((hash, size));
+        }
+    }
+
+    let total_files = tasks.len();
+    let total_asset_bytes: u64 = tasks.iter().map(|(_, s)| *s).sum();
     set_download_progress_bytes(0, total_asset_bytes);
 
-    for (i, key) in filtered_keys.iter().enumerate() {
-        let obj_size = objects
-            .get(*key)
-            .and_then(|o| o.get("size"))
-            .and_then(|s| s.as_u64())
-            .unwrap_or(0);
-        if let Some(hash) = objects.get(*key).and_then(|o| o.get("hash")).and_then(|h| h.as_str()) {
-            if hash.len() >= 2 {
+    let done_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let done_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_emit = std::sync::Arc::new(std::sync::Mutex::new(Instant::now()));
+    let client_shared = std::sync::Arc::new(client);
+    let objects_dir_shared = std::sync::Arc::new(objects_dir);
+    let on_progress_shared = std::sync::Arc::new(on_progress);
+
+    let _results: Vec<()> = futures_util::stream::iter(tasks)
+        .map(|(hash, obj_size)| {
+            let client = std::sync::Arc::clone(&client_shared);
+            let objects_dir = std::sync::Arc::clone(&objects_dir_shared);
+            let done_files = std::sync::Arc::clone(&done_files);
+            let done_bytes = std::sync::Arc::clone(&done_bytes);
+            let last_emit = std::sync::Arc::clone(&last_emit);
+            let on_progress = std::sync::Arc::clone(&on_progress_shared);
+
+            async move {
                 let sub = &hash[0..2];
-                let obj_dest = objects_dir.join(sub).join(hash);
-                if !obj_dest.exists() || !verify_file_sha1(&obj_dest, hash) {
+                let obj_dest = objects_dir.join(sub).join(&hash);
+                let needs_dl = !obj_dest.exists() || !verify_file_sha1(&obj_dest, &hash);
+
+                if needs_dl {
                     if let Some(parent) = obj_dest.parent() {
                         let _ = fs::create_dir_all(parent);
                     }
                     let dl_url = format!("https://resources.download.minecraft.net/{}/{}", sub, hash);
-                    if let Ok(res) = client.get(&dl_url).send().await {
-                        if res.status().is_success() {
-                            if let Ok(bytes) = res.bytes().await {
-                                let _ = fs::write(&obj_dest, bytes);
+                    for attempt in 0..2 {
+                        if let Ok(res) = client.get(&dl_url).send().await {
+                            if res.status().is_success() {
+                                if let Ok(bytes) = res.bytes().await {
+                                    let tmp = obj_dest.with_extension("part");
+                                    if fs::write(&tmp, &bytes).is_ok() {
+                                        if verify_file_sha1(&tmp, &hash) {
+                                            let _ = fs::rename(&tmp, &obj_dest);
+                                            break;
+                                        }
+                                        let _ = fs::remove_file(&tmp);
+                                    }
+                                }
                             }
+                        }
+                        if attempt == 0 {
+                            tokio::time::sleep(Duration::from_millis(250)).await;
                         }
                     }
                 }
-            }
-        }
-        done_asset_bytes = done_asset_bytes.saturating_add(obj_size);
 
-        if total > 0 && i % 50 == 0 {
-            let pct = 48 + ((i as f64 / total as f64) * 14.0) as u32;
-            set_download_progress_bytes(done_asset_bytes.min(total_asset_bytes.max(done_asset_bytes)), total_asset_bytes);
-            on_progress(pct, "Stahování herních textur a assetů...");
-        }
-    }
+                let cur_files = done_files.fetch_add(1, Ordering::Relaxed) + 1;
+                let cur_bytes = done_bytes.fetch_add(obj_size, Ordering::Relaxed) + obj_size;
+                let should_emit = cur_files == total_files
+                    || last_emit
+                        .lock()
+                        .map(|mut t| {
+                            if t.elapsed() >= Duration::from_millis(150) {
+                                *t = Instant::now();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                if should_emit && total_files > 0 {
+                    let pct = 48 + ((cur_files as f64 / total_files as f64) * 14.0) as u32;
+                    set_download_progress_bytes(cur_bytes.min(total_asset_bytes), total_asset_bytes);
+                    on_progress(pct, "Stahování herních textur, zvuků a assetů...");
+                }
+            }
+        })
+        .buffer_unordered(16)
+        .collect()
+        .await;
+
     set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
 
     Ok(())

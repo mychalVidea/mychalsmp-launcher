@@ -327,7 +327,6 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "fzzy-config", slug: "fzzy-config", name: "Fzzy Config", file_prefix: "fzzy_config" },
     OptimizationModDef { id: "particle-core", slug: "particle-core", name: "Particle Core", file_prefix: "particle_core" },
     OptimizationModDef { id: "placeholder-api", slug: "placeholder-api", name: "Placeholder API", file_prefix: "placeholder-api" },
-    OptimizationModDef { id: "reflex-antilag", slug: "reflex-antilag", name: "Reflex", file_prefix: "reflex" },
 ];
 
 pub fn get_version_candidates(mc_version: &str) -> Vec<String> {

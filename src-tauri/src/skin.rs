@@ -534,69 +534,153 @@ pub async fn reset_skin_to_default() -> Value {
     json!({ "success": true })
 }
 
-pub async fn set_mojang_active_cape(cape_id: Option<&str>) -> Value {
-    if let Ok(ms) = refresh_microsoft_session(false).await {
-        if let Some(token) = ms.get("accessToken").and_then(|v| v.as_str()) {
-            let client = skin_http_client();
-            let cid = cape_id.unwrap_or("none");
-            let res = if cid.is_empty() || cid == "none" {
-                client
-                    .delete("https://api.minecraftservices.com/minecraft/profile/capes/active")
-                    .bearer_auth(token)
-                    .send()
-                    .await
-            } else {
-                client
-                    .put("https://api.minecraftservices.com/minecraft/profile/capes/active")
-                    .bearer_auth(token)
-                    .json(&json!({ "capeId": cid }))
-                    .send()
-                    .await
-            };
-            if let Ok(resp) = res {
-                if resp.status().is_success() {
-                    // Sync cached profile & activeCape in config.json immediately so cache fallbacks never show the old cape
-                    let cfg = load_config();
-                    if let Some(mut ms_acc) = cfg.get("microsoftAccount").cloned() {
-                        let target_id = if cid.is_empty() || cid == "none" { None } else { Some(cid) };
-                        let mut new_active_cape = Value::Null;
+fn sync_cached_mojang_cape_state(target_id: Option<&str>) {
+    let cfg = load_config();
+    if let Some(mut ms_acc) = cfg.get("microsoftAccount").cloned() {
+        let mut new_active_cape = Value::Null;
 
-                        if let Some(capes) = ms_acc.get_mut("capes").and_then(|v| v.as_array_mut()) {
-                            for c in capes.iter_mut() {
-                                let matches = target_id
-                                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
-                                    .unwrap_or(false);
-                                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
-                                if matches {
-                                    new_active_cape = c.clone();
-                                }
-                            }
-                        }
-
-                        if let Some(profile_capes) = ms_acc
-                            .get_mut("cachedProfile")
-                            .and_then(|p| p.get_mut("capes"))
-                            .and_then(|v| v.as_array_mut())
-                        {
-                            for c in profile_capes.iter_mut() {
-                                let matches = target_id
-                                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
-                                    .unwrap_or(false);
-                                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
-                                if matches && new_active_cape.is_null() {
-                                    new_active_cape = c.clone();
-                                }
-                            }
-                        }
-
-                        ms_acc["activeCape"] = new_active_cape;
-                        let _ = save_config(&json!({ "microsoftAccount": ms_acc }));
-                    }
-                    return json!({ "success": true });
+        if let Some(capes) = ms_acc.get_mut("capes").and_then(|v| v.as_array_mut()) {
+            for c in capes.iter_mut() {
+                let matches = target_id
+                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
+                    .unwrap_or(false);
+                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
+                if matches {
+                    new_active_cape = c.clone();
                 }
             }
         }
+
+        if let Some(profile_capes) = ms_acc
+            .get_mut("cachedProfile")
+            .and_then(|p| p.get_mut("capes"))
+            .and_then(|v| v.as_array_mut())
+        {
+            for c in profile_capes.iter_mut() {
+                let matches = target_id
+                    .map(|tid| c.get("id").and_then(|v| v.as_str()) == Some(tid))
+                    .unwrap_or(false);
+                c["state"] = json!(if matches { "ACTIVE" } else { "INACTIVE" });
+                if matches && new_active_cape.is_null() {
+                    new_active_cape = c.clone();
+                }
+            }
+        }
+
+        ms_acc["activeCape"] = new_active_cape;
+        let _ = save_config(&json!({ "microsoftAccount": ms_acc }));
     }
+}
+
+async fn send_mojang_cape_request(
+    client: &reqwest::Client,
+    token: &str,
+    target_id: Option<&str>,
+) -> Result<reqwest::Response, reqwest::Error> {
+    if let Some(cid) = target_id {
+        client
+            .put("https://api.minecraftservices.com/minecraft/profile/capes/active")
+            .bearer_auth(token)
+            .json(&json!({ "capeId": cid }))
+            .send()
+            .await
+    } else {
+        client
+            .delete("https://api.minecraftservices.com/minecraft/profile/capes/active")
+            .bearer_auth(token)
+            .send()
+            .await
+    }
+}
+
+pub fn format_mojang_cape_error(status_code: u16) -> String {
+    match status_code {
+        401 | 403 => "Přihlášení vypršelo — znovu se přihlas do Microsoft účtu.".to_string(),
+        429 => "Příliš mnoho změn pláště najednou (Mojang limit) — zkus to za chvíli.".to_string(),
+        400 | 404 => "Tento plášť se na účtu nepodařilo najít nebo aktivovat.".to_string(),
+        _ => format!("Mojang odmítl změnu pláště (HTTP {}).", status_code),
+    }
+}
+
+pub async fn set_mojang_active_cape(cape_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let is_microsoft = cfg.get("authType").and_then(|v| v.as_str()) == Some("microsoft");
+    let cid = cape_id.unwrap_or("none").trim();
+    let target_id = if cid.is_empty() || cid.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        Some(cid)
+    };
+
+    if is_microsoft {
+        let mut token = match refresh_microsoft_session(false).await {
+            Ok(ms) => match ms.get("accessToken").and_then(|v| v.as_str()) {
+                Some(t) if !t.is_empty() => t.to_string(),
+                _ => {
+                    return json!({
+                        "success": false,
+                        "error": "Chybí přístupový token Microsoft účtu. Přihlas se prosím znovu."
+                    });
+                }
+            },
+            Err(err) => {
+                return json!({
+                    "success": false,
+                    "error": format!("Nepodařilo se obnovit přihlášení: {}", err)
+                });
+            }
+        };
+
+        let client = skin_http_client();
+        let mut last_status: Option<u16> = None;
+        let mut retried_auth = false;
+        let mut retried_rate_limit = false;
+
+        for _ in 0..3 {
+            match send_mojang_cape_request(&client, &token, target_id).await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        sync_cached_mojang_cape_state(target_id);
+                        return json!({ "success": true });
+                    }
+                    let code = status.as_u16();
+                    last_status = Some(code);
+
+                    if (code == 401 || code == 403) && !retried_auth {
+                        retried_auth = true;
+                        if let Ok(ms_fresh) = refresh_microsoft_session(true).await {
+                            if let Some(fresh_tok) = ms_fresh.get("accessToken").and_then(|v| v.as_str()) {
+                                if !fresh_tok.is_empty() {
+                                    token = fresh_tok.to_string();
+                                    continue;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    if code == 429 && !retried_rate_limit {
+                        retried_rate_limit = true;
+                        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                        continue;
+                    }
+                    break;
+                }
+                Err(e) => {
+                    return json!({
+                        "success": false,
+                        "error": format!("Chyba spojení s Mojangem: {}", e)
+                    });
+                }
+            }
+        }
+
+        return json!({
+            "success": false,
+            "error": format_mojang_cape_error(last_status.unwrap_or(500))
+        });
+    }
+
     set_local_offline_cape(cape_id.unwrap_or("none")).await
 }
 
@@ -658,6 +742,14 @@ mod tests {
         assert!(data_url.starts_with("data:image/png;base64,"));
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_format_mojang_cape_error_maps_status_codes() {
+        assert!(format_mojang_cape_error(401).contains("vypršelo"));
+        assert!(format_mojang_cape_error(429).contains("limit"));
+        assert!(format_mojang_cape_error(404).contains("nepodařilo"));
+        assert!(format_mojang_cape_error(503).contains("503"));
     }
 }
 
