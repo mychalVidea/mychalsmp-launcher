@@ -3548,10 +3548,11 @@ body.is-maximized {
     overflow: hidden;
 }
 
-#viewCatalogMods {
+#viewCatalogMods,
+#viewInstalledMods {
     display: flex;
     flex-direction: column;
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     overflow: hidden;
 }
@@ -3903,8 +3904,9 @@ select optgroup,
     flex-direction: column;
     gap: 10px;
     padding-right: 6px;
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
+    overscroll-behavior: contain;
     will-change: scroll-position;
 }
 
@@ -6999,7 +7001,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 
 .mod-card-row.is-dwell-active::after {
     opacity: 1;
-    animation: mod-dwell-fill 1.24s cubic-bezier(0.28, 0.45, 0.35, 1) forwards;
+    animation: mod-dwell-fill 2.7s cubic-bezier(0.28, 0.45, 0.35, 1) forwards;
 }
 
 @keyframes mod-dwell-fill {
@@ -12732,48 +12734,117 @@ body.is-launcher-updating .app-layout {
     scrollbar-gutter: stable;
 }
 
-/* Inline Typographic Spec Bar (Zero AI Pill Badges) */
-.mod-detail-spec-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 0;
-    padding: 9px 14px;
-    background: #121215;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+/* Shared-hairline Bento Info Grid (Zero AI Pill Badges) */
+.mod-detail-spec-bar.mod-detail-spec-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    padding: 0;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 12px;
     corner-shape: squircle;
+    overflow: hidden;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.mod-detail-spec-cell {
+    background: #121215;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.mod-detail-spec-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #94a3b8;
+    line-height: 1.2;
+}
+
+.mod-detail-spec-val {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #f1f5f9;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+    .mod-detail-spec-bar.mod-detail-spec-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.mod-detail-gallery-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 28px 16px;
+    background: #121215;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    corner-shape: squircle;
+    text-align: center;
+}
+
+.mod-detail-gallery-empty-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #e2e8f0;
+}
+
+.mod-detail-gallery-empty-sub {
     font-size: 12px;
     color: #94a3b8;
 }
 
-.mod-detail-spec-item {
+.mod-detail-desc-toggle-row {
+    display: flex;
+    justify-content: flex-start;
+}
+
+.mod-detail-desc-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding-right: 12px;
-    margin-right: 12px;
-    border-right: 1px solid rgba(255, 255, 255, 0.1);
-    line-height: 1.25;
-}
-
-.mod-detail-spec-item:last-child {
-    padding-right: 0;
-    margin-right: 0;
-    border-right: none;
-}
-
-.mod-detail-spec-item svg {
-    width: 13px;
-    height: 13px;
-    color: #64748b;
-    flex-shrink: 0;
-}
-
-.mod-detail-spec-val {
-    color: #e2e8f0;
+    padding: 7px 12px;
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+    corner-shape: squircle;
+    color: #cbd5e1;
+    font-size: 12px;
     font-weight: 500;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mod-detail-desc-toggle:hover {
+    background: #202026;
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.mod-detail-desc-toggle:active {
+    transform: scale(0.975);
+}
+
+.mod-detail-desc-toggle svg {
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mod-detail-desc-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
 }
 
 /* Screenshot Gallery Stage & Thumbnails */
@@ -12787,7 +12858,7 @@ body.is-launcher-updating .app-layout {
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    max-height: 310px;
+    max-height: 390px;
     background: #0a0a0c;
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 14px;

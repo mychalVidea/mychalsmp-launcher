@@ -395,7 +395,7 @@
             btnSwitchInstalledMods.classList.add('active');
             btnSwitchCatalogMods.classList.remove('active');
             updateSlidingIndicator('.mods-topbar-switch', '#modsSwitchIndicator', btnSwitchInstalledMods);
-            if (viewInstalledMods) viewInstalledMods.style.display = 'block';
+            if (viewInstalledMods) viewInstalledMods.style.display = 'flex';
             if (viewCatalogMods) viewCatalogMods.style.display = 'none';
             loadProfileMods();
             setTimeout(updateAllSegmentedIndicators, 40);
@@ -406,7 +406,7 @@
             btnSwitchInstalledMods.classList.remove('active');
             updateSlidingIndicator('.mods-topbar-switch', '#modsSwitchIndicator', btnSwitchCatalogMods);
             if (viewInstalledMods) viewInstalledMods.style.display = 'none';
-            if (viewCatalogMods) viewCatalogMods.style.display = 'block';
+            if (viewCatalogMods) viewCatalogMods.style.display = 'flex';
 
             // Vždy načteme čerstvý stav profilu z disku, aby se ihned projevily smazané nebo přidané módy
             const profId = selectedModsProfileId || currentConfig.activeProfileId;
@@ -2262,10 +2262,10 @@
     // MOD DETAIL MODAL (Hover Prewarm > 100ms, Dwell Open, Modrinth Info & Gallery)
     // =========================================================================
 
-    const MOD_PREWARM_DELAY_MS = 120;
-    const MOD_HOVER_INDICATOR_DELAY_MS = 260;
-    const MOD_HOVER_OPEN_DELAY_MS = 1500;
-    const MOD_CLOSE_REOPEN_COOLDOWN_MS = 1600;
+    const MOD_PREWARM_DELAY_MS = 250;
+    const MOD_HOVER_INDICATOR_DELAY_MS = 500;
+    const MOD_HOVER_OPEN_DELAY_MS = 3200;
+    const MOD_CLOSE_REOPEN_COOLDOWN_MS = 2000;
     const MOD_PROJECT_CACHE_LIMIT = 60;
 
     const modProjectDetailsCache = new Map();
@@ -2302,8 +2302,29 @@
     const modDetailGalleryCaptionEl = document.getElementById('modDetailGalleryCaption');
     const modDetailGalleryCounterEl = document.getElementById('modDetailGalleryCounter');
     const modDetailGalleryThumbsEl = document.getElementById('modDetailGalleryThumbs');
+    const modDetailGalleryEmptyEl = document.getElementById('modDetailGalleryEmpty');
     const modDetailSummaryEl = document.getElementById('modDetailSummary');
+    const modDetailDescToggleRowEl = document.getElementById('modDetailDescToggleRow');
+    const btnToggleModDetailDescEl = document.getElementById('btnToggleModDetailDesc');
     const modDetailBodyEl = document.getElementById('modDetailBody');
+
+    if (modsCardsList) {
+        modsCardsList.addEventListener('wheel', () => clearModHoverTimers(), { passive: true });
+        modsCardsList.addEventListener('scroll', () => clearModHoverTimers(), { passive: true });
+    }
+
+    if (btnToggleModDetailDescEl && modDetailBodyEl) {
+        btnToggleModDetailDescEl.addEventListener('click', () => {
+            const expanded = btnToggleModDetailDescEl.getAttribute('aria-expanded') === 'true';
+            const next = !expanded;
+            btnToggleModDetailDescEl.setAttribute('aria-expanded', next ? 'true' : 'false');
+            const labelSpan = btnToggleModDetailDescEl.querySelector('span');
+            if (labelSpan) {
+                labelSpan.textContent = next ? 'Skrýt popis z Modrinthu' : 'Zobrazit popis z Modrinthu';
+            }
+            modDetailBodyEl.style.display = next ? 'block' : 'none';
+        });
+    }
 
     function clearDwellIndicatorFromRow() {
         if (modIndicatorTimer) {
@@ -2660,6 +2681,13 @@
         return String(val);
     }
 
+    function formatModUpdatedDate(raw) {
+        if (!raw) return '';
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' });
+    }
+
     function buildModDetailSpecBarHtml(modHit, projectDetails) {
         const downloads = projectDetails?.downloads ?? modHit?.downloads;
         const followers = projectDetails?.followers ?? modHit?.follows;
@@ -2674,30 +2702,39 @@
         const gameVers = (Array.isArray(projectDetails?.game_versions) && projectDetails.game_versions.length > 0)
             ? projectDetails.game_versions
             : (Array.isArray(modHit?.latest_game_versions) ? modHit.latest_game_versions : (modHit?.versions || []));
+        const catsArr = (Array.isArray(projectDetails?.categories) && projectDetails.categories.length > 0)
+            ? projectDetails.categories
+            : (Array.isArray(modHit?.display_categories) && modHit.display_categories.length > 0
+                ? modHit.display_categories
+                : (Array.isArray(modHit?.categories) ? modHit.categories : []));
+        const updatedLabel = formatModUpdatedDate(projectDetails?.updated || modHit?.date_modified);
 
-        const specs = [];
-        if (downloads !== undefined) {
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Stažení: <span class="mod-detail-spec-val">${escapeHtml(formatCompactMetric(downloads))}</span></span></span>`);
-        }
-        if (followers !== undefined) {
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>Oblíbené: <span class="mod-detail-spec-val">${escapeHtml(formatCompactMetric(followers))}</span></span></span>`);
-        }
-        if (sideLabel) {
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span class="mod-detail-spec-val">${escapeHtml(sideLabel)}</span></span>`);
-        }
+        const cells = [];
+        const addCell = (label, value) => {
+            if (!value) return;
+            cells.push(`<div class="mod-detail-spec-cell"><span class="mod-detail-spec-label">${escapeHtml(label)}</span><span class="mod-detail-spec-val" title="${escapeHtml(value)}">${escapeHtml(value)}</span></div>`);
+        };
+
+        if (downloads !== undefined) addCell('Stažení', formatCompactMetric(downloads));
+        if (followers !== undefined) addCell('Oblíbené', formatCompactMetric(followers));
+        if (sideLabel) addCell('Podpora', sideLabel);
         if (loadersArr.length > 0 && (currentModFilter.projectType || 'mod') === 'mod') {
-            const loaderLabel = loadersArr.slice(0, 3).map(l => l.charAt(0).toUpperCase() + l.slice(1)).join(', ');
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="mod-detail-spec-val">${escapeHtml(loaderLabel)}</span></span>`);
+            addCell('Loader', loadersArr.slice(0, 3).map(l => l.charAt(0).toUpperCase() + l.slice(1)).join(', '));
         }
         if (gameVers.length > 0) {
-            const topVers = gameVers.slice(-3).reverse().join(', ');
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>MC: <span class="mod-detail-spec-val">${escapeHtml(topVers)}</span></span></span>`);
+            addCell('Verze MC', gameVers.slice(-3).reverse().join(', '));
+        }
+        if (catsArr.length > 0) {
+            addCell('Kategorie', catsArr.slice(0, 2).map(c => c.charAt(0).toUpperCase() + c.slice(1)).join(', '));
         }
         if (licenseId && licenseId !== 'LicenseRef-All-Rights-Reserved') {
-            specs.push(`<span class="mod-detail-spec-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="mod-detail-spec-val">${escapeHtml(licenseId)}</span></span>`);
+            addCell('Licence', licenseId);
+        }
+        if (updatedLabel) {
+            addCell('Aktualizováno', updatedLabel);
         }
 
-        return specs.join('');
+        return cells.join('');
     }
 
     function renderModDetailGallery(items, index = 0) {
@@ -2708,8 +2745,10 @@
             modDetailGalleryEl.style.display = 'none';
             modDetailGalleryMainEl.src = '';
             if (modDetailGalleryThumbsEl) modDetailGalleryThumbsEl.innerHTML = '';
+            if (modDetailGalleryEmptyEl) modDetailGalleryEmptyEl.style.display = 'flex';
             return;
         }
+        if (modDetailGalleryEmptyEl) modDetailGalleryEmptyEl.style.display = 'none';
 
         const safeIdx = ((index % activeGalleryItems.length) + activeGalleryItems.length) % activeGalleryItems.length;
         activeGalleryIndex = safeIdx;
@@ -2842,18 +2881,19 @@
         renderModDetailGallery(normalizeModGalleryList(modHit, cachedProject), 0);
 
         if (modDetailBodyEl) {
-            if (cachedProject?.body) {
-                modDetailBodyEl.innerHTML = renderModrinthMarkdownSafe(cachedProject.body) || '<p>Bez podrobného popisu.</p>';
-            } else {
-                modDetailBodyEl.innerHTML = `
-                    <div class="mod-detail-loading" aria-label="Načítám popis z Modrinthu">
-                        <div class="mod-detail-skel-line"></div>
-                        <div class="mod-detail-skel-line med"></div>
-                        <div class="mod-detail-skel-line short"></div>
-                    </div>
-                `;
-            }
+            modDetailBodyEl.style.display = 'none';
+            modDetailBodyEl.innerHTML = cachedProject?.body
+                ? (renderModrinthMarkdownSafe(cachedProject.body) || '')
+                : '';
             modDetailBodyEl.scrollTop = 0;
+        }
+        if (btnToggleModDetailDescEl) {
+            btnToggleModDetailDescEl.setAttribute('aria-expanded', 'false');
+            const labelSpan = btnToggleModDetailDescEl.querySelector('span');
+            if (labelSpan) labelSpan.textContent = 'Zobrazit popis z Modrinthu';
+        }
+        if (modDetailDescToggleRowEl) {
+            modDetailDescToggleRowEl.style.display = cachedProject?.body ? 'flex' : 'none';
         }
 
         modalModDetailsEl.classList.add('active');
@@ -2873,10 +2913,13 @@
             renderModDetailGallery(fullGallery, preservedIdx);
             if (modDetailBodyEl) {
                 const rendered = renderModrinthMarkdownSafe(details.body || '');
-                modDetailBodyEl.innerHTML = rendered || '<p>Autor nepřidal podrobnější popis projektu.</p>';
+                modDetailBodyEl.innerHTML = rendered || '';
+                if (modDetailDescToggleRowEl) {
+                    modDetailDescToggleRowEl.style.display = rendered ? 'flex' : 'none';
+                }
             }
-        } else if (modDetailBodyEl && !cachedProject) {
-            modDetailBodyEl.innerHTML = `<p>${escapeHtml(modHit.description || 'Podrobný popis z Modrinthu se nepodařilo načíst.')}</p>`;
+        } else if (modDetailDescToggleRowEl && !cachedProject) {
+            modDetailDescToggleRowEl.style.display = 'none';
         }
     }
 

@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.13">
+    <link rel="stylesheet" href="css/style.css?v=1.9.14">
 </head>
 
 <body>
@@ -3296,7 +3296,6 @@
                 </div>
             </div>
             <div class="modal-body mod-detail-body">
-                <div class="mod-detail-spec-bar" id="modDetailSpecBar"></div>
                 <div class="mod-detail-gallery" id="modDetailGallery" style="display: none;">
                     <div class="mod-detail-gallery-stage">
                         <img id="modDetailGalleryMain" src="" alt="Náhled módu">
@@ -3313,9 +3312,19 @@
                     </div>
                     <div class="mod-detail-gallery-thumbs" id="modDetailGalleryThumbs" style="display: none;"></div>
                 </div>
+                <div class="mod-detail-gallery-empty" id="modDetailGalleryEmpty" style="display: none;">
+                    <span class="mod-detail-gallery-empty-title">Bez screenshotů</span>
+                    <span class="mod-detail-gallery-empty-sub">Autor nepřidal žádné obrázky z hry.</span>
+                </div>
                 <p class="mod-detail-summary" id="modDetailSummary"></p>
-                <div class="mod-detail-divider"></div>
-                <div class="mod-detail-markdown" id="modDetailBody"></div>
+                <div class="mod-detail-spec-bar mod-detail-spec-grid" id="modDetailSpecBar"></div>
+                <div class="mod-detail-desc-toggle-row" id="modDetailDescToggleRow" style="display: none;">
+                    <button type="button" class="mod-detail-desc-toggle" id="btnToggleModDetailDesc" aria-expanded="false">
+                        <span>Zobrazit popis z Modrinthu</span>
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                </div>
+                <div class="mod-detail-markdown" id="modDetailBody" style="display: none;"></div>
             </div>
         </div>
     </div>
@@ -3328,7 +3337,7 @@
     <script src="js/app.js?v=1.9.5"></script>
     <script src="js/servers-warden.js?v=1.0.4"></script>
     <script src="js/profiles-launch.js?v=1.0.3"></script>
-    <script src="js/mods-catalog.js?v=1.0.3"></script>
+    <script src="js/mods-catalog.js?v=1.0.4"></script>
     <script src="js/skin-auth.js?v=1.0.0"></script>
     <script src="js/settings-modals.js?v=1.0.5"></script>
     <script src="js/plasma-updater.js?v=1.0.4"></script>
