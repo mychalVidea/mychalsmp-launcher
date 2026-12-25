@@ -3937,12 +3937,20 @@ pub fn construct_launch_spec(
         .and_then(|l| l.as_str())
         .unwrap_or("fabric");
 
+    let loading_theme = config
+        .get("loadingTheme")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "obsidian" | "warp" | "pulse" | "minimal"))
+        .unwrap_or_else(|| "obsidian".to_string());
+
     let client_brand = format!("smpclient/{}-{}-{}", APP_VERSION, loader, version);
     jvm_args.push(format!("-Dsmpclient.brand={}", client_brand));
     jvm_args.push(format!("-Dsmpclient.player={}", player_name_owned));
     jvm_args.push(format!("-Dsmpclient.version={}", APP_VERSION));
     jvm_args.push(format!("-Dsmpclient.loader={}", loader));
     jvm_args.push(format!("-Dsmpclient.gameversion={}", version));
+    jvm_args.push(format!("-Dsmpclient.loadingTheme={}", loading_theme));
     jvm_args.push("-Dminecraft.launcher.brand=mychalsmp".to_string());
     jvm_args.push(format!("-Dminecraft.launcher.version={}", APP_VERSION));
 

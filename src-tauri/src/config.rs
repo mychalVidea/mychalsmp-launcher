@@ -96,7 +96,7 @@ pub fn default_config() -> Value {
         "discordRpc": true,
         "downloadAudioDlc": true,
         "enableSnapshots": false,
-        "showFpsCounter": false,
+        "loadingTheme": "obsidian",
         "deletedDefaultProfiles": [],
         "gameDirectory": game_dir,
         "javaPath": "auto",

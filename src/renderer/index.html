@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.17">
+    <link rel="stylesheet" href="css/style.css?v=1.9.19">
 </head>
 
 <body>
@@ -22,10 +22,6 @@
                     style="image-rendering: auto; object-fit: contain;">
                 <span class="brand-title">SMP<span>Client</span></span>
             </div>
-
-            <!-- Real-time FPS Monitor Badge (hidden by default; optional in Advanced Settings) -->
-            <span class="fps-badge" id="launcherFpsBadge" title="Aktuální snímková frekvence launcheru"
-                style="display: none;">-- FPS</span>
 
             <!-- Network Status Chip -->
             <div class="network-status-chip" id="networkChip">
@@ -1294,13 +1290,106 @@
                                             <span class="perf-toggle-desc">Po zavření okna zůstane launcher na pozadí a měří odehraný čas.</span>
                                         </div>
                                     </label>
+                                </div>
+                            </div>
 
-                                    <label class="perf-toggle-card" for="checkShowFpsCounter">
-                                        <input type="checkbox" id="checkShowFpsCounter">
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Diagnostický FPS čítač UI</span>
-                                            <span class="perf-toggle-desc">Zobrazí snímkovou frekvenci rozhraní
-                                                launcheru v horní liště.</span>
+                            <div class="settings-group-card">
+                                <div class="settings-group-header">
+                                    <span class="group-icon-wrap">
+                                        <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
+                                            <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                                            <path d="M8 21h8"></path>
+                                            <path d="M12 17v4"></path>
+                                            <path d="M7 10h10"></path>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h3 class="settings-group-title">Načítací a připojovací obrazovka</h3>
+                                        <p class="settings-group-desc">Styl animace při spuštění hry, načítání balíčků a připojování na server.</p>
+                                    </div>
+                                </div>
+
+                                <div class="loading-theme-grid" id="loadingThemeGrid" role="radiogroup" aria-label="Styl načítací obrazovky">
+                                    <label class="loading-theme-card">
+                                        <input type="radio" name="loadingTheme" value="obsidian" checked>
+                                        <div class="loading-theme-card-inner">
+                                            <div class="loading-theme-preview" aria-hidden="true">
+                                                <svg viewBox="0 0 120 56" fill="none">
+                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
+                                                    <rect x="48" y="13" width="6" height="6" rx="1.2" fill="#0a67e5"/>
+                                                    <rect x="57" y="13" width="6" height="6" rx="1.2" fill="#0a67e5" opacity="0.65"/>
+                                                    <rect x="66" y="13" width="6" height="6" rx="1.2" fill="#18181c"/>
+                                                    <rect x="48" y="22" width="6" height="6" rx="1.2" fill="#0a67e5" opacity="0.45"/>
+                                                    <rect x="57" y="22" width="6" height="6" rx="1.2" fill="#ffffff"/>
+                                                    <rect x="66" y="22" width="6" height="6" rx="1.2" fill="#18181c"/>
+                                                    <rect x="34" y="38" width="52" height="2" rx="1" fill="#1c1c22"/>
+                                                    <rect x="34" y="38" width="32" height="2" rx="1" fill="#0a67e5"/>
+                                                </svg>
+                                            </div>
+                                            <div class="loading-theme-meta">
+                                                <span class="loading-theme-name">Obsidian</span>
+                                                <span class="loading-theme-sub">Matná mřížka a voxelový rozpad</span>
+                                            </div>
+                                        </div>
+                                    </label>
+
+                                    <label class="loading-theme-card">
+                                        <input type="radio" name="loadingTheme" value="warp">
+                                        <div class="loading-theme-card-inner">
+                                            <div class="loading-theme-preview" aria-hidden="true">
+                                                <svg viewBox="0 0 120 56" fill="none">
+                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
+                                                    <rect x="14" y="8" width="92" height="40" rx="2" stroke="rgba(255,255,255,0.10)"/>
+                                                    <rect x="30" y="15" width="60" height="26" rx="2" stroke="rgba(10,103,229,0.45)"/>
+                                                    <rect x="45" y="21" width="30" height="14" rx="1.5" stroke="rgba(33,222,0,0.6)"/>
+                                                    <line x1="16" y1="10" x2="36" y2="18" stroke="#0a67e5" stroke-width="1.2" opacity="0.7"/>
+                                                    <line x1="104" y1="10" x2="84" y2="18" stroke="#0a67e5" stroke-width="1.2" opacity="0.7"/>
+                                                    <line x1="16" y1="46" x2="36" y2="38" stroke="#21de00" stroke-width="1.2" opacity="0.6"/>
+                                                    <line x1="104" y1="46" x2="84" y2="38" stroke="#21de00" stroke-width="1.2" opacity="0.6"/>
+                                                </svg>
+                                            </div>
+                                            <div class="loading-theme-meta">
+                                                <span class="loading-theme-name">Warp tunel</span>
+                                                <span class="loading-theme-sub">3D perspektiva a hloubkové rámy</span>
+                                            </div>
+                                        </div>
+                                    </label>
+
+                                    <label class="loading-theme-card">
+                                        <input type="radio" name="loadingTheme" value="pulse">
+                                        <div class="loading-theme-card-inner">
+                                            <div class="loading-theme-preview" aria-hidden="true">
+                                                <svg viewBox="0 0 120 56" fill="none">
+                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
+                                                    <circle cx="60" cy="28" r="22" stroke="rgba(255,255,255,0.08)"/>
+                                                    <circle cx="60" cy="28" r="14" stroke="rgba(10,103,229,0.42)"/>
+                                                    <circle cx="60" cy="28" r="6" stroke="rgba(33,222,0,0.75)"/>
+                                                    <line x1="60" y1="28" x2="76" y2="14" stroke="#0a67e5" stroke-width="1.5" stroke-linecap="round"/>
+                                                    <circle cx="60" cy="28" r="2" fill="#ffffff"/>
+                                                </svg>
+                                            </div>
+                                            <div class="loading-theme-meta">
+                                                <span class="loading-theme-name">Radar</span>
+                                                <span class="loading-theme-sub">Soustředný pulz a sken signálu</span>
+                                            </div>
+                                        </div>
+                                    </label>
+
+                                    <label class="loading-theme-card">
+                                        <input type="radio" name="loadingTheme" value="minimal">
+                                        <div class="loading-theme-card-inner">
+                                            <div class="loading-theme-preview" aria-hidden="true">
+                                                <svg viewBox="0 0 120 56" fill="none">
+                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
+                                                    <rect x="44" y="21" width="32" height="3" rx="1.5" fill="rgba(255,255,255,0.78)"/>
+                                                    <rect x="28" y="31" width="64" height="2" rx="1" fill="#1c1c22"/>
+                                                    <rect x="28" y="31" width="42" height="2" rx="1" fill="#0a67e5"/>
+                                                </svg>
+                                            </div>
+                                            <div class="loading-theme-meta">
+                                                <span class="loading-theme-name">Minimal</span>
+                                                <span class="loading-theme-sub">Klidná plocha bez vedlejších efektů</span>
+                                            </div>
                                         </div>
                                     </label>
                                 </div>
@@ -3281,12 +3370,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.7"></script>
-    <script src="js/app.js?v=1.9.7"></script>
+    <script src="js/app.js?v=1.9.8"></script>
     <script src="js/servers-warden.js?v=1.0.5"></script>
     <script src="js/profiles-launch.js?v=1.0.4"></script>
     <script src="js/mods-catalog.js?v=1.0.6"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.6"></script>
+    <script src="js/settings-modals.js?v=1.0.7"></script>
     <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 

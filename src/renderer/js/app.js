@@ -40,47 +40,6 @@
         }
     }, { passive: false });
 
-    // ── Měřič reálné snímkové frekvence (FPS / Obnovovací frekvence) ─────────────
-    let fpsFrames = 0;
-    let lastFpsTime = performance.now();
-    let fpsRafId = null;
-    let isFpsMonitorEnabled = false;
-    function setFpsMonitorEnabled(enabled) {
-        const shouldRun = Boolean(enabled);
-        isFpsMonitorEnabled = shouldRun;
-        const badge = document.getElementById('launcherFpsBadge');
-        if (!shouldRun) {
-            if (fpsRafId !== null) {
-                window.cancelAnimationFrame(fpsRafId);
-                fpsRafId = null;
-            }
-            if (badge) badge.style.display = 'none';
-            return;
-        }
-        if (badge) badge.style.display = 'inline-flex';
-        if (fpsRafId !== null) return;
-        fpsFrames = 0;
-        lastFpsTime = performance.now();
-        function tick(now) {
-            if (!isFpsMonitorEnabled) {
-                fpsRafId = null;
-                return;
-            }
-            fpsFrames++;
-            if (now - lastFpsTime >= 500) {
-                const fps = Math.round((fpsFrames * 1000) / (now - lastFpsTime));
-                fpsFrames = 0;
-                lastFpsTime = now;
-                if (badge) {
-                    badge.textContent = `${fps} FPS`;
-                    badge.style.color = fps >= 120 ? '#21DE00' : (fps >= 55 ? '#0a67e5' : '#f51515');
-                }
-            }
-            fpsRafId = window.requestAnimationFrame(tick);
-        }
-        fpsRafId = window.requestAnimationFrame(tick);
-    }
-
     // ── Element References ──────────────────────────────────────────────────
     // Window Controls
     const btnMin = document.getElementById('btnMinimize');
@@ -1607,10 +1566,11 @@
             const checkCloseToTray = document.getElementById('checkCloseToTray');
             if (checkCloseToTray) checkCloseToTray.checked = currentConfig.closeToTray !== false;
 
-            const showFpsCounter = currentConfig.showFpsCounter === true;
-            const checkShowFpsCounter = document.getElementById('checkShowFpsCounter');
-            if (checkShowFpsCounter) checkShowFpsCounter.checked = showFpsCounter;
-            setFpsMonitorEnabled(showFpsCounter);
+            const loadingThemeVal = ['obsidian', 'warp', 'pulse', 'minimal'].includes(currentConfig.loadingTheme)
+                ? currentConfig.loadingTheme
+                : 'obsidian';
+            const loadingThemeRadio = document.querySelector(`input[name="loadingTheme"][value="${loadingThemeVal}"]`);
+            if (loadingThemeRadio) loadingThemeRadio.checked = true;
 
             const jvmArgsInput = document.getElementById('jvmArgsInput');
             if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
@@ -2581,7 +2541,6 @@
         if (window.__mychalsmpLauncherAppInit) return;
         window.__mychalsmpLauncherAppInit = true;
 
-        setFpsMonitorEnabled(false);
         bindUniversalModalBackdrops();
         setupUniversalKeyboardShortcuts();
         updateNetworkStatus();

@@ -2133,7 +2133,7 @@ body.is-maximized {
 .profile-actions .btn-launch-profile.mc-btn-disabled:hover,
 .btn-install-v:disabled:hover,
 .btn-install-v.mc-btn-disabled:hover {
-    background: var(--brand-blue) !important;
+    background: var(--surface2, #18181c) !important;
     box-shadow: none !important;
     transform: none !important;
 }
@@ -2160,16 +2160,18 @@ body.is-maximized {
 }
 
 .btn-stop-running {
-    background: #ef4444 !important;
+    background: #c81010 !important;
     color: #ffffff !important;
-    box-shadow: none !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22), 0 2px 8px rgba(0, 0, 0, 0.35) !important;
     cursor: pointer !important;
     opacity: 1 !important;
 }
 
 .btn-stop-running:hover {
-    background: #dc2626 !important;
-    box-shadow: none !important;
+    background: #f51515 !important;
+    border-color: rgba(255, 255, 255, 0.24) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(245, 21, 21, 0.26) !important;
 }
 
 .profile-title-line {
@@ -13596,29 +13598,42 @@ body.is-launcher-updating .app-layout {
     transition: transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* ── Dashboard Quick Profiles Deck (Matte Obsidian Shared-Hairline, Anti-AI Slop) ── */
+/* ── Dashboard Quick Profiles Deck (Matte Obsidian Flush Shared-Hairline) ── */
 #tab-play .profiles-section {
     margin-top: 12px;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
 }
 
 #tab-play #profileCardsList {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 14px;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    padding: 0 !important;
+    scroll-padding-top: 0;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--squircle-card, 16px);
     corner-shape: squircle;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 8px 24px -8px rgba(0, 0, 0, 0.45);
 }
 
 #tab-play #profileCardsList .profile-row-card {
+    flex: 0 0 auto;
     border: none;
     border-radius: 0;
     corner-shape: round;
     background: #121215;
-    padding: 11px 14px 11px 16px;
+    padding: 10px 14px 10px 14px;
     min-height: 58px;
     gap: 12px;
     box-shadow: none;
@@ -13629,10 +13644,11 @@ body.is-launcher-updating .app-layout {
     content: "";
     position: absolute;
     left: 0;
-    top: 10px;
-    bottom: 10px;
+    top: 12px;
+    bottom: 12px;
     width: 3px;
     border-radius: 0 3px 3px 0;
+    corner-shape: round;
     background: #0a67e5;
     opacity: 0;
     transform: scaleY(0.4);
@@ -13656,30 +13672,39 @@ body.is-launcher-updating .app-layout {
     border: none;
 }
 
-#tab-play #profileCardsList .profile-card-keyart-bg {
+#tab-play #profileCardsList .profile-drag-handle {
     opacity: 0.28;
+    transition: opacity 140ms ease, color 140ms ease;
+}
+
+#tab-play #profileCardsList .profile-row-card:hover .profile-drag-handle {
+    opacity: 0.72;
+}
+
+#tab-play #profileCardsList .profile-card-keyart-bg {
+    opacity: 0.14;
 }
 
 #tab-play #profileCardsList .profile-row-card.active-profile .profile-card-keyart-bg,
 #tab-play #profileCardsList .profile-row-card:hover .profile-card-keyart-bg {
-    opacity: 0.46;
+    opacity: 0.24;
 }
 
 #tab-play #profileCardsList .profile-card-keyart-overlay {
     background: linear-gradient(90deg,
             #121215 0%,
-            rgba(18, 18, 21, 0.96) 36%,
-            rgba(18, 18, 21, 0.72) 64%,
-            rgba(18, 18, 21, 0.32) 100%);
+            rgba(18, 18, 21, 0.96) 40%,
+            rgba(18, 18, 21, 0.82) 72%,
+            rgba(18, 18, 21, 0.62) 100%);
 }
 
 #tab-play #profileCardsList .profile-row-card.active-profile .profile-card-keyart-overlay,
 #tab-play #profileCardsList .profile-row-card:hover .profile-card-keyart-overlay {
     background: linear-gradient(90deg,
             #16161b 0%,
-            rgba(22, 22, 27, 0.94) 36%,
-            rgba(22, 22, 27, 0.66) 64%,
-            rgba(22, 22, 27, 0.24) 100%);
+            rgba(22, 22, 27, 0.95) 40%,
+            rgba(22, 22, 27, 0.78) 72%,
+            rgba(22, 22, 27, 0.54) 100%);
 }
 
 #tab-play #profileCardsList .profile-icon-box {
@@ -13702,13 +13727,14 @@ body.is-launcher-updating .app-layout {
 
 /* Hick's Law: Only the selected profile shows the vivid primary #0a67e5 Play button; others stay calm Matte Obsidian */
 #tab-play #profileCardsList .btn-launch-profile {
-    min-width: 94px;
+    min-width: 96px;
     height: 34px;
-    padding: 0 14px;
-    border-radius: 9px;
+    min-height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 10px !important;
     corner-shape: squircle;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
     transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
         border-color 150ms ease,
         color 150ms ease,
@@ -13720,23 +13746,41 @@ body.is-launcher-updating .app-layout {
     transform: scale(0.975);
 }
 
-#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-primary,
-#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-green {
+#tab-play #profileCardsList .btn-launch-profile:disabled,
+#tab-play #profileCardsList .btn-launch-profile.mc-btn-disabled {
+    opacity: 1 !important;
+    filter: none !important;
+    background: #18181d !important;
+    border: 1px solid rgba(255, 255, 255, 0.07) !important;
+    color: #64748b !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04) !important;
+    cursor: not-allowed !important;
+}
+
+#tab-play #profileCardsList .btn-launch-profile:disabled:hover,
+#tab-play #profileCardsList .btn-launch-profile.mc-btn-disabled:hover {
+    background: #18181d !important;
+    border-color: rgba(255, 255, 255, 0.07) !important;
+    color: #64748b !important;
+}
+
+#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-primary:not(:disabled),
+#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-green:not(:disabled) {
     background: #1c1c22;
     border: 1px solid rgba(255, 255, 255, 0.10);
     color: #e2e8f0;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
 }
 
-#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-primary:hover,
-#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-green:hover {
+#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-primary:not(:disabled):hover,
+#tab-play #profileCardsList .profile-row-card:not(.active-profile) .btn-launch-profile.mc-btn-green:not(:disabled):hover {
     background: #0a67e5;
     border-color: rgba(255, 255, 255, 0.18);
     color: #ffffff;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 14px rgba(10, 103, 229, 0.24);
 }
 
-#tab-play #profileCardsList .profile-row-card.active-profile .btn-launch-profile.mc-btn-primary {
+#tab-play #profileCardsList .profile-row-card.active-profile .btn-launch-profile.mc-btn-primary:not(:disabled) {
     background: #0a67e5;
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: #ffffff;
@@ -14222,6 +14266,108 @@ summary:focus-visible,
     color: var(--brand-gray);
     margin-top: 6px;
     min-height: 16px;
+}
+
+/* ── Loading & Join Screen Theme Selector (Matte Obsidian Apple Squircle) ── */
+.loading-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.loading-theme-card {
+    position: relative;
+    display: block;
+    cursor: pointer;
+    user-select: none;
+}
+
+.loading-theme-card input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+    width: 0;
+    height: 0;
+}
+
+.loading-theme-card-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    background: var(--surface2, #18181c);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: var(--radius-control, 14px);
+    corner-shape: squircle;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+        box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.loading-theme-card:hover .loading-theme-card-inner {
+    background: var(--surface-hover, #202026);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.loading-theme-card:active .loading-theme-card-inner {
+    transform: scale(0.975);
+}
+
+.loading-theme-card input[type="radio"]:checked + .loading-theme-card-inner {
+    background: rgba(10, 103, 229, 0.12);
+    border-color: rgba(10, 103, 229, 0.65);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.loading-theme-card input[type="radio"]:focus-visible + .loading-theme-card-inner {
+    outline: 2px solid var(--brand-blue, #0a67e5);
+    outline-offset: 2px;
+}
+
+.loading-theme-preview {
+    width: 100%;
+    aspect-ratio: 120 / 56;
+    border-radius: 8px;
+    corner-shape: squircle;
+    overflow: hidden;
+    background: #0a0a0c;
+}
+
+.loading-theme-preview svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.loading-theme-card:hover .loading-theme-preview svg {
+    transform: scale(1.025);
+}
+
+.loading-theme-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 2px;
+}
+
+.loading-theme-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+}
+
+.loading-theme-card input[type="radio"]:checked + .loading-theme-card-inner .loading-theme-name {
+    color: #ffffff;
+}
+
+.loading-theme-sub {
+    font-size: 11.5px;
+    color: #94a3b8;
+    line-height: 1.35;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -88,7 +88,7 @@
         const checkAutoUpdateMods = document.getElementById('checkAutoUpdateMods');
         const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
         const checkCloseToTray = document.getElementById('checkCloseToTray');
-        const checkShowFpsCounter = document.getElementById('checkShowFpsCounter');
+        const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
 
@@ -113,7 +113,7 @@
             autoUpdateMods: checkAutoUpdateMods ? checkAutoUpdateMods.checked : true,
             screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
-            showFpsCounter: checkShowFpsCounter ? checkShowFpsCounter.checked : false,
+            loadingTheme: loadingThemeSelected,
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
@@ -377,13 +377,11 @@
     const checkCloseToTrayEl = document.getElementById('checkCloseToTray');
     if (checkCloseToTrayEl) checkCloseToTrayEl.addEventListener('change', () => autoSaveSettings(true));
 
-    const checkShowFpsCounterEl = document.getElementById('checkShowFpsCounter');
-    if (checkShowFpsCounterEl) {
-        checkShowFpsCounterEl.addEventListener('change', () => {
-            setFpsMonitorEnabled(checkShowFpsCounterEl.checked);
+    document.querySelectorAll('input[name="loadingTheme"]').forEach(radio => {
+        radio.addEventListener('change', () => {
             autoSaveSettings(true);
         });
-    }
+    });
 
     document.querySelectorAll('input[name="res"]').forEach(radio => {
         radio.addEventListener('change', () => {
