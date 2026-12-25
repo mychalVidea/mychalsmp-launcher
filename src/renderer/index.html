@@ -518,6 +518,23 @@
                     </div>
                 </div>
 
+                <!-- Inline Shadow Handoff / Hot Restart Bar (Anti-AI Slop Matte Obsidian) -->
+                <div class="hot-restart-bar" id="hotRestartBar" style="display: none;">
+                    <div class="hot-restart-meta">
+                        <span class="hot-restart-dot" id="hotRestartDot"></span>
+                        <div class="hot-restart-copy">
+                            <span class="hot-restart-title" id="hotRestartTitle">Změny připraveny pro běžící hru</span>
+                            <span class="hot-restart-sub" id="hotRestartSub">Tichý swap v RAM · automatický návrat na server</span>
+                        </div>
+                    </div>
+                    <div class="hot-restart-actions">
+                        <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnHotRestartDismiss">Později</button>
+                        <button type="button" class="mc-btn mc-btn-primary btn-sm" id="btnHotRestartApply">
+                            <span>Použít a vrátit se na server</span>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- SUBVIEW 1: INSTALLED MODS IN CURRENT PROFILE -->
                 <div class="mods-subview" id="viewInstalledMods" style="display: none;">
                     <!-- Mod Collision Alert Banner -->

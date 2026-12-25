@@ -122,6 +122,152 @@ async fn launch_game(
     profile_id: Option<String>,
     server_ip: Option<String>,
 ) -> Value {
+    if crate::launcher::is_game_running() {
+        return json!({ "success": false, "error": "Hra již běží." });
+    }
+    execute_game_launch(app, profile_id, server_ip, false, None).await
+}
+
+#[tauri::command]
+fn get_hot_restart_capability(
+    profile_id: Option<String>,
+    has_pending_deletes: Option<bool>,
+) -> Value {
+    let cfg = crate::config::load_config();
+    let session_pid = crate::launcher::get_active_session()
+        .get("profileId")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let resolved_pid = profile_id
+        .or(session_pid)
+        .or_else(|| crate::config::resolve_target_profile_id(&cfg, None));
+    let profile = resolved_pid
+        .as_deref()
+        .and_then(|id| {
+            cfg.get("profiles")
+                .and_then(|p| p.as_array())
+                .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id)))
+        })
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let profile_ram_mb = crate::launcher::resolve_profile_ram_mb(&cfg, &profile);
+    let available_ram_mb = crate::launcher::get_available_ram_mb();
+    let required_ram_mb = profile_ram_mb.saturating_add(crate::launcher::SHADOW_EXTRA_RAM_HEADROOM_MB);
+    let pending_deletes = has_pending_deletes.unwrap_or(false);
+    let is_windows = cfg!(target_os = "windows");
+    let can_shadow = crate::launcher::can_use_shadow_handoff(
+        available_ram_mb,
+        profile_ram_mb,
+        pending_deletes,
+        is_windows,
+    );
+    let current_server = crate::launcher::get_active_session_server();
+    json!({
+        "canShadow": can_shadow,
+        "availableRamMb": available_ram_mb,
+        "requiredRamMb": required_ram_mb,
+        "profileRamMb": profile_ram_mb,
+        "currentServer": current_server,
+        "isWindows": is_windows,
+        "hasPendingDeletes": pending_deletes,
+        "shadowInProgress": crate::launcher::is_shadow_launch_in_progress()
+    })
+}
+
+#[tauri::command]
+async fn hot_restart_game(
+    app: AppHandle,
+    profile_id: Option<String>,
+    target_server_override: Option<String>,
+    has_pending_deletes: Option<bool>,
+) -> Value {
+    if crate::launcher::is_shadow_launch_in_progress() {
+        return json!({
+            "success": false,
+            "error": "Druhá instance s novými módy se už načítá."
+        });
+    }
+
+    let cfg = crate::config::load_config();
+    let active_json = crate::launcher::get_active_session();
+    let session_pid_str = active_json
+        .get("profileId")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let old_pid = active_json.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32);
+    let resolved_pid = profile_id
+        .or(session_pid_str)
+        .or_else(|| crate::config::resolve_target_profile_id(&cfg, None));
+    let Some(pid_str) = resolved_pid else {
+        return json!({ "success": false, "error": "Profil nebyl nalezen." });
+    };
+
+    let profile = cfg
+        .get("profiles")
+        .and_then(|p| p.as_array())
+        .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(pid_str.as_str())))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
+    let target_server = target_server_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(crate::launcher::get_active_session_server);
+
+    let profile_ram_mb = crate::launcher::resolve_profile_ram_mb(&cfg, &profile);
+    let available_ram_mb = crate::launcher::get_available_ram_mb();
+    let required_ram_mb = profile_ram_mb.saturating_add(crate::launcher::SHADOW_EXTRA_RAM_HEADROOM_MB);
+    let pending_deletes = has_pending_deletes.unwrap_or(false);
+    let game_running = crate::launcher::is_game_running();
+    let use_shadow = game_running
+        && crate::launcher::can_use_shadow_handoff(
+            available_ram_mb,
+            profile_ram_mb,
+            pending_deletes,
+            cfg!(target_os = "windows"),
+        );
+
+    if use_shadow {
+        let res = execute_game_launch(app, Some(pid_str), None, true, target_server.clone()).await;
+        if res.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return json!({
+                "success": true,
+                "mode": "shadow",
+                "targetServer": target_server,
+                "availableRamMb": available_ram_mb,
+                "requiredRamMb": required_ram_mb
+            });
+        }
+        return res;
+    }
+
+    if game_running {
+        crate::launcher::kill_game();
+        if let Some(opid) = old_pid {
+            crate::launcher::kill_and_wait_pid_exit(opid, 3000, 350).await;
+        }
+    }
+
+    let res = execute_game_launch(app, Some(pid_str), target_server.clone(), false, None).await;
+    if res.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return json!({
+            "success": true,
+            "mode": "sequential",
+            "targetServer": target_server,
+            "availableRamMb": available_ram_mb,
+            "requiredRamMb": required_ram_mb
+        });
+    }
+    res
+}
+
+async fn execute_game_launch(
+    app: AppHandle,
+    profile_id: Option<String>,
+    server_ip: Option<String>,
+    is_shadow: bool,
+    shadow_target_server: Option<String>,
+) -> Value {
     let cfg = crate::config::load_config();
     if !crate::config::has_profiles(&cfg) {
         return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
@@ -156,10 +302,6 @@ async fn launch_game(
             "success": false,
             "error": "Nejprve se přihlas přes Microsoft nebo aktivuj offline testovací účet."
         });
-    }
-
-    if crate::launcher::is_game_running() {
-        return json!({ "success": false, "error": "Hra již běží." });
     }
 
     let raw_mc_ver = profile
@@ -201,6 +343,7 @@ async fn launch_game(
     let app_clone = app.clone();
     let pid_clone = resolved_pid;
     let server_clone = server_ip.clone();
+    let shadow_target_clone = shadow_target_server.clone();
 
     tokio::spawn(async move {
         let loader_type = profile
@@ -624,27 +767,55 @@ async fn launch_game(
             }
         };
 
-        if let Some(ref srv) = server_clone {
+        if is_shadow {
+            spec.jvm_args.push("-Dsmpclient.shadowHandoff=true".to_string());
+        } else if let Some(ref srv) = server_clone {
             if !srv.is_empty() {
                 spec.game_args.push("--quickPlayMultiplayer".to_string());
                 spec.game_args.push(srv.clone());
             }
         }
 
-        let _ = app_clone.emit(
-            "launch-progress",
-            json!({ "percent": 90, "text": "Spouštění herního procesu..." }),
-        );
-        if let Err(e) = crate::launcher::spawn_game_process(
-            &app_clone,
-            spec,
-            pid_clone,
-            prof_dir,
-            mc_ver_owned.clone(),
-            loader_type.to_string(),
-        )
-        .await
-        {
+        let spawn_res = if is_shadow {
+            let _ = app_clone.emit(
+                "shadow-handoff-progress",
+                json!({ "stage": "spawning", "profileId": pid_clone, "server": shadow_target_clone }),
+            );
+            crate::launcher::spawn_shadow_game_process(
+                &app_clone,
+                spec,
+                pid_clone,
+                prof_dir,
+                mc_ver_owned.clone(),
+                loader_type.to_string(),
+                shadow_target_clone,
+            )
+            .await
+        } else {
+            let _ = app_clone.emit(
+                "launch-progress",
+                json!({ "percent": 90, "text": "Spouštění herního procesu..." }),
+            );
+            crate::launcher::spawn_game_process(
+                &app_clone,
+                spec,
+                pid_clone,
+                prof_dir,
+                mc_ver_owned.clone(),
+                loader_type.to_string(),
+            )
+            .await
+        };
+
+        if let Err(e) = spawn_res {
+            if is_shadow {
+                let _ = app_clone.emit(
+                    "shadow-handoff-failed",
+                    json!({
+                        "message": format!("Nelze spustit druhou instanci: {}", e)
+                    }),
+                );
+            }
             let _ = app_clone.emit(
                 "launch-crash",
                 json!({
@@ -1202,6 +1373,24 @@ pub fn hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
     true
 }
 
+pub fn request_open_modrinth_ui<R: Runtime>(
+    app: &AppHandle<R>,
+    profile_id: Option<String>,
+    current_server: Option<String>,
+) {
+    if let Ok(mut st) = ui_hibernation_state().lock() {
+        st.active_tab = Some("mods".to_string());
+    }
+    wake_main_window(app);
+    let _ = app.emit(
+        "open-modrinth-from-game",
+        json!({
+            "profileId": profile_id,
+            "currentServer": current_server
+        }),
+    );
+}
+
 pub fn wake_main_window<R: Runtime>(app: &AppHandle<R>) {
     let app_h = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -1678,6 +1867,29 @@ fn get_boot_flags() -> Value {
     })
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_update_ps_script() -> &'static str {
+    concat!(
+        "if ($env:SMP_PID) { ",
+        "  try { Wait-Process -Id ([int]$env:SMP_PID) -Timeout 15 -ErrorAction SilentlyContinue } catch {} ",
+        "} ",
+        "Start-Sleep -Milliseconds 250; ",
+        "$p = Start-Process -FilePath $env:SMP_INSTALLER -ArgumentList @('/P','/UPDATE') -Wait -PassThru; ",
+        "if ($p -and $p.ExitCode -eq 0) { ",
+        "  Remove-Item -LiteralPath $env:SMP_INSTALLER -Force -ErrorAction SilentlyContinue; ",
+        "} ",
+        "$exe = $env:SMP_EXE; ",
+        "if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { ",
+        "  $fallback = Join-Path $env:LOCALAPPDATA 'SMPClient\\SMPClient.exe'; ",
+        "  if (Test-Path -LiteralPath $fallback) { $exe = $fallback } ",
+        "} ",
+        "if ($exe -and (Test-Path -LiteralPath $exe)) { ",
+        "  if ($env:SMP_POST_ARG) { Start-Process -FilePath $exe -ArgumentList $env:SMP_POST_ARG } ",
+        "  else { Start-Process -FilePath $exe } ",
+        "}"
+    )
+}
+
 #[tauri::command]
 fn restart_launcher(app: AppHandle, target_version: Option<String>) {
     ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
@@ -1695,21 +1907,30 @@ fn restart_launcher(app: AppHandle, target_version: Option<String>) {
         if installer.is_file() {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x08000000;
-            let ps_res = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-Command",
-                    "Start-Sleep -Milliseconds 650; Start-Process -FilePath $env:SMP_INSTALLER",
-                ])
-                .env("SMP_INSTALLER", &installer)
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-            if ps_res.is_ok() || std::process::Command::new(&installer).spawn().is_ok() {
+            let parent_pid = std::process::id().to_string();
+            let current_exe = std::env::current_exe().unwrap_or_default();
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                build_windows_update_ps_script(),
+            ])
+            .env("SMP_PID", parent_pid)
+            .env("SMP_INSTALLER", &installer)
+            .env("SMP_EXE", &current_exe)
+            .env("SMP_POST_ARG", post_update_arg.as_deref().unwrap_or(""))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+            if cmd.spawn().is_ok()
+                || std::process::Command::new(&installer)
+                    .args(["/P", "/UPDATE", "/R"])
+                    .spawn()
+                    .is_ok()
+            {
                 std::process::exit(0);
             }
         }
@@ -2002,6 +2223,8 @@ pub fn run() {
             login_microsoft,
             refresh_microsoft_profile,
             launch_game,
+            hot_restart_game,
+            get_hot_restart_capability,
             kill_game,
             cancel_launch,
             is_game_running,
@@ -2255,5 +2478,15 @@ mod tests {
         );
         assert_eq!(parse_post_update_arg(["app", "--post-update="]), None);
         assert_eq!(parse_post_update_arg(["app", "--foo"]), None);
+    }
+
+    #[test]
+    fn test_build_windows_update_ps_script_uses_passive_inplace_update() {
+        let script = super::build_windows_update_ps_script();
+        assert!(script.contains("Wait-Process"));
+        assert!(script.contains("'/P','/UPDATE'"));
+        assert!(script.contains("SMP_INSTALLER"));
+        assert!(script.contains("SMP_POST_ARG"));
+        assert!(script.contains("SMPClient\\SMPClient.exe"));
     }
 }

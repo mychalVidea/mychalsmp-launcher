@@ -194,9 +194,110 @@ pub struct ActiveSessionData {
     pub profile_id: Option<String>,
     pub version: Option<String>,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub current_server: Option<String>,
+    #[serde(default)]
+    pub shadow_pid: Option<u32>,
 }
 
 static ACTIVE_SESSION: Mutex<Option<ActiveSessionData>> = Mutex::new(None);
+static REPLACED_BY_SHADOW_PIDS: once_cell::sync::Lazy<Mutex<std::collections::HashSet<u32>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(std::collections::HashSet::new()));
+
+pub const SHADOW_EXTRA_RAM_HEADROOM_MB: u64 = 1536;
+
+pub fn resolve_profile_ram_mb(cfg: &Value, profile: &Value) -> u64 {
+    let raw = profile
+        .get("ramMax")
+        .or_else(|| cfg.get("ramMax"))
+        .or_else(|| cfg.get("ram").and_then(|r| r.get("max")))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(DEFAULT_MAX_RAM_MB);
+    if raw >= 128 {
+        raw
+    } else {
+        raw.max(1).saturating_mul(1024)
+    }
+}
+
+pub fn get_available_ram_mb() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    sys.available_memory() / (1024 * 1024)
+}
+
+pub fn can_use_shadow_handoff(
+    available_ram_mb: u64,
+    profile_ram_mb: u64,
+    has_pending_deletes: bool,
+    is_windows: bool,
+) -> bool {
+    let required_mb = profile_ram_mb.saturating_add(SHADOW_EXTRA_RAM_HEADROOM_MB);
+    available_ram_mb >= required_mb && !(has_pending_deletes && is_windows)
+}
+
+fn mark_pid_replaced_by_shadow(pid: u32) {
+    if let Ok(mut set) = REPLACED_BY_SHADOW_PIDS.lock() {
+        set.insert(pid);
+    }
+}
+
+fn consume_pid_replaced_by_shadow(pid: u32) -> bool {
+    if let Ok(mut set) = REPLACED_BY_SHADOW_PIDS.lock() {
+        set.remove(&pid)
+    } else {
+        false
+    }
+}
+
+fn set_active_session_server(server: Option<String>) {
+    if let Ok(mut guard) = ACTIVE_SESSION.lock() {
+        if let Some(ref mut s) = *guard {
+            s.current_server = server.filter(|v| !v.trim().is_empty());
+        }
+    }
+}
+
+pub fn get_active_session_server() -> Option<String> {
+    ACTIVE_SESSION
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|s| s.current_server.clone()))
+}
+
+pub fn is_shadow_launch_in_progress() -> bool {
+    ACTIVE_SESSION
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|s| s.shadow_pid))
+        .map(is_process_alive)
+        .unwrap_or(false)
+}
+
+pub async fn kill_and_wait_pid_exit(pid: u32, timeout_ms: u64, socket_grace_ms: u64) {
+    {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes();
+        let s_pid = sysinfo::Pid::from_u32(pid);
+        if let Some(proc) = sys.process(s_pid) {
+            proc.kill();
+        } else {
+            return;
+        }
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    while Instant::now() < deadline {
+        if !is_process_alive(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    if socket_grace_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(socket_grace_ms)).await;
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Data Models & Error Types
@@ -1205,18 +1306,25 @@ pub fn get_active_session() -> Value {
     let session = ACTIVE_SESSION.lock().unwrap();
     if let Some(ref s) = *session {
         let running = s.running && s.pid.map(is_process_alive).unwrap_or(false);
+        let shadow_running = s.shadow_pid.map(is_process_alive).unwrap_or(false);
         json!({
             "running": running,
             "profileId": s.profile_id,
             "version": s.version,
-            "pid": s.pid
+            "pid": s.pid,
+            "currentServer": s.current_server,
+            "shadowRunning": shadow_running,
+            "shadowPid": s.shadow_pid
         })
     } else {
         json!({
             "running": false,
             "profileId": null,
             "version": null,
-            "pid": null
+            "pid": null,
+            "currentServer": null,
+            "shadowRunning": false,
+            "shadowPid": null
         })
     }
 }
@@ -1229,19 +1337,22 @@ pub fn cancel_launch() -> bool {
 
 pub fn kill_game() -> bool {
     mark_intentional_termination();
-    let pid = {
+    let (pid, shadow_pid) = {
         let mut session = ACTIVE_SESSION.lock().unwrap();
         let pid = session.as_ref().and_then(|s| s.pid);
+        let shadow_pid = session.as_ref().and_then(|s| s.shadow_pid);
         *session = None;
-        pid
+        (pid, shadow_pid)
     };
 
-    if let Some(p) = pid {
-        let mut sys = sysinfo::System::new();
-        sys.refresh_processes();
-        let s_pid = sysinfo::Pid::from_u32(p);
-        if let Some(proc) = sys.process(s_pid) {
-            proc.kill();
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes();
+    for maybe_pid in [pid, shadow_pid] {
+        if let Some(p) = maybe_pid {
+            let s_pid = sysinfo::Pid::from_u32(p);
+            if let Some(proc) = sys.process(s_pid) {
+                proc.kill();
+            }
         }
     }
     true
@@ -4484,10 +4595,22 @@ fn compute_launcher_gate_proof(nonce: &str, brand: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+struct ShadowGateContext {
+    is_shadow: bool,
+    shadow_profile_id: String,
+    shadow_version: String,
+    shadow_target_server: Option<String>,
+    shadow_promoted: Arc<AtomicBool>,
+    shadow_pid: Arc<Mutex<Option<u32>>>,
+    on_open_modrinth: Arc<dyn Fn() + Send + Sync>,
+    on_shadow_promoted: Arc<dyn Fn(Option<u32>, Option<String>) + Send + Sync>,
+}
+
 async fn spawn_persistent_launcher_gate(
     brand: String,
     player_name: String,
     shutdown: Arc<AtomicBool>,
+    ctx: Option<Arc<ShadowGateContext>>,
 ) -> Option<String> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
     let port = listener.local_addr().ok()?.port();
@@ -4646,6 +4769,87 @@ async fn spawn_persistent_launcher_gate(
                             } else {
                                 None
                             }
+                        } else if let Some(rest) = req.strip_prefix("CURRENT_SERVER:") {
+                            let mut parts = rest.splitn(2, ':');
+                            let req_nonce = parts.next().unwrap_or("").trim();
+                            let raw_srv = parts.next().unwrap_or("").trim();
+                            if req_nonce == expected_nonce {
+                                let is_shadow_unpromoted = ctx
+                                    .as_ref()
+                                    .map(|c| c.is_shadow && !c.shadow_promoted.load(Ordering::SeqCst))
+                                    .unwrap_or(false);
+                                if !is_shadow_unpromoted {
+                                    let srv_opt = if raw_srv.is_empty() {
+                                        None
+                                    } else {
+                                        Some(raw_srv.to_string())
+                                    };
+                                    set_active_session_server(srv_opt);
+                                }
+                                Some("OK".to_string())
+                            } else {
+                                None
+                            }
+                        } else if let Some(req_nonce) = req.strip_prefix("OPEN_MODRINTH:") {
+                            if req_nonce.trim() == expected_nonce {
+                                if let Some(ref c) = ctx {
+                                    (c.on_open_modrinth)();
+                                }
+                                Some("OK".to_string())
+                            } else {
+                                None
+                            }
+                        } else if let Some(req_nonce) = req.strip_prefix("SHADOW_READY:") {
+                            if req_nonce.trim() == expected_nonce {
+                                if let Some(ref c) = ctx {
+                                    if c.is_shadow && c.shadow_promoted.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                                        let (old_pid, fallback_srv) = {
+                                            let session = ACTIVE_SESSION.lock().unwrap();
+                                            (
+                                                session.as_ref().and_then(|s| s.pid),
+                                                session.as_ref().and_then(|s| s.current_server.clone()),
+                                            )
+                                        };
+                                        let new_pid = c.shadow_pid.lock().ok().and_then(|g| *g);
+                                        let target_srv = c
+                                            .shadow_target_server
+                                            .clone()
+                                            .filter(|s| !s.trim().is_empty())
+                                            .or(fallback_srv);
+
+                                        if let Some(opid) = old_pid {
+                                            if Some(opid) != new_pid {
+                                                mark_pid_replaced_by_shadow(opid);
+                                                kill_and_wait_pid_exit(opid, 2500, 350).await;
+                                            }
+                                        }
+
+                                        {
+                                            let mut session = ACTIVE_SESSION.lock().unwrap();
+                                            *session = Some(ActiveSessionData {
+                                                running: true,
+                                                profile_id: Some(c.shadow_profile_id.clone()),
+                                                version: Some(c.shadow_version.clone()),
+                                                pid: new_pid,
+                                                current_server: target_srv.clone(),
+                                                shadow_pid: None,
+                                            });
+                                        }
+                                        (c.on_shadow_promoted)(new_pid, target_srv.clone());
+                                        if let Some(srv) = target_srv {
+                                            Some(format!("CONNECT:{}", srv))
+                                        } else {
+                                            Some("SHOW".to_string())
+                                        }
+                                    } else {
+                                        Some("SHOW".to_string())
+                                    }
+                                } else {
+                                    Some("SHOW".to_string())
+                                }
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         };
@@ -4759,16 +4963,68 @@ fn record_playtime_delta(profile_id: &str, server_ip: Option<&str>, added_second
 
 pub async fn spawn_game_process<R: Runtime>(
     app: &AppHandle<R>,
-    mut spec: LaunchSpec,
+    spec: LaunchSpec,
     profile_id: String,
     game_instance_dir: PathBuf,
     mc_version: String,
     loader_type: String,
 ) -> Result<(), LaunchError> {
-    let quick_play_server = extract_quick_play_server(&spec.game_args);
-    IS_LAUNCHING.store(true, Ordering::SeqCst);
-    IS_CANCELLED.store(false, Ordering::SeqCst);
-    reset_termination_intent();
+    spawn_game_process_internal(
+        app,
+        spec,
+        profile_id,
+        game_instance_dir,
+        mc_version,
+        loader_type,
+        false,
+        None,
+    )
+    .await
+}
+
+pub async fn spawn_shadow_game_process<R: Runtime>(
+    app: &AppHandle<R>,
+    spec: LaunchSpec,
+    profile_id: String,
+    game_instance_dir: PathBuf,
+    mc_version: String,
+    loader_type: String,
+    target_server: Option<String>,
+) -> Result<(), LaunchError> {
+    spawn_game_process_internal(
+        app,
+        spec,
+        profile_id,
+        game_instance_dir,
+        mc_version,
+        loader_type,
+        true,
+        target_server,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn spawn_game_process_internal<R: Runtime>(
+    app: &AppHandle<R>,
+    mut spec: LaunchSpec,
+    profile_id: String,
+    game_instance_dir: PathBuf,
+    mc_version: String,
+    loader_type: String,
+    is_shadow: bool,
+    shadow_target_server: Option<String>,
+) -> Result<(), LaunchError> {
+    let quick_play_server = if is_shadow {
+        shadow_target_server.clone()
+    } else {
+        extract_quick_play_server(&spec.game_args)
+    };
+    if !is_shadow {
+        IS_LAUNCHING.store(true, Ordering::SeqCst);
+        IS_CANCELLED.store(false, Ordering::SeqCst);
+        reset_termination_intent();
+    }
 
     // Ensure options.txt (VSync off, GUI scale 3, maxFps 260) and default servers.dat exist for every profile
     crate::mods::ensure_default_options_and_servers(&game_instance_dir);
@@ -4853,7 +5109,56 @@ pub async fn spawn_game_process<R: Runtime>(
     }
 
     let process_exited = Arc::new(AtomicBool::new(false));
-    if let Some(gate_token) = spawn_persistent_launcher_gate(smp_brand, smp_player, process_exited.clone()).await {
+    let shadow_promoted = Arc::new(AtomicBool::new(!is_shadow));
+    let shadow_pid_slot: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+    let app_for_open = app.clone();
+    let app_for_promote = app.clone();
+    let pid_for_promote = profile_id.clone();
+    let gate_ctx = Arc::new(ShadowGateContext {
+        is_shadow,
+        shadow_profile_id: profile_id.clone(),
+        shadow_version: mc_version.clone(),
+        shadow_target_server: shadow_target_server.clone(),
+        shadow_promoted: shadow_promoted.clone(),
+        shadow_pid: shadow_pid_slot.clone(),
+        on_open_modrinth: Arc::new(move || {
+            let active_srv = get_active_session_server();
+            let active_pid = ACTIVE_SESSION
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|s| s.profile_id.clone()));
+            crate::request_open_modrinth_ui(&app_for_open, active_pid, active_srv);
+        }),
+        on_shadow_promoted: Arc::new(move |new_pid, srv| {
+            let _ = app_for_promote.emit(
+                "shadow-handoff-complete",
+                json!({
+                    "profileId": pid_for_promote,
+                    "pid": new_pid,
+                    "server": srv
+                }),
+            );
+            let _ = app_for_promote.emit(
+                "game-started",
+                json!({
+                    "profileId": pid_for_promote,
+                    "pid": new_pid,
+                    "shadowHandoff": true
+                }),
+            );
+            let hide_flag = AtomicBool::new(false);
+            hide_main_window_to_tray_once(&app_for_promote, &hide_flag);
+        }),
+    });
+
+    if let Some(gate_token) = spawn_persistent_launcher_gate(
+        smp_brand,
+        smp_player,
+        process_exited.clone(),
+        Some(gate_ctx),
+    )
+    .await
+    {
         cmd.env("SMPCLIENT_GATE", gate_token);
     }
 
@@ -4871,21 +5176,49 @@ pub async fn spawn_game_process<R: Runtime>(
         }
     };
     let pid = child.id();
+    if let Ok(mut slot) = shadow_pid_slot.lock() {
+        *slot = pid;
+    }
     let launch_started_at = Instant::now();
     let flushed_playtime_secs = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last_active_server = Arc::new(Mutex::new(quick_play_server.clone()));
 
-    {
+    if is_shadow {
+        let mut session = ACTIVE_SESSION.lock().unwrap();
+        if let Some(ref mut s) = *session {
+            s.shadow_pid = pid;
+        } else {
+            *session = Some(ActiveSessionData {
+                running: true,
+                profile_id: Some(profile_id.clone()),
+                version: Some(mc_version.clone()),
+                pid,
+                current_server: shadow_target_server.clone(),
+                shadow_pid: None,
+            });
+            shadow_promoted.store(true, Ordering::SeqCst);
+        }
+        let _ = app.emit(
+            "shadow-handoff-progress",
+            json!({
+                "stage": "starting",
+                "profileId": profile_id,
+                "pid": pid,
+                "server": shadow_target_server
+            }),
+        );
+    } else {
         let mut session = ACTIVE_SESSION.lock().unwrap();
         *session = Some(ActiveSessionData {
             running: true,
             profile_id: Some(profile_id.clone()),
             version: Some(mc_version.clone()),
             pid,
+            current_server: quick_play_server.clone(),
+            shadow_pid: None,
         });
+        let _ = app.emit("game-started", json!({ "profileId": profile_id, "pid": pid }));
     }
-
-    let _ = app.emit("game-started", json!({ "profileId": profile_id, "pid": pid }));
     let presence = Arc::new(Mutex::new(GamePresenceTracker::new(&mc_version, &loader_type)));
     if let Ok(tracker) = presence.lock() {
         tracker.emit();
@@ -4953,8 +5286,9 @@ pub async fn spawn_game_process<R: Runtime>(
     let pid_out = profile_id.clone();
     let logs_out = combined_logs.clone();
     let presence_out = presence.clone();
-    let tray_hidden = std::sync::Arc::new(AtomicBool::new(false));
+    let tray_hidden = std::sync::Arc::new(AtomicBool::new(is_shadow));
     let tray_hidden_out = tray_hidden.clone();
+    let promoted_out = shadow_promoted.clone();
 
     if let Some(out) = stdout {
         tokio::spawn(async move {
@@ -4970,38 +5304,60 @@ pub async fn spawn_game_process<R: Runtime>(
                 }
 
                 if let Ok(mut tracker) = presence_out.lock() {
-                    tracker.on_log_line(&line);
+                    let prev_mode = tracker.mode.clone();
+                    if tracker.on_log_line(&line) && promoted_out.load(Ordering::SeqCst) {
+                        match (&prev_mode, &tracker.mode) {
+                            (_, GamePresenceMode::Multiplayer(host)) => {
+                                if get_active_session_server().is_none() {
+                                    set_active_session_server(Some(host.clone()));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 let _ = app_out.emit("launch-log", line.clone());
 
                 if line.contains("Loading Minecraft") || line.contains("KnotClient") || line.contains("Fabric Loader") {
                     tp_out.store(68, Ordering::SeqCst);
+                    if !promoted_out.load(Ordering::SeqCst) {
+                        let _ = app_out.emit("shadow-handoff-progress", json!({ "stage": "loading-mods", "profileId": pid_out }));
+                    }
                 } else if line.contains("Loading ") && line.contains("mods") {
                     tp_out.store(74, Ordering::SeqCst);
+                    if !promoted_out.load(Ordering::SeqCst) {
+                        let _ = app_out.emit("shadow-handoff-progress", json!({ "stage": "loading-mods", "profileId": pid_out }));
+                    }
                 } else if line.contains("SpongePowered MIXIN") || line.contains("Lithium") || line.contains("Sodium") {
                     tp_out.store(82, Ordering::SeqCst);
                 } else if line.contains("graphics adapter") || line.contains("Searching for graphics") {
                     tp_out.store(87, Ordering::SeqCst);
                 } else if line.contains("Backend library: LWJGL") || line.contains("Setting user:") {
                     tp_out.store(95, Ordering::SeqCst);
-                    hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    if promoted_out.load(Ordering::SeqCst) {
+                        hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    }
                 } else if line.contains("Using graphics backend") || line.contains("GL_") {
                     tp_out.store(98, Ordering::SeqCst);
-                    hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    if promoted_out.load(Ordering::SeqCst) {
+                        hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    }
                 } else if line.contains("OpenAL initialized")
                     || line.contains("Sound engine started")
                     || (line.contains("Created:") && line.contains("textures-atlas"))
                 {
-                    signal_game_window_ready(
-                        &app_out,
-                        &pid_out,
-                        &wr_out,
-                        &ff_out,
-                        &tp_out,
-                        &cp_out,
-                        &presence_out,
-                    );
-                    hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    if promoted_out.load(Ordering::SeqCst) {
+                        signal_game_window_ready(
+                            &app_out,
+                            &pid_out,
+                            &wr_out,
+                            &ff_out,
+                            &tp_out,
+                            &cp_out,
+                            &presence_out,
+                        );
+                        hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
+                    }
                 }
             }
         });
@@ -5039,9 +5395,10 @@ pub async fn spawn_game_process<R: Runtime>(
     let pid_timer = profile_id.clone();
     let th_timer = tray_hidden.clone();
     let presence_timer = presence.clone();
+    let promoted_timer = shadow_promoted.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
-        if !ff_tray.load(Ordering::SeqCst) {
+        if !ff_tray.load(Ordering::SeqCst) && promoted_timer.load(Ordering::SeqCst) {
             signal_game_window_ready(
                 &app_tray_timer,
                 &pid_timer,
@@ -5169,13 +5526,56 @@ pub async fn spawn_game_process<R: Runtime>(
     }
     let status = wait_res?;
     finished_flag.store(true, Ordering::SeqCst);
-    IS_LAUNCHING.store(false, Ordering::SeqCst);
-
     let exit_code = status.code().unwrap_or(0);
+
+    // 1. Old instance killed cleanly during Shadow Handoff swap: leave the new active session untouched!
+    if let Some(my_pid) = pid {
+        if consume_pid_replaced_by_shadow(my_pid) {
+            return Ok(());
+        }
+    }
+
+    // 2. Shadow instance crashed/exited BEFORE reaching TitleScreen handoff: keep old game alive & report error!
+    if is_shadow && !shadow_promoted.load(Ordering::SeqCst) {
+        {
+            let mut session = ACTIVE_SESSION.lock().unwrap();
+            if let Some(ref mut s) = *session {
+                if s.shadow_pid == pid {
+                    s.shadow_pid = None;
+                }
+            }
+        }
+        let log_excerpt = {
+            let l = combined_logs.lock().unwrap();
+            l.join("\n")
+        };
+        let crash_payload = if exit_code != 0 && !was_termination_intentional() {
+            Some(crate::crash::analyze_crash(&game_instance_dir, exit_code, &log_excerpt, None))
+        } else {
+            None
+        };
+        let _ = app.emit(
+            "shadow-handoff-failed",
+            json!({
+                "profileId": profile_id,
+                "exitCode": exit_code,
+                "crash": crash_payload
+            }),
+        );
+        if let Some(crash) = crash_payload {
+            let _ = app.emit("launch-crash", crash);
+        }
+        crate::wake_main_window(&app);
+        return Ok(());
+    }
+
+    IS_LAUNCHING.store(false, Ordering::SeqCst);
 
     {
         let mut session = ACTIVE_SESSION.lock().unwrap();
-        *session = None;
+        if session.as_ref().and_then(|s| s.pid) == pid {
+            *session = None;
+        }
     }
 
     let exit_payload = json!({
@@ -5822,6 +6222,7 @@ mod tests {
                 brand.clone(),
                 "TestPlayer".to_string(),
                 shutdown.clone(),
+                None,
             )
             .await
             .expect("gate should bind");
@@ -6059,6 +6460,20 @@ mod tests {
             select_github_temurin_asset_url(&release, "mac", "aarch64", false),
             None
         );
+    }
+
+    #[test]
+    fn test_can_use_shadow_handoff_ram_and_windows_delete_rules() {
+        // Enough free RAM (4096 + 1536 = 5632 MB) on Linux/Windows without deletes
+        assert!(can_use_shadow_handoff(6000, 4096, false, false));
+        assert!(can_use_shadow_handoff(5632, 4096, false, true));
+        // Insufficient free RAM -> fast sequential restart
+        assert!(!can_use_shadow_handoff(5631, 4096, false, false));
+        assert!(!can_use_shadow_handoff(3000, 4096, false, true));
+        // Windows NTFS locks loaded .jar files -> pending deletes must fall back to sequential
+        assert!(!can_use_shadow_handoff(16000, 4096, true, true));
+        // Linux unlinks open .jar inodes cleanly -> shadow handoff stays enabled
+        assert!(can_use_shadow_handoff(16000, 4096, true, false));
     }
 }
 

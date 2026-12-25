@@ -667,6 +667,7 @@
                     if (res && res.success) {
                         showToast(res.enabled ? 'Mód aktivován' : 'Mód vypnut', 'info');
                         await loadProfileMods(profId);
+                        notifyModChangedForHotRestart(profId, !res.enabled);
                     } else {
                         showToast('Chyba při změně módu: ' + (res?.error || 'Neznámá chyba'), 'error');
                     }
@@ -696,6 +697,7 @@
                     if (res && res.success) {
                         showToast('Soubor módu byl odinstalován.', 'success');
                         await loadProfileMods(profId);
+                        notifyModChangedForHotRestart(profId, true);
                     } else {
                         showToast('Chyba při mazání módu: ' + (res?.error || 'Neznámá chyba'), 'error');
                         if (rowItem) rowItem.classList.remove('ios-uninstalling');
@@ -1731,6 +1733,9 @@
                 }
 
                 showToast(`Aktualizováno ${successCount} z ${total} módů.`, 'success');
+                if (successCount > 0) {
+                    notifyModChangedForHotRestart(selectedModsProfileId || currentConfig.activeProfileId, true);
+                }
                 btnUpdateAll.disabled = false;
                 btnUpdateAll.style.display = 'none';
 
@@ -1827,6 +1832,9 @@
                     if (res && res.success) {
                         showToast(`${modTitle} byl odinstalován z profilu.`, 'success');
                         await loadProfileMods(targetProfileId, { skipCatalogRerender: true });
+                        if (projType === 'mod') {
+                            notifyModChangedForHotRestart(targetProfileId, true);
+                        }
                         if (modId) {
                             refreshSingleCatalogModCard(modId);
                         } else {
@@ -2064,6 +2072,9 @@
                         : `${title} byl stažen${depsNote}.`;
                     showToast(toastMsg, 'success');
                     appendLog(`[DOWNLOAD] ${title} (${res.filename}) ${isUpdate ? 'aktualizován' : 'stažen'} do ${sub}/${depsNote} v profilu ${targetProfileId}.`);
+                    if (sub === 'mods') {
+                        notifyModChangedForHotRestart(targetProfileId, Boolean(isUpdate));
+                    }
 
                     if (res.loaderChanged) {
                         const pObj = (currentConfig.profiles || []).find(p => p.id === targetProfileId);
@@ -2966,3 +2977,208 @@
             renderModDetailGallery(activeGalleryItems, activeGalleryIndex + 1);
         }
     });
+
+    // ── Dual-Instance Shadow Handoff ("Hot Restart") Controller ────────────
+    const hotRestartBarEl = document.getElementById('hotRestartBar');
+    const hotRestartTitleEl = document.getElementById('hotRestartTitle');
+    const hotRestartSubEl = document.getElementById('hotRestartSub');
+    const btnHotRestartApply = document.getElementById('btnHotRestartApply');
+    const btnHotRestartDismiss = document.getElementById('btnHotRestartDismiss');
+
+    let hotRestartState = {
+        profileId: null,
+        hasPendingDeletes: false,
+        inProgress: false,
+        targetServer: null,
+    };
+
+    function formatGb(mb) {
+        const num = Number(mb) || 0;
+        return (num / 1024).toFixed(1).replace('.', ',') + ' GB';
+    }
+
+    function hideHotRestartBar() {
+        hotRestartState.profileId = null;
+        hotRestartState.hasPendingDeletes = false;
+        hotRestartState.inProgress = false;
+        hotRestartState.targetServer = null;
+        if (hotRestartBarEl) {
+            hotRestartBarEl.style.display = 'none';
+            hotRestartBarEl.classList.remove('is-sequential', 'is-loading', 'is-error');
+        }
+        if (btnHotRestartApply) {
+            btnHotRestartApply.disabled = false;
+            btnHotRestartApply.innerHTML = '<span>Použít a vrátit se na server</span>';
+        }
+    }
+
+    async function notifyModChangedForHotRestart(profileId, isDelete = false) {
+        if (!hotRestartBarEl || !window.api || typeof window.api.getActiveSession !== 'function') return;
+        try {
+            const session = await window.api.getActiveSession();
+            if (!session || !session.running) return;
+            if (session.profileId && profileId && session.profileId !== profileId) return;
+
+            hotRestartState.profileId = session.profileId || profileId;
+            if (isDelete) hotRestartState.hasPendingDeletes = true;
+            hotRestartState.targetServer = session.currentServer || hotRestartState.targetServer;
+
+            if (typeof window.api.getHotRestartCapability !== 'function') return;
+            const cap = await window.api.getHotRestartCapability(
+                hotRestartState.profileId,
+                hotRestartState.hasPendingDeletes
+            );
+            if (!cap) return;
+
+            const srvLabel = cap.currentServer || hotRestartState.targetServer;
+            const returnText = srvLabel
+                ? `automatický návrat na ${srvLabel}`
+                : 'návrat do hlavního menu';
+
+            hotRestartBarEl.classList.remove('is-sequential', 'is-loading', 'is-error');
+            if (cap.shadowInProgress || hotRestartState.inProgress) {
+                hotRestartBarEl.classList.add('is-loading');
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Načítám novou instanci na pozadí';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Až bude připravená, stará hra se vypne · ${returnText}`;
+                if (btnHotRestartApply) btnHotRestartApply.disabled = true;
+            } else if (cap.canShadow) {
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nové módy připraveny pro běžící hru';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Tichý swap v RAM (${formatGb(cap.availableRamMb)} volno) · ${returnText}`;
+                if (btnHotRestartApply) {
+                    btnHotRestartApply.disabled = false;
+                    btnHotRestartApply.innerHTML = '<span>Použít a vrátit se na server</span>';
+                }
+            } else {
+                hotRestartBarEl.classList.add('is-sequential');
+                const reason = (cap.hasPendingDeletes && cap.isWindows)
+                    ? 'Windows zamyká odstraňovaný mód'
+                    : `málo volné RAM (${formatGb(cap.availableRamMb)} / ${formatGb(cap.requiredRamMb)})`;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nové módy vyžadují rychlý restart';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Rychlý restart (${reason}) · ${returnText}`;
+                if (btnHotRestartApply) {
+                    btnHotRestartApply.disabled = false;
+                    btnHotRestartApply.innerHTML = '<span>Restartovat a vrátit se</span>';
+                }
+            }
+            hotRestartBarEl.style.display = 'flex';
+        } catch (err) {
+            console.warn('[HOT-RESTART] Nelze ověřit stav RAM:', err);
+        }
+    }
+
+    if (btnHotRestartDismiss) {
+        btnHotRestartDismiss.addEventListener('click', () => {
+            if (hotRestartState.inProgress) return;
+            hideHotRestartBar();
+        });
+    }
+
+    if (btnHotRestartApply) {
+        btnHotRestartApply.addEventListener('click', async () => {
+            if (hotRestartState.inProgress || !window.api || typeof window.api.hotRestartGame !== 'function') return;
+            hotRestartState.inProgress = true;
+            btnHotRestartApply.disabled = true;
+            btnHotRestartApply.innerHTML = '<span>Spouštím...</span>';
+            hotRestartBarEl?.classList.remove('is-error');
+            hotRestartBarEl?.classList.add('is-loading');
+
+            try {
+                const res = await window.api.hotRestartGame(
+                    hotRestartState.profileId,
+                    hotRestartState.targetServer,
+                    hotRestartState.hasPendingDeletes
+                );
+                if (!res || !res.success) {
+                    hotRestartState.inProgress = false;
+                    btnHotRestartApply.disabled = false;
+                    btnHotRestartApply.innerHTML = '<span>Zkusit znovu</span>';
+                    hotRestartBarEl?.classList.remove('is-loading');
+                    hotRestartBarEl?.classList.add('is-error');
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Restart se nepodařilo spustit';
+                    if (hotRestartSubEl) hotRestartSubEl.textContent = res?.error || 'Původní hra zůstala spuštěná.';
+                    return;
+                }
+                if (res.mode === 'shadow') {
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Načítám novou instanci na pozadí';
+                    if (hotRestartSubEl) {
+                        const ret = res.targetServer ? `poté návrat na ${res.targetServer}` : 'poté přechod do menu';
+                        hotRestartSubEl.textContent = `Původní hra běží dál · ${ret}`;
+                    }
+                } else {
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Restartuji Minecraft';
+                    if (hotRestartSubEl) {
+                        hotRestartSubEl.textContent = res.targetServer
+                            ? `Po načtení se připojím na ${res.targetServer}`
+                            : 'Načítám nový profil...';
+                    }
+                }
+            } catch (err) {
+                hotRestartState.inProgress = false;
+                btnHotRestartApply.disabled = false;
+                btnHotRestartApply.innerHTML = '<span>Zkusit znovu</span>';
+                hotRestartBarEl?.classList.remove('is-loading');
+                hotRestartBarEl?.classList.add('is-error');
+                if (hotRestartSubEl) hotRestartSubEl.textContent = err?.message || 'Chyba při spouštění nové instance.';
+            }
+        });
+    }
+
+    if (window.api) {
+        if (typeof window.api.onOpenModrinthFromGame === 'function') {
+            window.api.onOpenModrinthFromGame((payload) => {
+                if (typeof switchTab === 'function') {
+                    switchTab('mods');
+                }
+                const targetProfId = payload?.profileId;
+                if (targetProfId) {
+                    const selectEl = document.getElementById('modsProfileSelect');
+                    if (selectEl && Array.from(selectEl.options).some(o => o.value === targetProfId)) {
+                        selectEl.value = targetProfId;
+                        selectEl.dispatchEvent(new Event('change'));
+                    }
+                }
+                if (payload?.currentServer) {
+                    hotRestartState.targetServer = payload.currentServer;
+                }
+                btnSwitchCatalogMods?.click();
+            });
+        }
+        if (typeof window.api.onShadowHandoffProgress === 'function') {
+            window.api.onShadowHandoffProgress((payload) => {
+                if (!hotRestartBarEl) return;
+                hotRestartBarEl.style.display = 'flex';
+                hotRestartBarEl.classList.remove('is-error', 'is-sequential');
+                hotRestartBarEl.classList.add('is-loading');
+                if (payload?.stage === 'loading-mods' && hotRestartSubEl) {
+                    hotRestartSubEl.textContent = 'Načítám módy v nové instanci · stará hra běží dál';
+                }
+            });
+        }
+        if (typeof window.api.onShadowHandoffComplete === 'function') {
+            window.api.onShadowHandoffComplete(() => {
+                hideHotRestartBar();
+            });
+        }
+        if (typeof window.api.onShadowHandoffFailed === 'function') {
+            window.api.onShadowHandoffFailed((payload) => {
+                hotRestartState.inProgress = false;
+                if (!hotRestartBarEl) return;
+                hotRestartBarEl.style.display = 'flex';
+                hotRestartBarEl.classList.remove('is-loading', 'is-sequential');
+                hotRestartBarEl.classList.add('is-error');
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nová instance selhala při startu';
+                if (hotRestartSubEl) {
+                    hotRestartSubEl.textContent = payload?.message || 'Původní hra zůstala nedotčená a spuštěná.';
+                }
+                if (btnHotRestartApply) {
+                    btnHotRestartApply.disabled = false;
+                    btnHotRestartApply.innerHTML = '<span>Zkusit znovu</span>';
+                }
+            });
+        }
+        if (typeof window.api.onGameStopped === 'function') {
+            window.api.onGameStopped(() => {
+                hideHotRestartBar();
+            });
+        }
+    }

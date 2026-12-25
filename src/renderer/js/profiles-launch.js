@@ -2544,6 +2544,10 @@
             if (pending.crash) {
                 handleCrashReportEvent(pending.crash);
             }
+            if (pending.activeTab === 'mods' && typeof switchTab === 'function') {
+                switchTab('mods');
+                document.getElementById('btnSwitchCatalogMods')?.click();
+            }
         } catch (e) {
             console.warn('[HIBERNATE] Chyba při obnově událostí po spuštění:', e);
         }

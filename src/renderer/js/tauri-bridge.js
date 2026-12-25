@@ -102,6 +102,17 @@
 
     // Launch & Process
     launchGame: (profileId, serverIp) => invoke('launch_game', { profileId, serverIp: serverIp ?? null }),
+    hotRestartGame: (profileId, targetServerOverride = null, hasPendingDeletes = false) =>
+      invoke('hot_restart_game', {
+        profileId: profileId ?? null,
+        targetServerOverride: targetServerOverride ?? null,
+        hasPendingDeletes: Boolean(hasPendingDeletes)
+      }),
+    getHotRestartCapability: (profileId = null, hasPendingDeletes = false) =>
+      invoke('get_hot_restart_capability', {
+        profileId: profileId ?? null,
+        hasPendingDeletes: Boolean(hasPendingDeletes)
+      }),
     killGame: () => invoke('kill_game'),
     cancelLaunch: () => invoke('cancel_launch'),
     isGameRunning: () => invoke('is_game_running'),
@@ -190,6 +201,10 @@
     onGameStarted: (callback) => on('game-started', callback),
     onGameWindowReady: (callback) => on('game-window-ready', callback),
     onGameStopped: (callback) => on('game-stopped', callback),
+    onOpenModrinthFromGame: (callback) => on('open-modrinth-from-game', callback),
+    onShadowHandoffProgress: (callback) => on('shadow-handoff-progress', callback),
+    onShadowHandoffComplete: (callback) => on('shadow-handoff-complete', callback),
+    onShadowHandoffFailed: (callback) => on('shadow-handoff-failed', callback),
     onWindowHiddenToTray: (callback) => on('window-hidden-to-tray', callback),
     onWindowRestoredFromTray: (callback) => on('window-restored-from-tray', callback),
 
