@@ -323,6 +323,8 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "indium", slug: "indium", name: "Indium", file_prefix: "indium" },
     OptimizationModDef { id: "iris", slug: "iris", name: "Iris Shaders", file_prefix: "iris" },
     OptimizationModDef { id: "krypton", slug: "krypton", name: "Krypton", file_prefix: "krypton" },
+    OptimizationModDef { id: "fabric-language-kotlin", slug: "fabric-language-kotlin", name: "Fabric Language Kotlin", file_prefix: "fabric-language-kotlin" },
+    OptimizationModDef { id: "fzzy-config", slug: "fzzy-config", name: "Fzzy Config", file_prefix: "fzzy_config" },
     OptimizationModDef { id: "particle-core", slug: "particle-core", name: "Particle Core", file_prefix: "particle_core" },
     OptimizationModDef { id: "placeholder-api", slug: "placeholder-api", name: "Placeholder API", file_prefix: "placeholder-api" },
     OptimizationModDef { id: "reflex-antilag", slug: "reflex-antilag", name: "Reflex", file_prefix: "reflex" },
@@ -751,6 +753,71 @@ fn format_bytes_human(bytes: u64) -> String {
     }
 }
 
+pub fn build_modrinth_slug_candidates(project_id_or_slug: &str) -> Vec<String> {
+    let trimmed = project_id_or_slug.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![trimmed.to_string()];
+    let lower = trimmed.to_lowercase();
+    if !out.contains(&lower) {
+        out.push(lower.clone());
+    }
+    let hyphen = lower.replace('_', "-");
+    if !out.contains(&hyphen) {
+        out.push(hyphen.clone());
+    }
+    let underscore = lower.replace('-', "_");
+    if !out.contains(&underscore) {
+        out.push(underscore);
+    }
+    out
+}
+
+async fn search_modrinth_project_id_fallback(
+    client: &reqwest::Client,
+    project_id_or_slug: &str,
+    project_type: &str,
+) -> Option<String> {
+    let query = project_id_or_slug.trim().replace('_', " ").replace('-', " ");
+    if query.is_empty() {
+        return None;
+    }
+    let normalized_target = project_id_or_slug
+        .trim()
+        .to_lowercase()
+        .replace(['_', '-', ' '], "");
+    let facets = format!("[[\"project_type:{}\"]]", project_type);
+    let url = format!(
+        "https://api.modrinth.com/v2/search?query={}&limit=8&facets={}",
+        urlencoding::encode(&query),
+        urlencoding::encode(&facets)
+    );
+    let resp = client.get(&url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let data: Value = resp.json().await.ok()?;
+    let hits = data.get("hits")?.as_array()?;
+    for hit in hits {
+        let slug = hit.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+        let title = hit.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        let slug_norm = slug.to_lowercase().replace(['_', '-', ' '], "");
+        let title_norm = title.to_lowercase().replace(['_', '-', ' '], "");
+        if !normalized_target.is_empty()
+            && (slug_norm == normalized_target || title_norm == normalized_target)
+        {
+            if let Some(pid) = hit.get("project_id").and_then(|v| v.as_str()) {
+                return Some(pid.to_string());
+            }
+            if !slug.is_empty() {
+                return Some(slug.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub async fn find_best_modrinth_version(
     project_id_or_slug: &str,
     mc_version: &str,
@@ -758,19 +825,55 @@ pub async fn find_best_modrinth_version(
     project_type: &str,
 ) -> Result<Value, String> {
     let client = modrinth_client();
-    let url = format!(
-        "https://api.modrinth.com/v2/project/{}/version",
-        urlencoding::encode(project_id_or_slug)
-    );
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
+    let mut versions_opt: Option<Vec<Value>> = None;
+    let mut last_status = None;
+
+    for candidate in build_modrinth_slug_candidates(project_id_or_slug) {
+        let url = format!(
+            "https://api.modrinth.com/v2/project/{}/version",
+            urlencoding::encode(&candidate)
+        );
+        let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+        if resp.status().is_success() {
+            versions_opt = Some(resp.json().await.map_err(|e| e.to_string())?);
+            break;
+        }
+        let status = resp.status();
+        last_status = Some(status);
+        if status != reqwest::StatusCode::NOT_FOUND {
+            return Err(format!(
+                "Modrinth nevrátil verze pro {} (HTTP {})",
+                project_id_or_slug, status
+            ));
+        }
+    }
+
+    if versions_opt.is_none() {
+        if let Some(resolved_id) =
+            search_modrinth_project_id_fallback(&client, project_id_or_slug, project_type).await
+        {
+            let url = format!(
+                "https://api.modrinth.com/v2/project/{}/version",
+                urlencoding::encode(&resolved_id)
+            );
+            let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+            if resp.status().is_success() {
+                versions_opt = Some(resp.json().await.map_err(|e| e.to_string())?);
+            } else {
+                last_status = Some(resp.status());
+            }
+        }
+    }
+
+    let Some(versions) = versions_opt else {
         return Err(format!(
             "Modrinth nevrátil verze pro {} (HTTP {})",
             project_id_or_slug,
-            resp.status()
+            last_status
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "404 Not Found".to_string())
         ));
-    }
-    let versions: Vec<Value> = resp.json().await.map_err(|e| e.to_string())?;
+    };
     if versions.is_empty() {
         return Err("Projekt nemá žádné publikované verze.".to_string());
     }
@@ -1155,7 +1258,7 @@ pub async fn download_mod_or_pack_with_deps(
         }
     }
     reg[&filename] = json!({
-        "projectId": project_id,
+        "projectId": ver_info.get("project_id").cloned().unwrap_or_else(|| json!(project_id)),
         "slug": mod_options.get("slug").cloned().unwrap_or_else(|| json!(project_id)),
         "versionId": ver_info.get("id").cloned().unwrap_or(Value::Null),
         "versionNumber": ver_info.get("version_number").cloned().unwrap_or(Value::Null),
@@ -3707,6 +3810,19 @@ mod tests {
         assert!(repaired_opts.lines().any(|l| l == "guiScale:3"));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_build_modrinth_slug_candidates_normalizes_fabric_mod_ids() {
+        let cands = build_modrinth_slug_candidates("fzzy_config");
+        assert_eq!(cands[0], "fzzy_config");
+        assert!(cands.contains(&"fzzy-config".to_string()));
+
+        let cands2 = build_modrinth_slug_candidates("Fabric_Language_Kotlin");
+        assert!(cands2.contains(&"fabric-language-kotlin".to_string()));
+        assert!(cands2.contains(&"fabric_language_kotlin".to_string()));
+
+        assert!(build_modrinth_slug_candidates("   ").is_empty());
     }
 }
 
