@@ -520,7 +520,48 @@ fn build_modrinth_catalog_facets(
     if (ptype == "mod" || ptype == "modpack") && !ver.is_empty() && ver != "all" {
         facets.push(vec![format!("versions:{}", ver)]);
     }
+    if ptype == "mod" {
+        facets.push(vec![
+            "client_side:required".to_string(),
+            "client_side:optional".to_string(),
+        ]);
+    }
     serde_json::to_string(&facets).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Returns true if a Modrinth search hit is server-only or server-required with only optional client support
+/// (e.g. Ledger with `client_side: unsupported`, or Very Many Players / C2ME with `client_side: optional, server_side: required`).
+fn is_server_only_mod_hit(hit: &Value) -> bool {
+    let client_side = hit
+        .get("client_side")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let server_side = hit
+        .get("server_side")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if client_side == "unsupported" {
+        return true;
+    }
+    client_side == "optional" && server_side == "required"
+}
+
+fn filter_out_server_only_mod_hits(data: &mut Value, project_type: &str) {
+    let ptype = if project_type.trim().is_empty() {
+        "mod"
+    } else {
+        project_type.trim()
+    };
+    if ptype != "mod" {
+        return;
+    }
+    if let Some(hits) = data.get_mut("hits").and_then(|v| v.as_array_mut()) {
+        hits.retain(|h| !is_server_only_mod_hit(h));
+    }
 }
 
 pub async fn search_modrinth_api(
@@ -568,6 +609,7 @@ pub async fn search_modrinth_api(
     let mut data: Value = resp.json().await.map_err(|e| e.to_string())?;
 
     normalize_modrinth_search_hits(&mut data);
+    filter_out_server_only_mod_hits(&mut data, project_type);
 
     // Batch-resolve human-readable latest_version_number (e.g. "0.6.13") + target game_versions
     // so catalog "Aktualizovat" badges work reliably.
@@ -3635,8 +3677,33 @@ mod tests {
         assert!(parsed.contains(&vec!["project_type:mod".to_string()]));
         assert!(parsed.contains(&vec!["categories:fabric".to_string()]));
         assert!(parsed.contains(&vec!["versions:26.3".to_string()]));
+        assert!(parsed.contains(&vec![
+            "client_side:required".to_string(),
+            "client_side:optional".to_string(),
+        ]));
         assert!(!facets.contains("versions:26.2"));
         assert!(!facets.contains("versions:26.1"));
+    }
+
+    #[test]
+    fn test_filter_out_server_only_mod_hits() {
+        let mut data = serde_json::json!({
+            "hits": [
+                { "slug": "sodium", "client_side": "required", "server_side": "unsupported" },
+                { "slug": "lithium", "client_side": "optional", "server_side": "optional" },
+                { "slug": "waystones", "client_side": "required", "server_side": "required" },
+                { "slug": "vmp-fabric", "client_side": "optional", "server_side": "required" },
+                { "slug": "ledger", "client_side": "unsupported", "server_side": "required" }
+            ]
+        });
+        filter_out_server_only_mod_hits(&mut data, "mod");
+        let slugs: Vec<&str> = data["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["slug"].as_str())
+            .collect();
+        assert_eq!(slugs, vec!["sodium", "lithium", "waystones"]);
     }
 
     #[test]
