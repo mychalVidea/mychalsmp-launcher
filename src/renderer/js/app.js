@@ -224,11 +224,14 @@
             text.startsWith('Herní ') ||
             text.startsWith('Start ') ||
             text.startsWith('Příprava ') ||
-            text.startsWith('Stahuji herní knihovny') ||
-            text.startsWith('Stahuji herní textury') ||
-            text.startsWith('Stahuji jádro') ||
-            text.startsWith('Kontroluji aktualizace') ||
-            text.startsWith('Stahuji aktualizaci')
+            text.startsWith('Stahování ') ||
+            text.startsWith('Stahuji ') ||
+            text.startsWith('Rozbalování ') ||
+            text.startsWith('Extrakce ') ||
+            text.startsWith('Hledání ') ||
+            text.startsWith('Warden ') ||
+            text.startsWith('Prostředí ') ||
+            text.startsWith('Kontroluji aktualizace')
         ) {
             return text;
         }
@@ -276,8 +279,9 @@
         return 'Spouštím Minecraft...';
     }
 
-    // ── Klientský plynulý mikro-posun během spouštění (eliminuje jakékoliv vizuální zamrznutí) ──
+    // ── Klientský plynulý mikro-posun během spouštění (nikdy nepředbíhá reálné stahování!) ──
     let clientProgressTicker = null;
+    let lastBackendProgress = 0;
     let isGameWindowReady = false;
     let gameWindowReadyFallbackTimer = null;
 
@@ -295,16 +299,23 @@
 
     function startClientProgressTicker() {
         if (clientProgressTicker) clearInterval(clientProgressTicker);
+        lastBackendProgress = 0;
         clientProgressTicker = setInterval(() => {
-            if (!isLaunching || isRunning) {
+            if (!isLaunching || isRunning || isGameWindowReady) {
                 stopClientProgressTicker();
                 return;
             }
-            if (maxRenderedProgress > 0 && maxRenderedProgress < 96) {
-                maxRenderedProgress += 0.15;
-                updateLaunchProgressUI(maxRenderedProgress, lastProgressData ? lastProgressData.text : '');
+            // Během reálného stahování (Java, knihovny, assety) nikdy nepředbíhej reálný progress do 96 %
+            const hasActiveByteDownload = Boolean(lastProgressData && lastProgressData.totalBytes > 0);
+            if (hasActiveByteDownload) return;
+            const stageCap = lastBackendProgress < 65
+                ? Math.min(lastBackendProgress + 2.5, 64)
+                : Math.min(lastBackendProgress + 4, 94);
+            if (maxRenderedProgress > 0 && maxRenderedProgress < stageCap) {
+                maxRenderedProgress = Math.min(stageCap, maxRenderedProgress + 0.08);
+                updateLaunchProgressUI(maxRenderedProgress, lastProgressData ? lastProgressData.text : '', null, true);
             }
-        }, 100);
+        }, 250);
     }
     function stopClientProgressTicker() {
         if (clientProgressTicker) {
@@ -455,7 +466,7 @@
         return { sizeLabel, etaText, speedText };
     }
 
-    function updateLaunchProgressUI(rawPercent, statusText, downloadMeta) {
+    function updateLaunchProgressUI(rawPercent, statusText, downloadMeta, isTickerUpdate) {
         if (!isLaunching && !isRunning) {
             if (globalDownloadChip) globalDownloadChip.style.display = 'none';
             if (progressContainer) progressContainer.style.display = 'none';
@@ -463,6 +474,9 @@
             return;
         }
         const val = Math.min(Math.max(Number(rawPercent) || 0, 0), 100);
+        if (!isTickerUpdate) {
+            lastBackendProgress = Math.max(lastBackendProgress, val);
+        }
         if (isGameWindowReady && val < 100) {
             return;
         }

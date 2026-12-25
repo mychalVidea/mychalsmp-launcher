@@ -43,7 +43,7 @@
     /* Všechny karty, panely, seznamy, hero sekce, modály */
     --radius-window: var(--squircle-window);
     /* Celé okno launcheru v plovoucím režimu */
-    --radius-sm: 7px;
+    --radius-sm: 8px;
     /* Drobné vnitřní ikony / boxíky */
     --radius-md: var(--radius-control);
     --radius-lg: var(--radius-card);
@@ -59,6 +59,17 @@
         color 150ms ease,
         opacity 150ms ease,
         transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Optical compensation for CSS corner-shape: squircle (superellipse n=2 pulls ~1.35x tighter than circular arcs) */
+@supports (corner-shape: squircle) {
+    :root {
+        --squircle-control: 14px;
+        --squircle-card: 22px;
+        --squircle-window: 24px;
+        --radius-sm: 10px;
+        --seg-inner-r: 12px;
+    }
 }
 
 /* ---- SVG ICONS & MICRO-INTERACTIONS (Matching mychalsmp-web-main) ---- */
@@ -188,12 +199,65 @@ button:hover .ui-icon-svg:not(.ui-icon-spin) {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+    corner-shape: squircle;
     -webkit-user-select: none !important;
     -moz-user-select: none !important;
     -ms-user-select: none !important;
     user-select: none !important;
     -webkit-user-drag: none !important;
     user-drag: none !important;
+}
+
+/* Keep true circles (status dots, switch knobs, radio inputs, slider thumbs) & pill tracks circular */
+.status-dot,
+.update-dot,
+.hero-stat-dot,
+.v-status-dot,
+.os-status-dot,
+.hot-restart-dot,
+.pedestal-shadow-soft,
+.pedestal-glass-disc,
+.pedestal-glass-glow,
+.pedestal-contact-shadow,
+.server-offline-cross-badge,
+.server-preview-cross-badge,
+.server-arch-status-anchor,
+.update-success-halo,
+.update-success-emblem,
+.update-countdown-pulse,
+.boot-splash-ambient-glow,
+.boot-hologram-ring,
+.boot-hologram-ring-inner,
+.apple-update-halo-stage,
+.apple-progress-overlay.uninstalling .apple-progress-stop,
+input[type="radio"],
+input[type="radio"]:checked::after,
+input[type="range"].slider::-webkit-slider-thumb,
+input[type="range"].slider::-webkit-slider-runnable-track,
+.ram-slider-track,
+.smp-switch,
+.smp-switch::after,
+.dlc-toggle-slider,
+.dlc-toggle-slider::before,
+.perf-toggle-card input[type="checkbox"],
+.perf-toggle-card input[type="checkbox"]::after,
+.progress-track,
+.progress-bar,
+.download-chip-track,
+.download-chip-fill,
+.update-progress-track,
+.update-progress-fill,
+.update-countdown-track,
+.update-countdown-fill,
+.boot-progress-bar,
+.boot-progress-fill,
+.dlc-progress-track,
+.dlc-progress-bar,
+.smp-boot-progress-track,
+.smp-boot-progress-fill,
+.profile-seed-progress-track,
+.profile-seed-progress-fill {
+    corner-shape: round;
 }
 
 /* Zákaz modrého obdélníkového highlightu pro veškeré prvky */
@@ -811,6 +875,7 @@ body.is-maximized {
     font-size: 13px;
     padding: 7px 16px;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     border: none;
     cursor: pointer;
     display: inline-flex;
@@ -867,6 +932,7 @@ body.is-maximized {
     height: 33px;
     padding: 0;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     font-size: 14px;
     display: inline-flex;
     align-items: center;
@@ -890,6 +956,7 @@ body.is-maximized {
     height: 33px;
     padding: 0;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     font-size: 14px;
     display: inline-flex;
     align-items: center;
@@ -917,6 +984,7 @@ body.is-maximized {
     font-weight: 700;
     letter-spacing: 0.5px;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24), 0 4px 12px rgba(10, 103, 229, 0.24);
     display: inline-flex;
@@ -1012,7 +1080,8 @@ body.is-maximized {
     position: relative;
     background: radial-gradient(circle at 85% 35%, #151b2e 0%, #0c0e17 100%);
     border: 1px solid var(--surface-border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     padding: 12px 28px;
     display: flex;
     align-items: center;
@@ -1031,6 +1100,7 @@ body.is-maximized {
     overflow: hidden;
     pointer-events: none;
     border-radius: inherit;
+    corner-shape: squircle;
 }
 
 .stage-keyart-layer,
@@ -1965,6 +2035,7 @@ body.is-maximized {
     align-items: center;
     justify-content: center;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: var(--surface2, #18181c);
     border: 1px solid var(--surface-border);
     color: #94a3b8;
@@ -1988,6 +2059,7 @@ body.is-maximized {
     font-weight: 700 !important;
     letter-spacing: 0.3px !important;
     border-radius: var(--radius-control) !important;
+    corner-shape: squircle;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -2023,6 +2095,7 @@ body.is-maximized {
     align-items: center;
     gap: 6px;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: var(--surface2, #18181c);
     border: 1px solid var(--surface-border);
     color: #94a3b8;
@@ -2879,7 +2952,8 @@ body.is-maximized {
     margin: 12px 0 16px 0;
     background: var(--surface, #121215);
     border: 1px solid var(--surface-border);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     padding: 14px 18px;
     animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     box-shadow: var(--shadow-sm);
@@ -3528,7 +3602,8 @@ body.is-maximized {
     width: 100%;
     background: var(--surface);
     border: 1px solid var(--surface-border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 8px 12px 8px 32px;
     color: #fff;
     font-family: var(--font-body);
@@ -3556,7 +3631,8 @@ body.is-maximized {
     font-size: 11px;
     letter-spacing: 0.5px;
     padding: 7px 14px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -3688,7 +3764,8 @@ body.is-maximized {
     font-weight: 500;
     color: #94a3b8;
     padding: 4px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     transition: color 140ms ease, background-color 140ms ease;
 }
 
@@ -3727,7 +3804,8 @@ body.is-maximized {
     font-size: 11.5px;
     font-weight: 600;
     padding: 4px 9px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     cursor: pointer;
     transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
@@ -3751,7 +3829,8 @@ body.is-maximized {
     padding: 10px 14px;
     background: var(--surface, #121215);
     border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
     flex-shrink: 0;
 }
@@ -3996,7 +4075,8 @@ select optgroup,
 .mod-avatar {
     width: 48px;
     height: 48px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     object-fit: cover;
     background: #0a0a0c;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
@@ -4007,7 +4087,8 @@ select optgroup,
     position: relative;
     width: 48px;
     height: 48px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     overflow: hidden;
     flex-shrink: 0;
     background: #0a0a0c;
@@ -4021,6 +4102,7 @@ select optgroup,
     width: 100%;
     height: 100%;
     border-radius: inherit;
+    corner-shape: squircle;
     box-shadow: none;
     display: block;
 }
@@ -4030,6 +4112,7 @@ select optgroup,
     position: absolute;
     inset: 0;
     border-radius: inherit;
+    corner-shape: squircle;
     background: rgba(10, 14, 26, 0.78);
     display: none;
     align-items: center;
@@ -4216,7 +4299,8 @@ select optgroup,
     padding: 8px 18px;
     font-size: 13px;
     font-weight: 700;
-    border-radius: 6px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
 }
 
 .btn-catalog-delete-mod {
@@ -4225,7 +4309,8 @@ select optgroup,
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: rgba(239, 68, 68, 0.08);
     border: 1px solid rgba(239, 68, 68, 0.2);
     color: #ef4444;
@@ -5844,7 +5929,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .settings-os-details {
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid var(--surface-border, rgba(255, 255, 255, 0.07));
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 12px 16px;
     transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
@@ -5980,7 +6066,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .settings-advanced-details {
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid var(--surface-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 14px 18px;
     margin-top: 4px;
     transition: border-color 0.2s ease;
@@ -7256,7 +7343,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     border-left: 4px solid #21de00;
     color: #fff;
     padding: 12px 18px;
-    border-radius: 8px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     font-size: 13px;
     box-shadow: var(--shadow-md), 0 10px 30px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
@@ -7397,7 +7485,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     padding: 10px 14px;
     background: rgba(245, 21, 21, 0.1);
     border: 1px solid rgba(245, 21, 21, 0.35);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     animation: fadeIn 0.2s ease-out;
 }
 
@@ -7434,7 +7523,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     font-size: 11px;
     font-weight: 700;
     padding: 6px 12px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.15s ease;
@@ -7455,7 +7545,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .warden-warning-notice {
     background: rgba(245, 21, 21, 0.08);
     border: 1px solid rgba(245, 21, 21, 0.25);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 12px 14px;
     margin-bottom: 14px;
     font-size: 12px;
@@ -9711,7 +9802,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .crash-diag-card {
     background: rgba(245, 21, 21, 0.08);
     border: 1px solid rgba(245, 21, 21, 0.28);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 14px;
     margin-bottom: 14px;
 }
@@ -9759,6 +9851,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     background: var(--surface, #121215);
     border: 1px solid var(--surface-border);
     border-radius: var(--radius-card);
+    corner-shape: squircle;
     width: 100%;
     box-shadow: var(--shadow-lg), 0 24px 60px rgba(0, 0, 0, 0.85);
     display: flex;
@@ -9803,6 +9896,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     cursor: pointer;
     padding: 4px 8px;
     border-radius: var(--radius-control);
+    corner-shape: squircle;
     transition: all 0.15s ease;
 }
 
@@ -9843,7 +9937,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 
 /* ── Apple & Linear Craftsmanship: Auto-Update Success Screen ──────────────── */
 .update-modal-card {
-    border-radius: 18px !important;
+    border-radius: var(--radius-card) !important;
+    corner-shape: squircle;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), 0 24px 64px rgba(0, 0, 0, 0.85) !important;
 }
 
@@ -10607,7 +10702,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .dlc-pack-card {
     background: var(--surface, #121215);
     border: 1px solid var(--surface-border);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     padding: 18px 20px;
     margin-top: 18px;
     transition: border-color 0.2s, background 0.2s;
@@ -10635,7 +10731,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .dlc-icon {
     font-size: 24px;
     padding: 10px;
-    border-radius: 12px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: rgba(10, 103, 229, 0.12);
     border: 1px solid rgba(10, 103, 229, 0.25);
     display: flex;
@@ -10960,7 +11057,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .installed-mod-row {
     background: var(--surface);
     border: 1px solid var(--surface-border);
-    border-radius: 6px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 5px 10px;
     min-height: 44px;
     display: flex;
@@ -10992,7 +11090,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     width: 30px;
     height: 30px;
     flex-shrink: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     overflow: hidden;
     background: rgba(15, 23, 42, 0.8);
     display: flex;
@@ -11006,7 +11105,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     height: 30px;
     object-fit: cover;
     image-rendering: -webkit-optimize-contrast;
-    border-radius: 5px;
+    border-radius: inherit;
+    corner-shape: squircle;
 }
 
 .mod-avatar-fallback {
@@ -11383,7 +11483,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .screenshot-card {
     background: var(--surface);
     border: 1px solid var(--surface-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     overflow: hidden;
     transition: var(--transition);
     display: flex;
@@ -11457,7 +11558,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     font-size: 11px;
     font-weight: 600;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     cursor: pointer;
     transition: var(--transition);
 }
@@ -11473,7 +11575,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     color: #94a3b8;
     font-size: 11px;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
+    corner-shape: squircle;
     cursor: pointer;
     transition: var(--transition);
 }
@@ -11500,7 +11603,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .loader-card {
     background: var(--surface2, #18181c);
     border: 1px solid var(--surface-border);
-    border-radius: 10px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 12px 10px;
     cursor: pointer;
     position: relative;
@@ -11586,7 +11690,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     background: var(--surface, #121215);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.35);
-    border-radius: var(--radius-control, 10px);
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 13px 16px;
     display: flex;
     align-items: center;
@@ -11605,7 +11710,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .profile-quick-opt-banner {
     background: rgba(33, 222, 0, 0.06);
     border: 1px solid rgba(33, 222, 0, 0.25);
-    border-radius: 10px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     padding: 12px 14px;
     display: flex;
     align-items: center;
@@ -11659,7 +11765,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .first-launch-card {
     background: var(--surface2, #18181c);
     border: 1px solid var(--surface-border);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     padding: 20px;
     display: flex;
     flex-direction: column;
@@ -12236,7 +12343,8 @@ body.app-in-tray-paused #skinCanvas3D {
 .smp-boot-skip-btn {
     margin-top: 18px;
     padding: 7px 14px;
-    border-radius: 8px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: #18181c;
     border: 1px solid rgba(255, 255, 255, 0.1);
     color: #cbd5e1;
@@ -12262,7 +12370,8 @@ body.app-in-tray-paused #skinCanvas3D {
     padding: 10px;
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 14px;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
 }
 
