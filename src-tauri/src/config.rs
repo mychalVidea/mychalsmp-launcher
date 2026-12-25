@@ -264,19 +264,26 @@ pub fn merge_and_normalize_config(saved: Option<Value>) -> Value {
                     if obj.get("comingSoon").and_then(|v| v.as_bool()) == Some(true) {
                         obj.remove("comingSoon");
                     }
+                    // Automatic migration: 26.4 -> 26.4.1 (Mojang hotfix replaces 26.4 completely)
+                    if pver == "26.4" {
+                        obj.insert("version".to_string(), json!("26.4.1"));
+                    }
                     if pid == "vanilla-26-4" {
-                        if obj.get("name").and_then(|v| v.as_str()) == Some("Minecraft 26.4") {
-                            obj.insert("name".to_string(), json!("Vanilla 26.4"));
+                        if matches!(
+                            obj.get("name").and_then(|v| v.as_str()),
+                            Some("Minecraft 26.4") | Some("Vanilla 26.4")
+                        ) {
+                            obj.insert("name".to_string(), json!("Vanilla 26.4.1"));
                         }
                         if obj
                             .get("description")
                             .and_then(|v| v.as_str())
-                            .map(|d| d.contains("Coming Soon"))
+                            .map(|d| d.contains("Coming Soon") || d.contains("Minecraft 26.4 "))
                             .unwrap_or(false)
                         {
                             obj.insert(
                                 "description".to_string(),
-                                json!("Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."),
+                                json!("Čistý nemodovaný Minecraft 26.4.1 přímo od Mojangu."),
                             );
                         }
                         obj.entry("badge".to_string())
@@ -529,6 +536,32 @@ mod tests {
         assert!(!is_coming_soon_profile(&json!({ "version": "26.4" })));
         assert!(is_coming_soon_profile(&json!({ "version": "26.3", "comingSoon": true })));
         assert!(!is_coming_soon_profile(&json!({ "version": "26.3" })));
+    }
+
+    #[test]
+    fn test_migrates_26_4_profiles_to_26_4_1() {
+        let saved = json!({
+            "profiles": [
+                {
+                    "id": "vanilla-26-4",
+                    "name": "Vanilla 26.4",
+                    "version": "26.4",
+                    "loader": "vanilla",
+                    "description": "Čistý nemodovaný Minecraft 26.4 přímo od Mojangu."
+                },
+                {
+                    "id": "custom-26-4",
+                    "name": "Moje 26.4",
+                    "version": "26.4",
+                    "loader": "fabric"
+                }
+            ]
+        });
+        let migrated = merge_and_normalize_config(Some(saved));
+        let profs = migrated["profiles"].as_array().unwrap();
+        assert_eq!(profs[0]["version"], json!("26.4.1"));
+        assert_eq!(profs[0]["name"], json!("Vanilla 26.4.1"));
+        assert_eq!(profs[1]["version"], json!("26.4.1"));
     }
 
     #[test]

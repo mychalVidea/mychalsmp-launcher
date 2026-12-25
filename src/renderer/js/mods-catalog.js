@@ -1964,7 +1964,7 @@
                 return;
             }
             const profileLoader = targetProfile.loader || 'vanilla';
-            const profileVersion = targetProfile.version || currentModFilter.version || '26.4';
+            const profileVersion = targetProfile.version || currentModFilter.version || '26.4.1';
 
             if (isComingSoonProfile(targetProfile) || isComingSoonVersion(profileVersion)) {
                 showToast('Tento profil je označen jako Coming Soon a není dostupný.', 'info');

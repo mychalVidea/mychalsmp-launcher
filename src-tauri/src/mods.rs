@@ -12,7 +12,26 @@ use zip::ZipArchive;
 
 pub const CORE_SELFNAMETAG_FILENAME: &str = "smpclient.jar";
 const BUNDLED_SELFNAMETAG_JAR: &[u8] = include_bytes!("../../assets/mods/smpclient.jar");
+const BUNDLED_SELFNAMETAG_26_1_2: &[u8] = include_bytes!("../../assets/mods/smpclient-26.1.2.jar");
+const BUNDLED_SELFNAMETAG_26_2: &[u8] = include_bytes!("../../assets/mods/smpclient-26.2.jar");
+const BUNDLED_SELFNAMETAG_26_3: &[u8] = include_bytes!("../../assets/mods/smpclient-26.3.jar");
+const BUNDLED_SELFNAMETAG_26_4_1: &[u8] = include_bytes!("../../assets/mods/smpclient-26.4.1.jar");
 const BUNDLED_VANILLA_BRAND_JAR: &[u8] = include_bytes!("../../assets/smpclient-brand.jar");
+
+pub fn resolve_core_mod_for_version(mc_version: &str) -> (&'static str, &'static [u8]) {
+    let v = mc_version.trim();
+    if v == "26.1" || v.starts_with("26.1.") {
+        ("mods/smpclient-26.1.2.jar", BUNDLED_SELFNAMETAG_26_1_2)
+    } else if v == "26.2" || v.starts_with("26.2.") {
+        ("mods/smpclient-26.2.jar", BUNDLED_SELFNAMETAG_26_2)
+    } else if v == "26.3" || v.starts_with("26.3.") {
+        ("mods/smpclient-26.3.jar", BUNDLED_SELFNAMETAG_26_3)
+    } else if v == "26.4" || v.starts_with("26.4.") {
+        ("mods/smpclient-26.4.1.jar", BUNDLED_SELFNAMETAG_26_4_1)
+    } else {
+        ("mods/smpclient.jar", BUNDLED_SELFNAMETAG_JAR)
+    }
+}
 
 fn resolve_bundled_asset_bytes_from_res(
     resource_dir: Option<&Path>,
@@ -154,13 +173,13 @@ pub fn cleanup_stale_transient_core_mods() {
     }
 }
 
-pub fn prepare_transient_core_mod_jar(resource_dir: Option<&Path>) -> Result<std::path::PathBuf, String> {
+pub fn prepare_transient_core_mod_jar(
+    resource_dir: Option<&Path>,
+    mc_version: &str,
+) -> Result<std::path::PathBuf, String> {
     cleanup_stale_transient_core_mods();
-    let jar_bytes = resolve_bundled_asset_bytes_from_res(
-        resource_dir,
-        "mods/smpclient.jar",
-        BUNDLED_SELFNAMETAG_JAR,
-    );
+    let (rel_subpath, embedded) = resolve_core_mod_for_version(mc_version);
+    let jar_bytes = resolve_bundled_asset_bytes_from_res(resource_dir, rel_subpath, embedded);
     let mut rnd = [0u8; 8];
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut rnd);
     let fname = format!("mychalsmp-core-{}-{}.jar", std::process::id(), hex::encode(rnd));
@@ -3552,10 +3571,16 @@ mod tests {
         assert!(!mods_dir.join("smpclient.jar.disabled").exists());
         assert!(!mods_dir.join(CORE_SELFNAMETAG_FILENAME).exists());
 
-        let transient = prepare_transient_core_mod_jar(None).unwrap();
+        let transient = prepare_transient_core_mod_jar(None, "26.3").unwrap();
         assert!(transient.exists());
-        assert_eq!(fs::read(&transient).unwrap(), BUNDLED_SELFNAMETAG_JAR);
+        assert_eq!(fs::read(&transient).unwrap(), BUNDLED_SELFNAMETAG_26_3);
         let _ = fs::remove_file(&transient);
+
+        assert_eq!(resolve_core_mod_for_version("26.1.2").0, "mods/smpclient-26.1.2.jar");
+        assert_eq!(resolve_core_mod_for_version("26.2").0, "mods/smpclient-26.2.jar");
+        assert_eq!(resolve_core_mod_for_version("26.3").0, "mods/smpclient-26.3.jar");
+        assert_eq!(resolve_core_mod_for_version("26.4").0, "mods/smpclient-26.4.1.jar");
+        assert_eq!(resolve_core_mod_for_version("26.4.1").0, "mods/smpclient-26.4.1.jar");
 
         let _ = fs::remove_dir_all(&tmp);
     }

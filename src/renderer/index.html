@@ -276,7 +276,11 @@
                             <div class="progress-info">
                                 <span class="progress-status" id="progressText">Příprava herních souborů...</span>
                                 <div class="progress-right-side">
-                                    <span class="progress-percent" id="progressPercent">0%</span>
+                                    <div class="progress-metrics" id="progressMetrics" tabindex="0" aria-describedby="progressEtaTooltip">
+                                        <span class="progress-percent" id="progressPercent">0%</span>
+                                        <span class="progress-size" id="progressSize" style="display: none;"></span>
+                                        <div class="progress-eta-tooltip" id="progressEtaTooltip" role="tooltip"></div>
+                                    </div>
                                     <button class="btn-cancel-progress" id="btnCancelDownload"
                                         title="Zrušit stahování / spuštění">
                                         <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
@@ -724,7 +728,7 @@
                                 <span class="mods-advanced-label">Verze:</span>
                                 <div class="mods-advanced-options" id="catalogVersionRadioGroup">
                                     <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="all"><span>Všechny</span></label>
-                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.4"><span>26.4</span></label>
+                                    <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.4.1"><span>26.4.1</span></label>
                                     <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.3" checked><span>26.3</span></label>
                                     <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.2"><span>26.2</span></label>
                                     <label class="mods-adv-opt"><input type="radio" name="filterVersion" value="26.1.2"><span>26.1.2</span></label>
@@ -1982,7 +1986,7 @@
                     <div class="form-group cp-name-group">
                         <label for="newProfileNameInput">Název profilu</label>
                         <input type="text" class="text-input cp-text-input" id="newProfileNameInput"
-                            placeholder="Např. Survival 26.4" autocomplete="off">
+                            placeholder="Např. Survival 26.4.1" autocomplete="off">
                     </div>
                     <div class="form-group cp-icon-group">
                         <label>Ikona</label>
@@ -2007,13 +2011,13 @@
                     <label>Verze Minecraftu</label>
                     <div class="cp-option-grid cp-version-grid" id="createVersionGrid" role="radiogroup"
                         aria-label="Verze Minecraftu">
-                        <button type="button" class="cp-choice-card cp-version-card active" data-version="26.4">
+                        <button type="button" class="cp-choice-card cp-version-card active" data-version="26.4.1">
                             <span class="cp-choice-check" aria-hidden="true">
                                 <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                     <polyline points="20 6 9 17 4 12"></polyline>
                                 </svg>
                             </span>
-                            <span class="cp-choice-title">26.4</span>
+                            <span class="cp-choice-title">26.4.1</span>
                             <span class="cp-choice-meta cp-choice-meta--recommended">Doporučeno</span>
                         </button>
                         <button type="button" class="cp-choice-card cp-version-card" data-version="26.3">
@@ -2224,7 +2228,7 @@
                         <div class="form-group">
                             <label>Verze Minecraftu</label>
                             <select class="text-input select-input" id="importVersionSelect">
-                                <option value="26.4">Minecraft 26.4</option>
+                                <option value="26.4.1">Minecraft 26.4.1</option>
                                 <option value="26.3">Minecraft 26.3</option>
                                 <option value="26.2">Minecraft 26.2</option>
                                 <option value="26.1.2">Minecraft 26.1.2</option>
@@ -2289,7 +2293,7 @@
                 <div class="form-group" style="margin-top: 14px;">
                     <label>Cílová verze Minecraftu</label>
                     <select class="text-input select-input" id="upgradeTargetVersionSelect">
-                        <option value="26.4">Minecraft 26.4</option>
+                        <option value="26.4.1">Minecraft 26.4.1</option>
                         <option value="26.3">Minecraft 26.3</option>
                         <option value="26.2">Minecraft 26.2</option>
                         <option value="26.1.2">Minecraft 26.1.2</option>

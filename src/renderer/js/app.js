@@ -150,6 +150,8 @@
     const progressContainer = document.getElementById('progressContainer');
     const progressBar = document.getElementById('progressBar');
     const progressPercent = document.getElementById('progressPercent');
+    const progressSize = document.getElementById('progressSize');
+    const progressEtaTooltip = document.getElementById('progressEtaTooltip');
     const progressText = document.getElementById('progressText');
     const globalDownloadChip = document.getElementById('globalDownloadChip');
     const globalDownloadText = document.getElementById('globalDownloadText');
@@ -311,10 +313,153 @@
         }
     }
 
-    function updateLaunchProgressUI(rawPercent, statusText) {
+    const downloadEtaState = {
+        totalBytes: 0,
+        lastBytes: 0,
+        lastTimeMs: 0,
+        speedBps: 0,
+        startedAtMs: 0,
+    };
+
+    function resetDownloadEtaState() {
+        downloadEtaState.totalBytes = 0;
+        downloadEtaState.lastBytes = 0;
+        downloadEtaState.lastTimeMs = 0;
+        downloadEtaState.speedBps = 0;
+        downloadEtaState.startedAtMs = 0;
+        if (progressSize) {
+            progressSize.textContent = '';
+            progressSize.style.display = 'none';
+        }
+        if (progressEtaTooltip) {
+            progressEtaTooltip.innerHTML = '';
+        }
+    }
+
+    function formatDownloadBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+        const KB = 1024;
+        const MB = KB * 1024;
+        const GB = MB * 1024;
+        if (bytes >= GB) {
+            return `${(bytes / GB).toFixed(2)} GB`;
+        }
+        if (bytes >= 100 * MB) {
+            return `${Math.round(bytes / MB)} MB`;
+        }
+        if (bytes >= MB) {
+            return `${(bytes / MB).toFixed(1)} MB`;
+        }
+        return `${Math.max(1, Math.round(bytes / KB))} KB`;
+    }
+
+    function formatDownloadSpeed(bps) {
+        if (!Number.isFinite(bps) || bps <= 0) return '';
+        const MB = 1024 * 1024;
+        const KB = 1024;
+        if (bps >= MB) return `${(bps / MB).toFixed(bps >= 10 * MB ? 1 : 2)} MB/s`;
+        return `${Math.max(1, Math.round(bps / KB))} KB/s`;
+    }
+
+    function formatEtaDuration(seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0) return 'Odhaduji...';
+        if (seconds < 1) return 'méně než 1 s';
+        const total = Math.ceil(seconds);
+        if (total < 60) return `~${total} s`;
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        if (mins < 60) return secs > 0 ? `~${mins} min ${secs} s` : `~${mins} min`;
+        const hours = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        return `~${hours} h ${remMins} min`;
+    }
+
+    function parseBytesFromStatusText(text) {
+        if (typeof text !== 'string') return null;
+        const m = text.match(/(\d+(?:[.,]\d+)?)\s*(KB|MB|GB)\s*\/\s*(\d+(?:[.,]\d+)?)\s*(KB|MB|GB)/i);
+        if (!m) return null;
+        const mult = (u) => {
+            const up = u.toUpperCase();
+            if (up === 'GB') return 1024 * 1024 * 1024;
+            if (up === 'MB') return 1024 * 1024;
+            return 1024;
+        };
+        const done = parseFloat(m[1].replace(',', '.')) * mult(m[2]);
+        const total = parseFloat(m[3].replace(',', '.')) * mult(m[4]);
+        if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return null;
+        return { downloadedBytes: done, totalBytes: total };
+    }
+
+    function updateDownloadMetricsUI(rawStatusText, downloadMeta) {
+        let done = Number(downloadMeta?.downloadedBytes ?? lastProgressData?.downloadedBytes ?? 0);
+        let total = Number(downloadMeta?.totalBytes ?? lastProgressData?.totalBytes ?? 0);
+        if (!(total > 0)) {
+            const parsed = parseBytesFromStatusText(rawStatusText);
+            if (parsed) {
+                done = parsed.downloadedBytes;
+                total = parsed.totalBytes;
+            }
+        }
+        if (!(total > 0)) {
+            if (progressSize) {
+                progressSize.textContent = '';
+                progressSize.style.display = 'none';
+            }
+            if (progressEtaTooltip) {
+                progressEtaTooltip.innerHTML = '';
+            }
+            return { sizeLabel: '', etaText: '', speedText: '' };
+        }
+
+        const clampedDone = Math.max(0, Math.min(done, total));
+        const now = Date.now();
+        if (downloadEtaState.totalBytes !== total || clampedDone < downloadEtaState.lastBytes) {
+            downloadEtaState.totalBytes = total;
+            downloadEtaState.lastBytes = clampedDone;
+            downloadEtaState.lastTimeMs = now;
+            downloadEtaState.startedAtMs = now;
+            downloadEtaState.speedBps = 0;
+        } else {
+            const dtSec = (now - downloadEtaState.lastTimeMs) / 1000;
+            const dBytes = clampedDone - downloadEtaState.lastBytes;
+            if (dtSec >= 0.25 && dBytes > 0) {
+                const instBps = dBytes / dtSec;
+                downloadEtaState.speedBps = downloadEtaState.speedBps > 0
+                    ? (downloadEtaState.speedBps * 0.65 + instBps * 0.35)
+                    : instBps;
+                downloadEtaState.lastBytes = clampedDone;
+                downloadEtaState.lastTimeMs = now;
+            }
+        }
+
+        const sizeLabel = `${formatDownloadBytes(clampedDone)} / ${formatDownloadBytes(total)}`;
+        const remainingBytes = Math.max(0, total - clampedDone);
+        const speedText = formatDownloadSpeed(downloadEtaState.speedBps);
+        let etaText = 'Odhaduji...';
+        if (remainingBytes <= 0) {
+            etaText = 'Dokončeno';
+        } else if (downloadEtaState.speedBps > 0) {
+            etaText = formatEtaDuration(remainingBytes / downloadEtaState.speedBps);
+        }
+
+        if (progressSize) {
+            progressSize.textContent = sizeLabel;
+            progressSize.style.display = 'inline';
+        }
+        if (progressEtaTooltip) {
+            progressEtaTooltip.innerHTML =
+                `<div class="progress-eta-row"><span class="progress-eta-label">Odhadovaný čas</span><span class="progress-eta-value">${etaText}</span></div>` +
+                (speedText ? `<div class="progress-eta-row"><span class="progress-eta-label">Rychlost</span><span class="progress-eta-value">${speedText}</span></div>` : '') +
+                `<div class="progress-eta-row"><span class="progress-eta-label">Staženo</span><span class="progress-eta-value">${sizeLabel}</span></div>`;
+        }
+        return { sizeLabel, etaText, speedText };
+    }
+
+    function updateLaunchProgressUI(rawPercent, statusText, downloadMeta) {
         if (!isLaunching && !isRunning) {
             if (globalDownloadChip) globalDownloadChip.style.display = 'none';
             if (progressContainer) progressContainer.style.display = 'none';
+            resetDownloadEtaState();
             return;
         }
         const val = Math.min(Math.max(Number(rawPercent) || 0, 0), 100);
@@ -326,6 +471,9 @@
         const percent = Math.min(maxCap, Math.round(maxRenderedProgress));
         const rawStatusText = isGameWindowReady ? 'Minecraft běží' : (statusText || (lastProgressData ? lastProgressData.text : 'Načítání hry...'));
         const friendlyStatus = getHumanFriendlyStatus(rawStatusText, percent);
+        const metrics = isGameWindowReady
+            ? { sizeLabel: '', etaText: '', speedText: '' }
+            : updateDownloadMetricsUI(rawStatusText, downloadMeta);
 
         if (progressContainer) {
             if (isRunning || isGameWindowReady || !isLaunching) {
@@ -354,8 +502,11 @@
                 globalDownloadBar.classList.toggle('is-running', isGameWindowReady || (isRunning && percent >= 98));
             }
             if (globalDownloadText) {
-                globalDownloadText.textContent = isGameWindowReady ? 'Minecraft běží' : `${friendlyStatus} (${percent}%)`;
-                globalDownloadText.title = rawStatusText;
+                const chipSize = metrics.sizeLabel ? ` · ${metrics.sizeLabel}` : '';
+                globalDownloadText.textContent = isGameWindowReady ? 'Minecraft běží' : `${friendlyStatus} (${percent}%${chipSize})`;
+                globalDownloadText.title = metrics.sizeLabel
+                    ? `${rawStatusText} • Odhadovaný čas: ${metrics.etaText}${metrics.speedText ? ` (${metrics.speedText})` : ''}`
+                    : rawStatusText;
             }
         }
 
@@ -455,11 +606,13 @@
         '26.2': 'assets/keyarts/26.2.jpg',
         '26.3': 'assets/keyarts/26.3.jpg',
         '26.4': 'assets/keyarts/26.4.jpg',
+        '26.4.1': 'assets/keyarts/26.4.jpg',
         'card-1.21.11': 'assets/keyarts/card-1.21.11.jpg',
         'card-26.1': 'assets/keyarts/card-26.1.jpg',
         'card-26.2': 'assets/keyarts/card-26.2.jpg',
         'card-26.3': 'assets/keyarts/card-26.3.jpg',
         'card-26.4': 'assets/keyarts/card-26.4.jpg',
+        'card-26.4.1': 'assets/keyarts/card-26.4.jpg',
         'default': 'assets/keyarts/default.jpg'
     };
     const BUNDLED_CARD_KEYARTS = {
@@ -468,6 +621,7 @@
         '26.2': 'assets/keyarts/card-26.2.jpg',
         '26.3': 'assets/keyarts/card-26.3.jpg',
         '26.4': 'assets/keyarts/card-26.4.jpg',
+        '26.4.1': 'assets/keyarts/card-26.4.jpg',
         'default': 'assets/keyarts/default.jpg'
     };
     let availableKeyartsMap = { ...BUNDLED_KEYARTS };

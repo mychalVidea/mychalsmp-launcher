@@ -162,10 +162,28 @@ async fn launch_game(
         return json!({ "success": false, "error": "Hra již běží." });
     }
 
-    let mc_ver = profile
+    let raw_mc_ver = profile
         .get("version")
         .and_then(|v| v.as_str())
         .unwrap_or("26.3");
+    // Ensure any stale 26.4 profile launches on 26.4.1 and persists migration
+    let mc_ver_owned = if raw_mc_ver.trim() == "26.4" {
+        let mut updated_cfg = cfg.clone();
+        if let Some(profiles) = updated_cfg.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+            for p in profiles.iter_mut() {
+                if p.get("id").and_then(|v| v.as_str()) == Some(resolved_pid.as_str())
+                    && p.get("version").and_then(|v| v.as_str()).map(str::trim) == Some("26.4")
+                {
+                    p["version"] = json!("26.4.1");
+                }
+            }
+        }
+        let _ = crate::config::save_config(&updated_cfg);
+        "26.4.1".to_string()
+    } else {
+        raw_mc_ver.to_string()
+    };
+    let mc_ver = mc_ver_owned.as_str();
     if crate::config::is_coming_soon_profile(&profile)
         || crate::config::is_coming_soon_version(mc_ver)
     {
@@ -179,7 +197,6 @@ async fn launch_game(
     let base_dir = crate::config::get_default_game_dir();
     let prof_dir = crate::config::resolve_profile_dir(&cfg, Some(&resolved_pid));
     let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
-    let mc_ver_owned = mc_ver.to_string();
 
     let app_clone = app.clone();
     let pid_clone = resolved_pid;
@@ -216,28 +233,43 @@ async fn launch_game(
                 (prewarmed.java_path, prewarmed.manifest)
             } else {
                 let app_prog = app_clone.clone();
+                crate::launcher::reset_download_progress_bytes();
                 let _ = app_clone.emit(
                     "launch-progress",
-                    json!({ "percent": 5, "text": "Hledání běhového prostředí Java..." }),
+                    json!({ "percent": 5, "text": "Hledání běhového prostředí Java...", "downloadedBytes": 0, "totalBytes": 0 }),
                 );
                 let java_path = match crate::launcher::ensure_java_for_version(
                     &cfg,
                     &base_dir,
                     &mc_ver_owned,
                     move |pct, text| {
-                        let _ = app_prog.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                        let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
+                        let _ = app_prog.emit(
+                            "launch-progress",
+                            json!({
+                                "percent": pct,
+                                "text": text,
+                                "downloadedBytes": done_b,
+                                "totalBytes": total_b
+                            }),
+                        );
                     },
                 )
                 .await
                 {
                     Ok(p) => p,
                     Err(e) => {
+                        let detail = format!("Nepodařilo se připravit Javu: {}", e);
                         let _ = app_clone.emit(
                             "launch-crash",
                             json!({
                                 "hasCrash": true,
                                 "title": "Chyba běhového prostředí Java",
-                                "message": format!("Nepodařilo se připravit Javu: {}", e)
+                                "message": detail,
+                                "description": "Automatické stažení nebo ověření potřebné verze Javy selhalo.",
+                                "recommendation": "Zkontroluj připojení k internetu (případně firewall/VPN) a zkus hru spustit znovu, nebo v Nastavení vyber vlastní cestu k Javě.",
+                                "stackExcerpt": detail,
+                                "exitCode": 1
                             }),
                         );
                         return;
@@ -286,16 +318,26 @@ async fn launch_game(
                 }
 
                 let app_lib = app_clone.clone();
+                crate::launcher::reset_download_progress_bytes();
                 let _ = app_clone.emit(
                     "launch-progress",
-                    json!({ "percent": 35, "text": "Ověřování knihoven..." }),
+                    json!({ "percent": 35, "text": "Ověřování knihoven...", "downloadedBytes": 0, "totalBytes": 0 }),
                 );
                 if let Err(e) = crate::launcher::ensure_libraries(
                     &base_dir,
                     &manifest.libraries,
                     target_os,
                     move |pct, text| {
-                        let _ = app_lib.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                        let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
+                        let _ = app_lib.emit(
+                            "launch-progress",
+                            json!({
+                                "percent": pct,
+                                "text": text,
+                                "downloadedBytes": done_b,
+                                "totalBytes": total_b
+                            }),
+                        );
                     },
                 )
                 .await
@@ -321,9 +363,10 @@ async fn launch_game(
                 }
 
                 let app_ast = app_clone.clone();
+                crate::launcher::reset_download_progress_bytes();
                 let _ = app_clone.emit(
                     "launch-progress",
-                    json!({ "percent": 50, "text": "Ověřování herních assetů..." }),
+                    json!({ "percent": 50, "text": "Ověřování herních assetů...", "downloadedBytes": 0, "totalBytes": 0 }),
                 );
                 if let Some(ref asset_ref) = manifest.asset_index {
                     if let Err(e) = crate::launcher::ensure_assets(
@@ -331,7 +374,16 @@ async fn launch_game(
                         asset_ref,
                         false,
                         move |pct, text| {
-                            let _ = app_ast.emit("launch-progress", json!({ "percent": pct, "text": text }));
+                            let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
+                            let _ = app_ast.emit(
+                                "launch-progress",
+                                json!({
+                                    "percent": pct,
+                                    "text": text,
+                                    "downloadedBytes": done_b,
+                                    "totalBytes": total_b
+                                }),
+                            );
                         },
                     )
                     .await

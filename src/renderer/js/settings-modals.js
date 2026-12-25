@@ -787,7 +787,7 @@
     const createLoaderGrid = document.getElementById('createLoaderGrid');
     const createProfileAdvancedDetails = document.getElementById('createProfileAdvancedDetails');
     let newProfileSelectedIcon = 'sword';
-    let selectedCreateVersion = '26.4';
+    let selectedCreateVersion = '26.4.1';
     let selectedCreateLoader = 'fabric';
 
     function setCreateProfileLoader(loader) {
@@ -807,7 +807,7 @@
     }
 
     function setCreateProfileVersion(version) {
-        selectedCreateVersion = version || '26.4';
+        selectedCreateVersion = version || '26.4.1';
         if (createVersionGrid) {
             createVersionGrid.querySelectorAll('.cp-version-card[data-version]').forEach(card => {
                 const isActive = card.dataset.version === selectedCreateVersion;
@@ -892,7 +892,7 @@
                 }
             }).catch(() => { });
         }
-        setCreateProfileVersion('26.4');
+        setCreateProfileVersion('26.4.1');
         setCreateProfileLoader('fabric');
         const newJvmInput = document.getElementById('newProfileJvmArgsInput');
         if (newJvmInput) newJvmInput.value = '';
@@ -959,7 +959,7 @@
                 return;
             }
 
-            const ver = selectedCreateVersion || '26.4';
+            const ver = selectedCreateVersion || '26.4.1';
             const isCs = isComingSoonVersion(ver);
             const ldr = isCs ? 'vanilla' : (selectedCreateLoader || 'fabric');
             const wantsOptimized = !isCs && ldr === 'fabric'
@@ -1261,8 +1261,8 @@
                     if (importPathLabel) importPathLabel.textContent = p.gameDir;
                     if (importProfileNameInput) importProfileNameInput.value = p.name;
                     if (importVersionSelect) {
-                        if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(p.version)) {
-                            importVersionSelect.value = p.version;
+                        if (['26.4.1', '26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(p.version)) {
+                            importVersionSelect.value = p.version === '26.4' ? '26.4.1' : p.version;
                         } else {
                             importVersionSelect.value = '26.3';
                         }
@@ -1330,8 +1330,8 @@
                 if (importPathLabel) importPathLabel.textContent = scan.originalDir;
                 if (importProfileNameInput) importProfileNameInput.value = scan.name;
                 if (importVersionSelect) {
-                    if (['26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(scan.detectedVersion)) {
-                        importVersionSelect.value = scan.detectedVersion;
+                    if (['26.4.1', '26.4', '26.3', '26.2', '26.1.2', '1.21.11'].includes(scan.detectedVersion)) {
+                        importVersionSelect.value = scan.detectedVersion === '26.4' ? '26.4.1' : scan.detectedVersion;
                     } else {
                         importVersionSelect.value = '26.3';
                     }
@@ -1452,7 +1452,7 @@
         if (!upgradePreviewContent) return;
         const willNotMove = Array.isArray(plan?.willNotMove) ? plan.willNotMove : [];
         const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
-        const targetVer = plan?.targetVersion || (upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4');
+        const targetVer = plan?.targetVersion || (upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4.1');
         const extraMoved = Array.isArray(plan?.extraMoved) ? plan.extraMoved : [];
 
         let html = '';
@@ -1528,7 +1528,7 @@
         const profile = (currentConfig.profiles || []).find(p => p.id === activeUpgradeSourceProfileId) || currentConfig.profiles[0];
         if (!profile) return;
 
-        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4.1';
         const opts = getUpgradeCheckOptions();
         const willMove = Array.isArray(plan?.willMove) ? plan.willMove : [];
         const modCount = willMove.filter(x => x.category === 'mod').length;
@@ -1569,7 +1569,7 @@
     async function refreshUpgradePreview() {
         if (!activeUpgradeSourceProfileId || !window.api || !window.api.previewProfileUpgrade) return;
         const seq = ++upgradePreviewSeq;
-        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+        const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4.1';
         activeUpgradePreviewPlan = null;
 
         if (upgradePreviewArea) upgradePreviewArea.style.display = 'flex';
@@ -1614,7 +1614,7 @@
         }
 
         if (upgradeTargetVersionSelect) {
-            upgradeTargetVersionSelect.value = '26.4';
+            upgradeTargetVersionSelect.value = '26.4.1';
         }
 
         refreshUpgradeTransferPreview(null);
@@ -1659,7 +1659,7 @@
                 return;
             }
 
-            const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4';
+            const targetVer = upgradeTargetVersionSelect ? upgradeTargetVersionSelect.value : '26.4.1';
             const opts = {
                 ...getUpgradeCheckOptions(),
                 previewPlan: activeUpgradePreviewPlan
@@ -1876,14 +1876,14 @@
 
         const upgradeBanner = document.getElementById('profileQuickUpgradeBanner');
         const v = String(profile.version || '').trim().toLowerCase();
-        const canUpgrade = v && !v.startsWith('26.4') && v !== 'latest';
+        const canUpgrade = v && !v.startsWith('26.4.1') && v !== 'latest';
         if (upgradeBanner) {
             if (canUpgrade) {
                 upgradeBanner.style.display = 'flex';
                 const bannerTitle = document.getElementById('profileUpgradeBannerTitle');
                 const bannerDesc = document.getElementById('profileUpgradeBannerDesc');
-                if (bannerTitle) bannerTitle.textContent = `Dostupný upgrade na 26.4 (z ${profile.version || 'starší'})`;
-                if (bannerDesc) bannerDesc.textContent = `Převede nastavení, sdílené světy, resource packy i shadery a rovnou ukáže kompatibilitu módů pro 26.4.`;
+                if (bannerTitle) bannerTitle.textContent = `Dostupný upgrade na 26.4.1 (z ${profile.version || 'starší'})`;
+                if (bannerDesc) bannerDesc.textContent = `Převede nastavení, sdílené světy, resource packy i shadery a rovnou ukáže kompatibilitu módů pro 26.4.1.`;
             } else {
                 upgradeBanner.style.display = 'none';
             }

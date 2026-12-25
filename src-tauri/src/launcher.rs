@@ -30,6 +30,7 @@ pub const DEFAULT_MIN_RAM_MB: u64 = 2048;
 pub const DEFAULT_MAX_RAM_MB: u64 = 4096;
 pub const MIN_CLIENT_JAR_SIZE: u64 = 1_000_000; // 1 MB minimum for a valid vanilla client jar
 pub const ADOPTIUM_API_BASE: &str = "https://api.adoptium.net/v3/binary/latest";
+pub const MOJANG_JAVA_RUNTIME_ALL_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 pub const MOJANG_MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 pub const FABRIC_META_BASE: &str = "https://meta.fabricmc.net/v2/versions/loader";
 pub const MOJANG_LIBRARIES_BASE: &str = "https://libraries.minecraft.net";
@@ -38,6 +39,24 @@ static IS_LAUNCHING: AtomicBool = AtomicBool::new(false);
 static IS_CANCELLED: AtomicBool = AtomicBool::new(false);
 static INTENTIONAL_TERMINATION: AtomicBool = AtomicBool::new(false);
 static AUDIO_DLC_CANCELLED: AtomicBool = AtomicBool::new(false);
+static DOWNLOAD_BYTES_DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DOWNLOAD_BYTES_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_download_progress_bytes(done: u64, total: u64) {
+    DOWNLOAD_BYTES_DONE.store(done, Ordering::Relaxed);
+    DOWNLOAD_BYTES_TOTAL.store(total, Ordering::Relaxed);
+}
+
+pub fn get_download_progress_bytes() -> (u64, u64) {
+    (
+        DOWNLOAD_BYTES_DONE.load(Ordering::Relaxed),
+        DOWNLOAD_BYTES_TOTAL.load(Ordering::Relaxed),
+    )
+}
+
+pub fn reset_download_progress_bytes() {
+    set_download_progress_bytes(0, 0);
+}
 
 const PREWARM_CACHE_TTL_SECS: u64 = 300;
 
@@ -1496,135 +1515,108 @@ pub fn get_available_javas() -> Vec<JavaCandidate> {
     result
 }
 
-pub async fn download_and_install_java<F>(
-    target_version: u32,
-    base_dir: &Path,
-    on_progress: F,
-) -> Result<PathBuf, LaunchError>
-where
-    F: Fn(u32, &str) + Send + Sync + 'static,
-{
-    let runtime_base = base_dir.join("runtime");
-    let java_dir = runtime_base.join(format!("java-{}", target_version));
-    fs::create_dir_all(&runtime_base)?;
+fn build_java_http_client() -> Result<reqwest::Client, LaunchError> {
+    Ok(reqwest::Client::builder()
+        .user_agent("mychalsmp-launcher")
+        .connect_timeout(Duration::from_secs(12))
+        .read_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()?)
+}
 
-    let is_win = cfg!(target_os = "windows");
-    let is_mac = cfg!(target_os = "macos");
-    let os_type = if is_win {
-        "windows"
+fn mojang_runtime_component(target_version: u32) -> Option<&'static str> {
+    match target_version {
+        25 => Some("java-runtime-epsilon"),
+        21 => Some("java-runtime-delta"),
+        17 => Some("java-runtime-gamma"),
+        8 => Some("jre-legacy"),
+        _ => None,
+    }
+}
+
+fn mojang_runtime_platform(is_win: bool, is_mac: bool, is_arm64: bool) -> &'static str {
+    if is_win {
+        if is_arm64 { "windows-arm64" } else { "windows-x64" }
     } else if is_mac {
-        "mac"
+        if is_arm64 { "mac-os-arm64" } else { "mac-os" }
     } else {
         "linux"
-    };
-
-    let arch = if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else {
-        "x64"
-    };
-
-    let api_url = format!(
-        "{}/{}/ga/{}/{}/jre/hotspot/normal/eclipse",
-        ADOPTIUM_API_BASE, target_version, os_type, arch
-    );
-
-    on_progress(5, &format!("Připojuji k Adoptium API pro Java {}...", target_version));
-
-    let client = reqwest::Client::builder()
-        .user_agent("mychalsmp-launcher")
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .build()?;
-
-    let res = client.get(&api_url).send().await?;
-    if !res.status().is_success() {
-        return Err(LaunchError::Custom(format!(
-            "Adoptium API download failed with status {}",
-            res.status()
-        )));
     }
+}
 
-    let total_bytes = res.content_length().unwrap_or(0);
-    let archive_path = runtime_base.join(if is_win {
-        format!("java{}.zip", target_version)
-    } else {
-        format!("java{}.tar.gz", target_version)
-    });
-
-    let mut stream = res.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut file = File::create(&archive_path)?;
-
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res?;
-        std::io::copy(&mut &chunk[..], &mut file)?;
-        downloaded += chunk.len() as u64;
-
-        if total_bytes > 0 {
-            let pct = 5 + ((downloaded as f64 / total_bytes as f64) * 85.0) as u32;
-            on_progress(
-                pct.min(90),
-                &format!(
-                    "Stahování Java {} ({} MB / {} MB)...",
-                    target_version,
-                    downloaded / 1024 / 1024,
-                    total_bytes / 1024 / 1024
-                ),
-            );
-        }
-    }
-    drop(file);
-
-    on_progress(92, &format!("Rozbalování běhového prostředí Java {}...", target_version));
-
-    let temp_extract = runtime_base.join(format!("extract_tmp_{}", target_version));
-    if temp_extract.exists() {
-        let _ = fs::remove_dir_all(&temp_extract);
-    }
-    fs::create_dir_all(&temp_extract)?;
-
-    if is_win {
-        let zip_file = File::open(&archive_path)?;
-        let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| {
-            LaunchError::Custom(format!("Failed to open downloaded Java zip archive: {}", e))
-        })?;
-        archive.extract(&temp_extract).map_err(|e| {
-            LaunchError::Custom(format!("Failed to extract Java zip archive: {}", e))
-        })?;
-    } else {
-        let tar_gz = File::open(&archive_path)?;
-        let tar = flate2::read::GzDecoder::new(tar_gz);
-        let mut archive = tar::Archive::new(tar);
-        archive.unpack(&temp_extract)?;
-    }
-
-    // Find the subdirectory that contains bin/java or bin/javaw.exe
-    let mut source_folder = temp_extract.clone();
-    if let Ok(entries) = fs::read_dir(&temp_extract) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() && (p.join("bin").join("java").exists() || p.join("bin").join("javaw.exe").exists() || p.join("bin").join("java.exe").exists()) {
-                source_folder = p;
-                break;
+fn select_github_temurin_asset_url(
+    release_json: &Value,
+    os_type: &str,
+    arch: &str,
+    is_win: bool,
+) -> Option<String> {
+    let ext = if is_win { ".zip" } else { ".tar.gz" };
+    let assets = release_json.get("assets")?.as_array()?;
+    let needle_arch_os = format!("{}_{}_hotspot", arch, os_type);
+    for asset in assets {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let lower = name.to_lowercase();
+        if lower.contains("-jre_")
+            && lower.contains(&needle_arch_os)
+            && lower.ends_with(ext)
+            && !lower.contains("debugimage")
+        {
+            if let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                return Some(url.to_string());
             }
         }
     }
+    None
+}
 
-    if java_dir.exists() {
-        let _ = fs::remove_dir_all(&java_dir);
+async fn resolve_github_temurin_jre_url(
+    client: &reqwest::Client,
+    target_version: u32,
+    os_type: &str,
+    arch: &str,
+    is_win: bool,
+) -> Result<String, LaunchError> {
+    let api_url = format!(
+        "https://api.github.com/repos/adoptium/temurin{}-binaries/releases/latest",
+        target_version
+    );
+    let res = client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    if !res.status().is_success() {
+        return Err(LaunchError::Custom(format!(
+            "GitHub Releases API returned HTTP {}",
+            res.status()
+        )));
     }
-    fs::create_dir_all(&java_dir)?;
+    let json_val: Value = res.json().await?;
+    select_github_temurin_asset_url(&json_val, os_type, arch, is_win).ok_or_else(|| {
+        LaunchError::Custom(format!(
+            "No Temurin JRE {} archive found for {}/{}",
+            target_version, os_type, arch
+        ))
+    })
+}
 
-    if let Ok(entries) = fs::read_dir(&source_folder) {
-        for entry in entries.flatten() {
-            let dest = java_dir.join(entry.file_name());
-            let _ = fs::rename(entry.path(), dest);
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path)?;
         }
     }
+    Ok(())
+}
 
-    let _ = fs::remove_dir_all(&temp_extract);
-    let _ = fs::remove_file(&archive_path);
-
+fn resolve_and_verify_java_binary(java_dir: &Path, target_version: u32, is_win: bool) -> Result<PathBuf, LaunchError> {
     let bin_name = if is_win { "javaw.exe" } else { "java" };
     let mut final_java = java_dir.join("bin").join(bin_name);
     if is_win && !final_java.exists() {
@@ -1641,15 +1633,552 @@ where
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(&final_java) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o755);
-            let _ = fs::set_permissions(&final_java, perms);
+        for rel in ["bin/java", "bin/javaw", "lib/jspawnhelper"] {
+            let p = java_dir.join(rel);
+            if p.exists() {
+                if let Ok(meta) = fs::metadata(&p) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&p, perms);
+                }
+            }
         }
     }
 
-    on_progress(100, &format!("Java {} úspěšně připravena!", target_version));
+    let major = get_java_major_version(&final_java);
+    if major == 0 || (target_version >= 25 && major < target_version) || (target_version < 25 && major != target_version) {
+        return Err(LaunchError::Custom(format!(
+            "Downloaded Java at {} reported incompatible version {} (expected {})",
+            final_java.display(),
+            major,
+            target_version
+        )));
+    }
+
     Ok(final_java)
+}
+
+async fn download_and_extract_java_archive<F>(
+    client: &reqwest::Client,
+    download_url: &str,
+    source_label: &str,
+    target_version: u32,
+    runtime_base: &Path,
+    java_dir: &Path,
+    is_win: bool,
+    on_progress: &F,
+) -> Result<PathBuf, LaunchError>
+where
+    F: Fn(u32, &str) + Send + Sync,
+{
+    let archive_path = runtime_base.join(if is_win {
+        format!("java{}.zip.part", target_version)
+    } else {
+        format!("java{}.tar.gz.part", target_version)
+    });
+    let temp_extract = runtime_base.join(format!("extract_tmp_{}", target_version));
+
+    let _ = fs::remove_file(&archive_path);
+    if temp_extract.exists() {
+        let _ = fs::remove_dir_all(&temp_extract);
+    }
+
+    let res = client.get(download_url).send().await?;
+    if !res.status().is_success() {
+        return Err(LaunchError::Custom(format!(
+            "{} returned HTTP {}",
+            source_label,
+            res.status()
+        )));
+    }
+
+    let total_bytes = res.content_length().unwrap_or(0);
+    let mut stream = res.bytes_stream();
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u32 = 0;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    let write_res: Result<(), LaunchError> = async {
+        let file = File::create(&archive_path)?;
+        let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = chunk_res?;
+            std::io::Write::write_all(&mut writer, &chunk)?;
+            downloaded += chunk.len() as u64;
+
+            let pct = if total_bytes > 0 {
+                (5 + ((downloaded as f64 / total_bytes as f64) * 85.0) as u32).min(90)
+            } else {
+                last_pct
+            };
+            if (total_bytes > 0 && pct != last_pct) || last_emit.elapsed() >= Duration::from_millis(150) {
+                last_pct = pct;
+                last_emit = Instant::now();
+                set_download_progress_bytes(downloaded, total_bytes);
+                if total_bytes > 0 {
+                    on_progress(
+                        pct,
+                        &format!(
+                            "Stahování Java {} ({} MB / {} MB)...",
+                            target_version,
+                            downloaded / 1024 / 1024,
+                            total_bytes / 1024 / 1024
+                        ),
+                    );
+                } else {
+                    on_progress(
+                        pct.max(10),
+                        &format!(
+                            "Stahování Java {} ({} MB)...",
+                            target_version,
+                            downloaded / 1024 / 1024
+                        ),
+                    );
+                }
+            }
+        }
+        std::io::Write::flush(&mut writer)?;
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&archive_path);
+        return Err(e);
+    }
+
+    on_progress(92, &format!("Rozbalování běhového prostředí Java {}...", target_version));
+
+    let extract_res: Result<PathBuf, LaunchError> = (|| {
+        fs::create_dir_all(&temp_extract)?;
+
+        if is_win {
+            let zip_file = File::open(&archive_path)?;
+            let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| {
+                LaunchError::Custom(format!("Failed to open downloaded Java zip archive: {}", e))
+            })?;
+            archive.extract(&temp_extract).map_err(|e| {
+                LaunchError::Custom(format!("Failed to extract Java zip archive: {}", e))
+            })?;
+        } else {
+            let tar_gz = File::open(&archive_path)?;
+            let tar = flate2::read::GzDecoder::new(tar_gz);
+            let mut archive = tar::Archive::new(tar);
+            archive.unpack(&temp_extract)?;
+        }
+
+        // Find the subdirectory that contains bin/java or bin/javaw.exe
+        let mut source_folder = temp_extract.clone();
+        if let Ok(entries) = fs::read_dir(&temp_extract) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir()
+                    && (p.join("bin").join("java").exists()
+                        || p.join("bin").join("javaw.exe").exists()
+                        || p.join("bin").join("java.exe").exists())
+                {
+                    source_folder = p;
+                    break;
+                }
+            }
+        }
+
+        if java_dir.exists() {
+            let _ = fs::remove_dir_all(java_dir);
+        }
+        fs::create_dir_all(java_dir)?;
+
+        for entry in fs::read_dir(&source_folder)? {
+            let entry = entry?;
+            let src_path = entry.path();
+            let dest = java_dir.join(entry.file_name());
+            if fs::rename(&src_path, &dest).is_err() {
+                if src_path.is_dir() {
+                    copy_dir_recursive(&src_path, &dest)?;
+                } else {
+                    fs::copy(&src_path, &dest)?;
+                }
+            }
+        }
+
+        resolve_and_verify_java_binary(java_dir, target_version, is_win)
+    })();
+
+    let _ = fs::remove_dir_all(&temp_extract);
+    let _ = fs::remove_file(&archive_path);
+    extract_res
+}
+
+fn sha1_file_matches(path: &Path, expected_hex: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha1::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    let digest = hasher.finalize();
+    let hex_str: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
+    hex_str.eq_ignore_ascii_case(expected_hex)
+}
+
+async fn download_mojang_java_runtime<F>(
+    client: &reqwest::Client,
+    target_version: u32,
+    java_dir: &Path,
+    is_win: bool,
+    is_mac: bool,
+    is_arm64: bool,
+    on_progress: &F,
+) -> Result<PathBuf, LaunchError>
+where
+    F: Fn(u32, &str) + Send + Sync,
+{
+    let component = mojang_runtime_component(target_version).ok_or_else(|| {
+        LaunchError::Custom(format!("No Mojang runtime component mapped for Java {}", target_version))
+    })?;
+    let platform = mojang_runtime_platform(is_win, is_mac, is_arm64);
+
+    on_progress(5, &format!("Stahuji metadata Java {} z Mojang CDN...", target_version));
+
+    let all_res = client.get(MOJANG_JAVA_RUNTIME_ALL_URL).send().await?;
+    if !all_res.status().is_success() {
+        return Err(LaunchError::Custom(format!(
+            "Mojang runtime index returned HTTP {}",
+            all_res.status()
+        )));
+    }
+    let all_json: Value = all_res.json().await?;
+    let manifest_url = all_json
+        .get(platform)
+        .and_then(|p| p.get(component))
+        .and_then(|arr| arr.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|entry| entry.get("manifest"))
+        .and_then(|m| m.get("url"))
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| {
+            LaunchError::Custom(format!(
+                "Mojang runtime {} not found for platform {}",
+                component, platform
+            ))
+        })?
+        .to_string();
+
+    let manifest_res = client.get(&manifest_url).send().await?;
+    if !manifest_res.status().is_success() {
+        return Err(LaunchError::Custom(format!(
+            "Mojang runtime manifest returned HTTP {}",
+            manifest_res.status()
+        )));
+    }
+    let manifest_json: Value = manifest_res.json().await?;
+    let files_map = manifest_json
+        .get("files")
+        .and_then(|f| f.as_object())
+        .ok_or_else(|| LaunchError::Custom("Mojang runtime manifest missing 'files' object".to_string()))?;
+
+    fs::create_dir_all(java_dir)?;
+
+    struct RuntimeFileTask {
+        rel_path: String,
+        url: String,
+        sha1: String,
+        size: u64,
+        executable: bool,
+    }
+
+    let mut file_tasks = Vec::new();
+    let mut links: Vec<(String, String)> = Vec::new();
+
+    for (rel_path, meta) in files_map {
+        let entry_type = meta.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let target_path = java_dir.join(rel_path);
+        match entry_type {
+            "directory" => {
+                fs::create_dir_all(&target_path)?;
+            }
+            "link" => {
+                if let Some(link_target) = meta.get("target").and_then(|v| v.as_str()) {
+                    links.push((rel_path.clone(), link_target.to_string()));
+                }
+            }
+            "file" => {
+                let raw = match meta.get("downloads").and_then(|d| d.get("raw")) {
+                    Some(r) => r,
+                    None => continue,
+                };
+                let url = match raw.get("url").and_then(|v| v.as_str()) {
+                    Some(u) => u.to_string(),
+                    None => continue,
+                };
+                let sha1 = raw.get("sha1").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let size = raw.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                let executable = meta.get("executable").and_then(|v| v.as_bool()).unwrap_or(false);
+                if let Some(parent) = target_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                file_tasks.push(RuntimeFileTask {
+                    rel_path: rel_path.clone(),
+                    url,
+                    sha1,
+                    size,
+                    executable,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let total_files = file_tasks.len().max(1);
+    let total_bytes: u64 = file_tasks.iter().map(|t| t.size).sum();
+    let done_files = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let done_bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+
+    let results: Vec<Result<(), LaunchError>> = futures_util::stream::iter(file_tasks.into_iter())
+        .map(|task| {
+            let client = client.clone();
+            let java_dir = java_dir.to_path_buf();
+            let done_files = Arc::clone(&done_files);
+            let done_bytes = Arc::clone(&done_bytes);
+            let last_emit = Arc::clone(&last_emit);
+            async move {
+                let dest = java_dir.join(&task.rel_path);
+                let valid = dest.exists() && !task.sha1.is_empty() && sha1_file_matches(&dest, &task.sha1);
+                if !valid {
+                    let mut last_err = None;
+                    for attempt in 0..3 {
+                        if attempt > 0 {
+                            tokio::time::sleep(Duration::from_millis(300 * attempt as u64)).await;
+                        }
+                        let resp_res = client.get(&task.url).send().await;
+                        match resp_res {
+                            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                                Ok(bytes) => {
+                                    let tmp_dest = dest.with_extension("part");
+                                    if let Err(e) = fs::write(&tmp_dest, &bytes) {
+                                        last_err = Some(e.to_string());
+                                        continue;
+                                    }
+                                    if !task.sha1.is_empty() && !sha1_file_matches(&tmp_dest, &task.sha1) {
+                                        let _ = fs::remove_file(&tmp_dest);
+                                        last_err = Some(format!("SHA-1 mismatch for {}", task.rel_path));
+                                        continue;
+                                    }
+                                    if dest.exists() {
+                                        let _ = fs::remove_file(&dest);
+                                    }
+                                    if let Err(e) = fs::rename(&tmp_dest, &dest) {
+                                        let _ = fs::copy(&tmp_dest, &dest);
+                                        let _ = fs::remove_file(&tmp_dest);
+                                        if !dest.exists() {
+                                            last_err = Some(e.to_string());
+                                            continue;
+                                        }
+                                    }
+                                    last_err = None;
+                                    break;
+                                }
+                                Err(e) => last_err = Some(e.to_string()),
+                            },
+                            Ok(resp) => last_err = Some(format!("HTTP {}", resp.status())),
+                            Err(e) => last_err = Some(e.to_string()),
+                        }
+                    }
+                    if let Some(err) = last_err {
+                        return Err(LaunchError::Custom(format!(
+                            "Failed to download {}: {}",
+                            task.rel_path, err
+                        )));
+                    }
+                }
+
+                #[cfg(unix)]
+                if task.executable {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = fs::metadata(&dest) {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o755);
+                        let _ = fs::set_permissions(&dest, perms);
+                    }
+                }
+
+                let cur_files = done_files.fetch_add(1, Ordering::Relaxed) + 1;
+                let cur_bytes = done_bytes.fetch_add(task.size, Ordering::Relaxed) + task.size;
+                let should_emit = cur_files == total_files
+                    || last_emit
+                        .lock()
+                        .map(|mut t| {
+                            if t.elapsed() >= Duration::from_millis(150) {
+                                *t = Instant::now();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                if should_emit {
+                    let pct = (8 + ((cur_files as f64 / total_files as f64) * 84.0) as u32).min(92);
+                    set_download_progress_bytes(cur_bytes, total_bytes);
+                    on_progress(
+                        pct,
+                        &format!(
+                            "Stahování Java {} ({}/{} souborů, {} MB / {} MB)...",
+                            target_version,
+                            cur_files,
+                            total_files,
+                            cur_bytes / 1024 / 1024,
+                            total_bytes / 1024 / 1024
+                        ),
+                    );
+                }
+                Ok(())
+            }
+        })
+        .buffer_unordered(16)
+        .collect()
+        .await;
+
+    for r in results {
+        r?;
+    }
+
+    #[cfg(unix)]
+    for (rel_path, target) in links {
+        let link_path = java_dir.join(rel_path);
+        if link_path.exists() || fs::symlink_metadata(&link_path).is_ok() {
+            let _ = fs::remove_file(&link_path);
+        }
+        if let Some(parent) = link_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = std::os::unix::fs::symlink(target, link_path);
+    }
+
+    #[cfg(not(unix))]
+    let _ = links;
+
+    resolve_and_verify_java_binary(java_dir, target_version, is_win)
+}
+
+pub async fn download_and_install_java<F>(
+    target_version: u32,
+    base_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, LaunchError>
+where
+    F: Fn(u32, &str) + Send + Sync + 'static,
+{
+    let runtime_base = base_dir.join("runtime");
+    let java_dir = runtime_base.join(format!("java-{}", target_version));
+    fs::create_dir_all(&runtime_base)?;
+
+    let is_win = cfg!(target_os = "windows");
+    let is_mac = cfg!(target_os = "macos");
+    let is_arm64 = cfg!(target_arch = "aarch64");
+    let os_type = if is_win {
+        "windows"
+    } else if is_mac {
+        "mac"
+    } else {
+        "linux"
+    };
+    let arch = if is_arm64 { "aarch64" } else { "x64" };
+
+    let client = build_java_http_client()?;
+    let mut errors: Vec<String> = Vec::new();
+
+    // 1. Primary: GitHub Releases (Eclipse Temurin JRE archive — fast CDN, no Cloudflare 403)
+    on_progress(3, &format!("Hledám rychlý zdroj pro Java {}...", target_version));
+    match resolve_github_temurin_jre_url(&client, target_version, os_type, arch, is_win).await {
+        Ok(gh_url) => {
+            on_progress(5, &format!("Stahuji Java {} (Eclipse Temurin)...", target_version));
+            match download_and_extract_java_archive(
+                &client,
+                &gh_url,
+                "GitHub Releases",
+                target_version,
+                &runtime_base,
+                &java_dir,
+                is_win,
+                &on_progress,
+            )
+            .await
+            {
+                Ok(final_java) => {
+                    on_progress(100, &format!("Java {} úspěšně připravena!", target_version));
+                    return Ok(final_java);
+                }
+                Err(e) => {
+                    errors.push(format!("GitHub Releases: {}", e));
+                }
+            }
+        }
+        Err(e) => {
+            errors.push(format!("GitHub Releases API: {}", e));
+        }
+    }
+
+    // 2. Fallback: Official Mojang Java Runtime (no rate limit, SHA-1 verified, 16x parallel)
+    on_progress(6, &format!("Přepínám na oficiální Mojang CDN pro Java {}...", target_version));
+    match download_mojang_java_runtime(
+        &client,
+        target_version,
+        &java_dir,
+        is_win,
+        is_mac,
+        is_arm64,
+        &on_progress,
+    )
+    .await
+    {
+        Ok(final_java) => {
+            on_progress(100, &format!("Java {} úspěšně připravena!", target_version));
+            return Ok(final_java);
+        }
+        Err(e) => {
+            errors.push(format!("Mojang CDN: {}", e));
+        }
+    }
+
+    // 3. Last resort fallback: Adoptium API
+    let adoptium_url = format!(
+        "{}/{}/ga/{}/{}/jre/hotspot/normal/eclipse",
+        ADOPTIUM_API_BASE, target_version, os_type, arch
+    );
+    on_progress(6, &format!("Zkouším záložní zdroj Adoptium pro Java {}...", target_version));
+    match download_and_extract_java_archive(
+        &client,
+        &adoptium_url,
+        "Adoptium API",
+        target_version,
+        &runtime_base,
+        &java_dir,
+        is_win,
+        &on_progress,
+    )
+    .await
+    {
+        Ok(final_java) => {
+            on_progress(100, &format!("Java {} úspěšně připravena!", target_version));
+            return Ok(final_java);
+        }
+        Err(e) => {
+            errors.push(format!("Adoptium API: {}", e));
+        }
+    }
+
+    Err(LaunchError::Custom(format!(
+        "Nepodařilo se stáhnout Java {} ze žádného zdroje ({})",
+        target_version,
+        errors.join(" | ")
+    )))
 }
 
 pub fn detect_java_path_exact(target_major: u32) -> Option<PathBuf> {
@@ -2499,6 +3028,39 @@ where
         .build()?;
 
     let total = libraries.len();
+    let total_lib_bytes: u64 = libraries
+        .iter()
+        .filter(|lib| {
+            evaluate_rules(lib.rules.as_deref(), target_os)
+                && library_matches_host_arch(&lib.name, target_os)
+        })
+        .map(|lib| {
+            let mut sum = 0u64;
+            if !is_classifiers_only(lib) {
+                if let Some(sz) = lib
+                    .downloads
+                    .as_ref()
+                    .and_then(|d| d.artifact.as_ref())
+                    .and_then(|a| a.size)
+                {
+                    sum += sz;
+                }
+            }
+            if let Some(ref d) = lib.downloads {
+                if let Some(ref classifiers) = d.classifiers {
+                    for (ckey, art) in classifiers {
+                        if classifier_matches_os(ckey, target_os) {
+                            sum += art.size.unwrap_or(0);
+                        }
+                    }
+                }
+            }
+            sum
+        })
+        .sum();
+    let mut done_lib_bytes: u64 = 0;
+    set_download_progress_bytes(0, total_lib_bytes);
+
     for (i, lib) in libraries.iter().enumerate() {
         if !evaluate_rules(lib.rules.as_deref(), target_os)
             || !library_matches_host_arch(&lib.name, target_os)
@@ -2548,6 +3110,13 @@ where
             }
 
             if valid && dest.exists() {
+                let art_size = lib
+                    .downloads
+                    .as_ref()
+                    .and_then(|d| d.artifact.as_ref())
+                    .and_then(|a| a.size)
+                    .unwrap_or_else(|| fs::metadata(&dest).map(|m| m.len()).unwrap_or(0));
+                done_lib_bytes = done_lib_bytes.saturating_add(art_size);
                 result.push(dest);
             } else if lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()).is_some()
                 || lib.downloads.is_none()
@@ -2588,6 +3157,10 @@ where
                             }
                         }
                         if native_valid && dest_native.exists() {
+                            let n_size = art
+                                .size
+                                .unwrap_or_else(|| fs::metadata(&dest_native).map(|m| m.len()).unwrap_or(0));
+                            done_lib_bytes = done_lib_bytes.saturating_add(n_size);
                             result.push(dest_native);
                         }
                     }
@@ -2597,9 +3170,11 @@ where
 
         if total > 0 && i % 5 == 0 {
             let pct = 20 + ((i as f64 / total as f64) * 28.0) as u32;
+            set_download_progress_bytes(done_lib_bytes.min(total_lib_bytes.max(done_lib_bytes)), total_lib_bytes);
             on_progress(pct, &format!("Ověřování knihoven ({} z {})...", i + 1, total));
         }
     }
+    set_download_progress_bytes(total_lib_bytes, total_lib_bytes);
 
     Ok(result)
 }
@@ -2914,7 +3489,19 @@ where
         .collect();
 
     let total = filtered_keys.len();
+    let total_asset_bytes: u64 = filtered_keys
+        .iter()
+        .filter_map(|key| objects.get(*key).and_then(|o| o.get("size")).and_then(|s| s.as_u64()))
+        .sum();
+    let mut done_asset_bytes: u64 = 0;
+    set_download_progress_bytes(0, total_asset_bytes);
+
     for (i, key) in filtered_keys.iter().enumerate() {
+        let obj_size = objects
+            .get(*key)
+            .and_then(|o| o.get("size"))
+            .and_then(|s| s.as_u64())
+            .unwrap_or(0);
         if let Some(hash) = objects.get(*key).and_then(|o| o.get("hash")).and_then(|h| h.as_str()) {
             if hash.len() >= 2 {
                 let sub = &hash[0..2];
@@ -2934,12 +3521,15 @@ where
                 }
             }
         }
+        done_asset_bytes = done_asset_bytes.saturating_add(obj_size);
 
         if total > 0 && i % 50 == 0 {
             let pct = 48 + ((i as f64 / total as f64) * 14.0) as u32;
+            set_download_progress_bytes(done_asset_bytes.min(total_asset_bytes.max(done_asset_bytes)), total_asset_bytes);
             on_progress(pct, "Stahování herních textur a assetů...");
         }
     }
+    set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
 
     Ok(())
 }
@@ -2973,8 +3563,13 @@ fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, ja
 
             jvm_args.push(trimmed.to_string());
         }
-    } else {
+    } else if java_major >= 21 {
         jvm_args.push("-XX:+UseZGC".to_string());
+        jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
+        jvm_args.push("-XX:+DisableExplicitGC".to_string());
+    } else {
+        // Java 8 / 17 / unknown version: G1GC is universally supported and avoids JVM init failure.
+        jvm_args.push("-XX:+UseG1GC".to_string());
         jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
         jvm_args.push("-XX:+DisableExplicitGC".to_string());
     }
@@ -2986,6 +3581,50 @@ fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, ja
         .any(|a| a == "-XX:+ZGenerational" || a == "-XX:-ZGenerational");
     if needs_legacy_zgen && uses_zgc && !has_zgen_flag {
         jvm_args.push("-XX:+ZGenerational".to_string());
+    }
+}
+
+fn append_java_version_safe_flags(jvm_args: &mut Vec<String>, java_major: u32, target_os: TargetOs) {
+    let uses_zgc = jvm_args.iter().any(|a| a == "-XX:+UseZGC");
+
+    if !jvm_args.iter().any(|a| a.starts_with("-Dfile.encoding=")) {
+        jvm_args.push("-Dfile.encoding=UTF-8".to_string());
+    }
+    if !jvm_args.iter().any(|a| a.starts_with("-XX:+PerfDisableSharedMem")) {
+        jvm_args.push("-XX:+PerfDisableSharedMem".to_string());
+    }
+    // Older non-generational ZGC (Java < 21) rejects -XX:+UseStringDeduplication.
+    if (java_major >= 21 || !uses_zgc)
+        && !jvm_args.iter().any(|a| a.starts_with("-XX:+UseStringDeduplication"))
+    {
+        jvm_args.push("-XX:+UseStringDeduplication".to_string());
+    }
+    if !jvm_args.iter().any(|a| a.starts_with("-XX:+UseNUMA")) {
+        jvm_args.push("-XX:+UseNUMA".to_string());
+    }
+    if !jvm_args.iter().any(|a| a.starts_with("-Djava.net.preferIPv4Stack=")) {
+        jvm_args.push("-Djava.net.preferIPv4Stack=true".to_string());
+    }
+    // Avoid libnetty_transport_native_epoll SIGSEGV crashes on Linux (Java NIO is rock-solid for single-connection client)
+    if target_os == TargetOs::Linux
+        && !jvm_args.iter().any(|a| a.starts_with("-Dio.netty.transport.noNative="))
+    {
+        jvm_args.push("-Dio.netty.transport.noNative=true".to_string());
+    }
+
+    // 3. Version-gated Module & Memory Access Arguments (prevents "Could not create the Java Virtual Machine")
+    if java_major >= 23 && !jvm_args.iter().any(|a| a == "--sun-misc-unsafe-memory-access=allow") {
+        jvm_args.push("--sun-misc-unsafe-memory-access=allow".to_string());
+    }
+    if java_major >= 17 && !jvm_args.iter().any(|a| a == "--enable-native-access=ALL-UNNAMED") {
+        jvm_args.push("--enable-native-access=ALL-UNNAMED".to_string());
+    }
+    if java_major >= 17 && !jvm_args.iter().any(|a| a.contains("jdk.internal.misc")) {
+        jvm_args.push("--add-exports".to_string());
+        jvm_args.push("java.base/jdk.internal.misc=ALL-UNNAMED".to_string());
+    }
+    if java_major >= 17 && !jvm_args.iter().any(|a| a.starts_with("-XX:StackShadowPages=")) {
+        jvm_args.push("-XX:StackShadowPages=32".to_string());
     }
 }
 
@@ -3050,43 +3689,7 @@ pub fn construct_launch_spec(
 
     let java_major = get_java_major_version(java_path);
     build_jvm_gc_and_tuning_args(&mut jvm_args, custom_jvm, java_major);
-
-    if !jvm_args.iter().any(|a| a.starts_with("-Dfile.encoding=")) {
-        jvm_args.push("-Dfile.encoding=UTF-8".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-XX:+PerfDisableSharedMem")) {
-        jvm_args.push("-XX:+PerfDisableSharedMem".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-XX:+UseStringDeduplication")) {
-        jvm_args.push("-XX:+UseStringDeduplication".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-XX:+UseNUMA")) {
-        jvm_args.push("-XX:+UseNUMA".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-Djava.net.preferIPv4Stack=")) {
-        jvm_args.push("-Djava.net.preferIPv4Stack=true".to_string());
-    }
-    // Avoid libnetty_transport_native_epoll SIGSEGV crashes on Linux (Java NIO is rock-solid for single-connection client)
-    if target_os == TargetOs::Linux
-        && !jvm_args.iter().any(|a| a.starts_with("-Dio.netty.transport.noNative="))
-    {
-        jvm_args.push("-Dio.netty.transport.noNative=true".to_string());
-    }
-
-    // 3. Modern Java 21/25 Module & Memory Access Arguments
-    if !jvm_args.iter().any(|a| a == "--sun-misc-unsafe-memory-access=allow") {
-        jvm_args.push("--sun-misc-unsafe-memory-access=allow".to_string());
-    }
-    if !jvm_args.iter().any(|a| a == "--enable-native-access=ALL-UNNAMED") {
-        jvm_args.push("--enable-native-access=ALL-UNNAMED".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.contains("jdk.internal.misc")) {
-        jvm_args.push("--add-exports".to_string());
-        jvm_args.push("java.base/jdk.internal.misc=ALL-UNNAMED".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-XX:StackShadowPages=")) {
-        jvm_args.push("-XX:StackShadowPages=32".to_string());
-    }
+    append_java_version_safe_flags(&mut jvm_args, java_major, target_os);
 
     // 4. Native Extract Directories & Shared Library Paths (strictly isolated per manifest.id)
     let natives_dir = base_dir.join("natives").join(&manifest.id);
@@ -4123,7 +4726,7 @@ pub async fn spawn_game_process<R: Runtime>(
     if loader_type.eq_ignore_ascii_case("fabric") || loader_type.eq_ignore_ascii_case("quilt") {
         let _ = crate::mods::ensure_core_smpclient_mods(None, &game_instance_dir, &loader_type);
         let res_dir = app.path().resource_dir().ok();
-        match crate::mods::prepare_transient_core_mod_jar(res_dir.as_deref()) {
+        match crate::mods::prepare_transient_core_mod_jar(res_dir.as_deref(), &mc_version) {
             Ok(core_jar_path) => {
                 let path_str = core_jar_path.to_string_lossy().to_string();
                 let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
@@ -5254,6 +5857,27 @@ mod tests {
         );
         assert!(java25.contains(&"-XX:+UseZGC".to_string()));
         assert!(!java25.contains(&"-XX:+ZGenerational".to_string()));
+
+        // Java 21 must NOT receive Java 23+ --sun-misc-unsafe-memory-access=allow
+        let mut java21_safe = vec!["-XX:+UseZGC".to_string()];
+        append_java_version_safe_flags(&mut java21_safe, 21, TargetOs::Windows);
+        assert!(!java21_safe.iter().any(|a| a.contains("sun-misc-unsafe-memory-access")));
+        assert!(java21_safe.contains(&"--enable-native-access=ALL-UNNAMED".to_string()));
+
+        // Java 25 receives --sun-misc-unsafe-memory-access=allow
+        let mut java25_safe = vec!["-XX:+UseZGC".to_string()];
+        append_java_version_safe_flags(&mut java25_safe, 25, TargetOs::Windows);
+        assert!(java25_safe.contains(&"--sun-misc-unsafe-memory-access=allow".to_string()));
+
+        // Java 8 / 17 default to G1GC and skip unsupported module flags
+        let mut java8_gc = Vec::new();
+        build_jvm_gc_and_tuning_args(&mut java8_gc, "", 8);
+        assert!(java8_gc.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(!java8_gc.contains(&"-XX:+UseZGC".to_string()));
+        append_java_version_safe_flags(&mut java8_gc, 8, TargetOs::Windows);
+        assert!(!java8_gc.iter().any(|a| a.contains("sun-misc-unsafe-memory-access")));
+        assert!(!java8_gc.iter().any(|a| a.contains("enable-native-access")));
+        assert!(!java8_gc.iter().any(|a| a.contains("jdk.internal.misc")));
     }
 
     #[test]
@@ -5331,6 +5955,58 @@ mod tests {
         assert!(!spec_override.jvm_args.contains(&"-Dio.netty.transport.noNative=true".to_string()));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_mojang_runtime_component_and_platform_mapping() {
+        assert_eq!(mojang_runtime_component(25), Some("java-runtime-epsilon"));
+        assert_eq!(mojang_runtime_component(21), Some("java-runtime-delta"));
+        assert_eq!(mojang_runtime_component(17), Some("java-runtime-gamma"));
+        assert_eq!(mojang_runtime_component(8), Some("jre-legacy"));
+        assert_eq!(mojang_runtime_component(11), None);
+
+        assert_eq!(mojang_runtime_platform(true, false, false), "windows-x64");
+        assert_eq!(mojang_runtime_platform(true, false, true), "windows-arm64");
+        assert_eq!(mojang_runtime_platform(false, false, false), "linux");
+        assert_eq!(mojang_runtime_platform(false, true, false), "mac-os");
+        assert_eq!(mojang_runtime_platform(false, true, true), "mac-os-arm64");
+    }
+
+    #[test]
+    fn test_select_github_temurin_asset_url_filters_jre_archives() {
+        let release = json!({
+            "assets": [
+                {
+                    "name": "OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+                    "browser_download_url": "https://example.invalid/jdk.tar.gz"
+                },
+                {
+                    "name": "OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz.sha256.txt",
+                    "browser_download_url": "https://example.invalid/jre.sha256.txt"
+                },
+                {
+                    "name": "OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+                    "browser_download_url": "https://example.invalid/jre-linux.tar.gz"
+                },
+                {
+                    "name": "OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip",
+                    "browser_download_url": "https://example.invalid/jre-win.zip"
+                }
+            ]
+        });
+
+        assert_eq!(
+            select_github_temurin_asset_url(&release, "linux", "x64", false).as_deref(),
+            Some("https://example.invalid/jre-linux.tar.gz")
+        );
+        assert_eq!(
+            select_github_temurin_asset_url(&release, "windows", "x64", true).as_deref(),
+            Some("https://example.invalid/jre-win.zip")
+        );
+        assert_eq!(
+            select_github_temurin_asset_url(&release, "mac", "aarch64", false),
+            None
+        );
     }
 }
 

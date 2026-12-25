@@ -513,7 +513,7 @@
             }
         }
 
-        updateHeroKeyart(activeProfile ? activeProfile.version : (currentConfig.version || '26.4'));
+        updateHeroKeyart(activeProfile ? activeProfile.version : (currentConfig.version || '26.4.1'));
 
         const totalSec = profiles.reduce((acc, p) => acc + (p.playtimeSeconds || 0), 0);
         const heroPlaytimeEl = document.getElementById('heroTotalPlaytimeVal');
@@ -654,7 +654,7 @@
             const playtimeStr = (p.playtimeSeconds && p.playtimeSeconds > 0) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
             const lastPlayedStr = p.lastPlayed ? formatLastPlayed(p.lastPlayed) : null;
             const pVerStr = String(p.version || '');
-            const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4');
+            const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4.1');
 
             const specBarHtml = isProfilesTab ? `
                 <div class="profile-spec-bar">
@@ -667,7 +667,7 @@
                     <span class="spec-divider"></span>
                     <span class="spec-item spec-playtime">${escapeHtml(playtimeStr)}</span>
                     ${lastPlayedStr ? `<span class="spec-divider"></span><span class="spec-item spec-last">${escapeHtml(lastPlayedStr)}</span>` : ''}
-                    ${canUpgrade ? `<span class="spec-divider"></span><span class="spec-item spec-upgrade-hint" data-upgrade-pid="${escapeHtml(p.id)}">Upgrade → 26.4</span>` : ''}`}
+                    ${canUpgrade ? `<span class="spec-divider"></span><span class="spec-item spec-upgrade-hint" data-upgrade-pid="${escapeHtml(p.id)}">Upgrade → 26.4.1</span>` : ''}`}
                 </div>
             ` : `
                 <div class="profile-spec-bar">
@@ -1225,7 +1225,8 @@
         const isAlreadyInstalled = targetProf && Array.isArray(installedVersions) && installedVersions.includes(targetProf.version);
         const initStatusText = isAlreadyInstalled ? 'Příprava herního jádra...' : 'Stahuji verzi a herní data...';
         maxRenderedProgress = 12;
-        lastProgressData = { percent: 12, text: initStatusText };
+        lastProgressData = { percent: 12, text: initStatusText, downloadedBytes: 0, totalBytes: 0 };
+        if (typeof resetDownloadEtaState === 'function') resetDownloadEtaState();
         const friendlyInit = getHumanFriendlyStatus(initStatusText, 12);
 
         startClientProgressTicker();
@@ -1808,7 +1809,10 @@
             return;
         }
         if (isGameWindowReady) return;
-        updateLaunchProgressUI(rawPercent, data.text);
+        updateLaunchProgressUI(rawPercent, data.text, {
+            downloadedBytes: data.downloadedBytes,
+            totalBytes: data.totalBytes
+        });
     });
 
     window.api.onLog((line) => {
@@ -1849,6 +1853,7 @@
         resumeLauncherBackgroundActivity();
         if (progressContainer) progressContainer.style.display = 'none';
         if (globalDownloadChip) globalDownloadChip.style.display = 'none';
+        if (typeof resetDownloadEtaState === 'function') resetDownloadEtaState();
 
         // Refresh profiles & servers to display updated playtime
         window.api.getConfig().then(cfg => {
@@ -2239,7 +2244,7 @@
             const hasActionableFix = !!(crashData.autoFix && !isAlreadyFixed);
 
             if (descElem) {
-                descElem.textContent = crashData.description || 'Neznámá chyba.';
+                descElem.textContent = crashData.description || crashData.message || 'Neznámá chyba.';
                 descElem.style.color = '#94a3b8';
             }
             if (logElem) {
