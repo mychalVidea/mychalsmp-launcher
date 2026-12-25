@@ -339,6 +339,7 @@ async fn execute_game_launch(
     let base_dir = crate::config::get_default_game_dir();
     let prof_dir = crate::config::resolve_profile_dir(&cfg, Some(&resolved_pid));
     let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
+    let _ = crate::profiles::ensure_shared_config_link(&base_dir, &prof_dir);
 
     let app_clone = app.clone();
     let pid_clone = resolved_pid;

@@ -209,7 +209,7 @@
         if (lower.includes('ruším') || lower.includes('zrušeno')) return 'Ruším stahování...';
         if (lower.includes('ukončuji') || lower.includes('ukončeno')) return 'Ukončuji Minecraft...';
         if (isGameWindowReady || lower.includes('minecraft běží') || lower.includes('hra běží') || percent >= 100) return 'Minecraft běží';
-        if (lower.includes('spouštím minecraft') || lower.includes('hra spuštěna') || percent >= 98) return 'Spouštíme Minecraft!';
+        if (lower.includes('spouštím minecraft') || lower.includes('hra spuštěna') || percent >= 98) return 'Spouštím Minecraft...';
 
         // Pokud text již obsahuje specifickou, smysluplnou herní zprávu z našeho launch enginu,
         // zachováme ji v plné kráse (např. "Zavádění 57 módů a doplňků...")
@@ -273,7 +273,7 @@
             return 'Vytváření herního okna...';
         }
 
-        return 'Spouštíme Minecraft!';
+        return 'Spouštím Minecraft...';
     }
 
     // ── Klientský plynulý mikro-posun během spouštění (eliminuje jakékoliv vizuální zamrznutí) ──
@@ -1063,7 +1063,7 @@
 
     function markOfflineStatus() {
         if (networkDot) networkDot.classList.add('offline');
-        if (networkText) networkText.textContent = `Offline mód (Lokální verze)`;
+        if (networkText) networkText.textContent = 'Offline režim';
     }
 
     let networkStatusInterval = null;
@@ -1389,7 +1389,7 @@
                 if (btnRamHighPreset) {
                     const highTarget = Math.min(16, maxRam);
                     btnRamHighPreset.setAttribute('data-ram', String(highTarget));
-                    btnRamHighPreset.textContent = highTarget < 16 ? `${highTarget} GB (Max)` : '16 GB';
+                    btnRamHighPreset.textContent = `${highTarget} GB`;
                     btnRamHighPreset.style.display = (highTarget > 4 && highTarget !== sysInfo?.recommendedRamGB) ? 'inline-flex' : 'none';
                 }
                 if (btnApplyRecommendedRam && sysInfo?.recommendedRamGB) {
@@ -1971,7 +1971,7 @@
                 extraClass = 'mark-start';
             } else if (isLast) {
                 extraClass = 'mark-end';
-                label = `${val} GB (Max)`;
+                label = `${val} GB`;
             } else if (isRec) {
                 extraClass = 'recommended';
             }
@@ -2124,7 +2124,7 @@
             : `https://minotar.net/avatar/${encodeURIComponent(resolvedName)}/24.png`;
 
         if (greetingAvatar) greetingAvatar.src = avatarUrl;
-        if (skinCaption) skinCaption.textContent = isLoggedIn ? `3D Náhled: ${resolvedName}` : '3D Náhled (Nepřihlášen)';
+        if (skinCaption) skinCaption.textContent = isLoggedIn ? `3D Náhled: ${resolvedName}` : '3D Náhled';
 
         const effectiveCape = getEffectiveCape();
 
@@ -2312,13 +2312,242 @@
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
-    function temporaryButtonText(btn, tempHtml, duration = 2000) {
+    function temporaryButtonText(btn, tempHtml, duration = 1800) {
         if (!btn) return;
-        const originalHtml = btn.innerHTML;
+        if (!btn._origButtonHtml) {
+            btn._origButtonHtml = btn.innerHTML;
+        }
+        if (btn._tempButtonTimer) {
+            clearTimeout(btn._tempButtonTimer);
+        }
         btn.innerHTML = tempHtml;
-        setTimeout(() => {
-            btn.innerHTML = originalHtml;
+        btn._tempButtonTimer = setTimeout(() => {
+            btn._tempButtonTimer = null;
+            if (btn._origButtonHtml !== undefined) {
+                btn.innerHTML = btn._origButtonHtml;
+                delete btn._origButtonHtml;
+            }
         }, duration);
+    }
+
+    // ── Universal Keyboard Navigation & Modal Ergonomics ───────────────────
+    function isOverlayVisible(el) {
+        if (!el) return false;
+        if (el.classList.contains('active')) return true;
+        return el.style.display === 'flex' || el.style.display === 'block';
+    }
+
+    function closeTopmostActiveModal() {
+        const modDetails = document.getElementById('modalModDetails');
+        if (modDetails && modDetails.classList.contains('active')) {
+            if (typeof closeModDetailsModal === 'function') closeModDetailsModal();
+            return true;
+        }
+
+        const profileSeed = document.getElementById('modalProfileSeed');
+        if (isOverlayVisible(profileSeed)) {
+            if (typeof closeProfileSeedModal === 'function') closeProfileSeedModal();
+            else profileSeed.style.display = 'none';
+            return true;
+        }
+
+        const crashModal = document.getElementById('modalCrashAnalyzer');
+        if (isOverlayVisible(crashModal)) {
+            if (typeof closeCrashModal === 'function') closeCrashModal();
+            else crashModal.style.display = 'none';
+            return true;
+        }
+
+        const updModal = document.getElementById('updateModal');
+        if (isOverlayVisible(updModal)) {
+            if (typeof closeUpdateModal === 'function') closeUpdateModal();
+            return true;
+        }
+
+        const addSrv = document.getElementById('modalAddServer');
+        if (isOverlayVisible(addSrv)) {
+            if (typeof closeAddServerModal === 'function') closeAddServerModal();
+            else addSrv.style.display = 'none';
+            return true;
+        }
+
+        const warden = document.getElementById('wardenModal');
+        if (isOverlayVisible(warden)) {
+            if (typeof closeWardenModal === 'function') closeWardenModal();
+            else warden.style.display = 'none';
+            return true;
+        }
+
+        const firstLaunch = document.getElementById('modalFirstLaunchOptimizer');
+        if (isOverlayVisible(firstLaunch)) {
+            const btnOpt = document.getElementById('btnConfirmChooseOptimized');
+            if (!btnOpt || !btnOpt.disabled) {
+                const btnClose = document.getElementById('btnCloseFirstLaunchModal');
+                if (btnClose) btnClose.click();
+                else firstLaunch.style.display = 'none';
+            }
+            return true;
+        }
+
+        const profSettings = document.getElementById('modalProfileSettings');
+        if (isOverlayVisible(profSettings)) {
+            if (typeof closeProfileSettingsModal === 'function') closeProfileSettingsModal();
+            else profSettings.style.display = 'none';
+            return true;
+        }
+
+        const upgResult = document.getElementById('modalUpgradeResult');
+        if (isOverlayVisible(upgResult)) {
+            if (typeof closeResultModal === 'function') closeResultModal();
+            else upgResult.style.display = 'none';
+            return true;
+        }
+
+        const upgProfile = document.getElementById('modalUpgradeProfile');
+        if (isOverlayVisible(upgProfile)) {
+            if (typeof closeUpgradeModal === 'function') closeUpgradeModal();
+            else upgProfile.style.display = 'none';
+            return true;
+        }
+
+        const impProfile = document.getElementById('modalImportProfile');
+        if (isOverlayVisible(impProfile)) {
+            if (typeof closeImportModal === 'function') closeImportModal();
+            else impProfile.style.display = 'none';
+            return true;
+        }
+
+        const createProfile = document.getElementById('modalCreateProfile');
+        if (isOverlayVisible(createProfile)) {
+            if (typeof closeCreateProfileModal === 'function') closeCreateProfileModal();
+            else createProfile.style.display = 'none';
+            return true;
+        }
+
+        const screenshotsModal = document.getElementById('modalScreenshotsGallery');
+        if (isOverlayVisible(screenshotsModal)) {
+            screenshotsModal.style.display = 'none';
+            return true;
+        }
+
+        return false;
+    }
+
+    function hasAnyActiveModal() {
+        const ids = [
+            'modalModDetails', 'modalProfileSeed', 'modalCrashAnalyzer', 'updateModal',
+            'modalAddServer', 'wardenModal', 'modalFirstLaunchOptimizer', 'modalProfileSettings',
+            'modalUpgradeResult', 'modalUpgradeProfile', 'modalImportProfile',
+            'modalCreateProfile', 'modalScreenshotsGallery'
+        ];
+        return ids.some(id => isOverlayVisible(document.getElementById(id)));
+    }
+
+    function bindUniversalModalBackdrops() {
+        const backdropPairs = [
+            ['modalProfileSeed', () => { if (typeof closeProfileSeedModal === 'function') closeProfileSeedModal(); }],
+            ['modalCrashAnalyzer', () => { if (typeof closeCrashModal === 'function') closeCrashModal(); }],
+            ['updateModal', () => { if (typeof closeUpdateModal === 'function') closeUpdateModal(); }],
+            ['wardenModal', () => { if (typeof closeWardenModal === 'function') closeWardenModal(); }],
+            ['modalFirstLaunchOptimizer', () => {
+                const btnOpt = document.getElementById('btnConfirmChooseOptimized');
+                if (!btnOpt || !btnOpt.disabled) {
+                    const btnClose = document.getElementById('btnCloseFirstLaunchModal');
+                    if (btnClose) btnClose.click();
+                }
+            }],
+            ['modalProfileSettings', () => { if (typeof closeProfileSettingsModal === 'function') closeProfileSettingsModal(); }],
+            ['modalUpgradeResult', () => { if (typeof closeResultModal === 'function') closeResultModal(); }],
+            ['modalUpgradeProfile', () => { if (typeof closeUpgradeModal === 'function') closeUpgradeModal(); }],
+            ['modalImportProfile', () => { if (typeof closeImportModal === 'function') closeImportModal(); }]
+        ];
+        backdropPairs.forEach(([id, closeFn]) => {
+            const el = document.getElementById(id);
+            if (!el || el.dataset.backdropBound === '1') return;
+            el.dataset.backdropBound = '1';
+            el.addEventListener('click', (e) => {
+                if (e.target === el) closeFn();
+            });
+        });
+    }
+
+    function setupUniversalKeyboardShortcuts() {
+        const TAB_ORDER = ['play', 'mods', 'character', 'profiles', 'servers', 'settings'];
+        const SEARCH_IDS = new Set(['modSearchInput', 'installedModsSearchInput', 'settingsSearchInput']);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.defaultPrevented) return;
+            if (document.body.classList.contains('is-launcher-updating')) return;
+
+            const activeEl = document.activeElement;
+            const isTyping = Boolean(
+                activeEl && (
+                    activeEl.tagName === 'INPUT' ||
+                    activeEl.tagName === 'TEXTAREA' ||
+                    activeEl.tagName === 'SELECT' ||
+                    activeEl.isContentEditable
+                )
+            );
+
+            // 1. Escape: close open dropdown, active modal, clear/blur search, or collapse server drawer
+            if (e.key === 'Escape') {
+                const openDropdown = document.querySelector('.custom-dropdown.open');
+                if (openDropdown) {
+                    openDropdown.classList.remove('open');
+                    e.preventDefault();
+                    return;
+                }
+                if (closeTopmostActiveModal()) {
+                    e.preventDefault();
+                    return;
+                }
+                if (activeEl && SEARCH_IDS.has(activeEl.id)) {
+                    if (activeEl.value) {
+                        activeEl.value = '';
+                        activeEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    activeEl.blur();
+                    e.preventDefault();
+                    return;
+                }
+                if (typeof resetServerHoverState === 'function') {
+                    resetServerHoverState();
+                }
+                return;
+            }
+
+            // 2. Quick search focus: `/` (outside inputs) or `Ctrl+K` / `Cmd+K`
+            const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K');
+            const isSlash = !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/';
+            if ((isCtrlK || isSlash) && !hasAnyActiveModal()) {
+                let targetSearch = null;
+                if (isTabPaneVisible('mods')) {
+                    const catalogView = document.getElementById('viewCatalogMods');
+                    const isCatalog = catalogView && catalogView.style.display !== 'none';
+                    targetSearch = document.getElementById(isCatalog ? 'modSearchInput' : 'installedModsSearchInput');
+                } else if (isTabPaneVisible('settings')) {
+                    targetSearch = document.getElementById('settingsSearchInput');
+                }
+                if (targetSearch) {
+                    e.preventDefault();
+                    targetSearch.focus();
+                    targetSearch.select();
+                }
+                return;
+            }
+
+            // 3. Quick tab switching: Ctrl+1..6 (ignored when typing or when modal is open)
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !isTyping && !hasAnyActiveModal()) {
+                const digit = Number(e.key);
+                if (Number.isInteger(digit) && digit >= 1 && digit <= TAB_ORDER.length) {
+                    const targetTab = TAB_ORDER[digit - 1];
+                    if (targetTab && typeof switchTab === 'function') {
+                        e.preventDefault();
+                        switchTab(targetTab);
+                    }
+                }
+            }
+        });
     }
 
     function escapeHtml(str) {
@@ -2339,6 +2568,8 @@
         window.__mychalsmpLauncherAppInit = true;
 
         setFpsMonitorEnabled(false);
+        bindUniversalModalBackdrops();
+        setupUniversalKeyboardShortcuts();
         updateNetworkStatus();
         startNetworkStatusPolling();
 

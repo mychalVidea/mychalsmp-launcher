@@ -135,7 +135,20 @@
       if (res && typeof res.error === 'string' && res.error) {
         throw new Error(res.error);
       }
-      return (res && Array.isArray(res.hits)) ? res.hits : res;
+      if (res && Array.isArray(res.hits)) {
+        const hitsArr = res.hits;
+        Object.defineProperty(hitsArr, '_meta', {
+          value: {
+            rawCount: typeof res.raw_hits_count === 'number' ? res.raw_hits_count : hitsArr.length,
+            totalHits: typeof res.total_hits === 'number' ? res.total_hits : hitsArr.length,
+            hasMore: typeof res.has_more === 'boolean' ? res.has_more : null
+          },
+          enumerable: false,
+          configurable: true
+        });
+        return hitsArr;
+      }
+      return res;
     },
     getModrinthProjectDetail: (idOrSlug) => invoke('get_modrinth_project_detail', { idOrSlug }),
     downloadModOrPack: (options) => invoke('download_mod_or_pack', { options }),

@@ -96,9 +96,9 @@
 
         select.innerHTML = profiles.map(p => {
             const isSelected = p.id === selectedModsProfileId;
-            const loader = p.loader && p.loader !== 'vanilla' ? ` [${p.loader.toUpperCase()}]` : ' [VANILLA]';
+            const loader = p.loader && p.loader !== 'vanilla' ? ` · ${p.loader.charAt(0).toUpperCase() + p.loader.slice(1)}` : ' · Vanilla';
             const name = p.name || p.id;
-            return `<option value="${escapeHtml(p.id)}" ${isSelected ? 'selected' : ''}>${escapeHtml(name)} (${p.version}${loader})</option>`;
+            return `<option value="${escapeHtml(p.id)}" ${isSelected ? 'selected' : ''}>${escapeHtml(name)} · ${p.version}${loader}</option>`;
         }).join('');
 
         select.onchange = (e) => {
@@ -204,11 +204,14 @@
             }
             try {
                 await navigator.clipboard.writeText(profileSeedExportInput.value);
-                showToast('Kód zkopírován', 'success');
-                temporaryButtonText(btnCopyProfileSeed, '<span>Zkopírováno</span>', 1500);
+                temporaryButtonText(
+                    btnCopyProfileSeed,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> <span>Zkopírováno</span>',
+                    1800
+                );
             } catch (err) {
                 profileSeedExportInput.select();
-                showToast('Kód vybrán ke zkopírování.', 'info');
+                temporaryButtonText(btnCopyProfileSeed, '<span>Vybráno</span>', 1500);
             }
         });
     }
@@ -258,6 +261,15 @@
             if (btnApplyOpt && btnApplyOpt.disabled) {
                 const label = data.itemTitle ? `${data.itemTitle} (${pct}%)` : `${pct}%`;
                 btnApplyOpt.innerHTML = `<span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> ${escapeHtml(label)}</span>`;
+            }
+        });
+    }
+
+    if (profileSeedImportInput && btnApplyProfileSeed) {
+        profileSeedImportInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !btnApplyProfileSeed.disabled) {
+                e.preventDefault();
+                btnApplyProfileSeed.click();
             }
         });
     }
@@ -917,7 +929,7 @@
                             <svg class="ui-icon-svg ui-icon-svg--xl" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
                         </div>
                         <div class="empty-mods-title">Zatím nejsou nainstalovány žádné modpacky</div>
-                        <p class="empty-mods-desc">V katalogu Modrinth přejdi na záložku Modpacky a klikni na Instalovat.</p>
+                        <p class="empty-mods-desc">Vyber modpack v katalogu Přidat nové.</p>
                         <div class="empty-mods-actions">
                             <button type="button" class="mc-btn mc-btn-primary" id="btnEmptyGoCatalogModpacks">
                                 <span>Přejít do katalogu Modpacků</span>
@@ -1337,7 +1349,11 @@
             const received = Array.isArray(mods)
                 ? mods
                 : (mods && Array.isArray(mods.hits) ? mods.hits : []);
-            if (received.length < catalogLimit) {
+            const meta = (mods && mods._meta) ? mods._meta : null;
+            const rawCount = (meta && typeof meta.rawCount === 'number') ? meta.rawCount : received.length;
+            if (meta && typeof meta.hasMore === 'boolean') {
+                hasMoreCatalogMods = meta.hasMore;
+            } else if (rawCount < catalogLimit) {
                 hasMoreCatalogMods = false;
             }
 
@@ -1346,7 +1362,7 @@
                 infiniteSkeletonsEl = null;
             }
 
-            catalogOffset += received.length;
+            catalogOffset += rawCount > 0 ? rawCount : catalogLimit;
 
             if (reset) {
                 lastLoadedCatalogMods = received;
@@ -1366,6 +1382,21 @@
                     newlyAdded.push(item);
                 }
                 appendModCards(newlyAdded);
+            }
+            updateCatalogFooterState();
+
+            // If filtering removed all items on this page or viewport still isn't filled, auto-advance cleanly (max 3 hops)
+            if (hasMoreCatalogMods && received.length === 0 && rawCount > 0) {
+                if (reqSeq === catalogRequestSeq) {
+                    isCatalogLoading = false;
+                    catalogEmptyPageHops = (catalogEmptyPageHops || 0) + 1;
+                    if (catalogEmptyPageHops <= 3) {
+                        loadModrinthMods(false);
+                        return;
+                    }
+                }
+            } else {
+                catalogEmptyPageHops = 0;
             }
         } catch (e) {
             if (reset && reqSeq === catalogRequestSeq) {
@@ -1975,7 +2006,7 @@
             const profileVersion = targetProfile.version || currentModFilter.version || '26.4.1';
 
             if (isComingSoonProfile(targetProfile) || isComingSoonVersion(profileVersion)) {
-                showToast('Tento profil je označen jako Coming Soon a není dostupný.', 'info');
+                showToast('Tento profil zatím není dostupný.', 'info');
                 return;
             }
 
@@ -2146,6 +2177,87 @@
         });
     }
 
+    let catalogEmptyPageHops = 0;
+    let catalogVirtualObserver = null;
+    const catalogLoadedModMap = new Map();
+
+    function ensureCatalogVirtualObserver() {
+        if (catalogVirtualObserver || !modsCardsList || typeof IntersectionObserver !== 'function') {
+            return catalogVirtualObserver;
+        }
+        catalogVirtualObserver = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                const row = entry.target;
+                if (!row || !row.isConnected) continue;
+                const modId = row.getAttribute('data-mod-row-id');
+                if (!modId) continue;
+
+                if (entry.isIntersecting) {
+                    if (row.classList.contains('is-virtual-unloaded')) {
+                        const modObj = catalogLoadedModMap.get(modId);
+                        if (modObj) {
+                            const ctx = resolveCatalogRenderContext(lastLoadedCatalogMods);
+                            const built = buildSingleModCardHtml(modObj, ctx);
+                            const tmp = document.createElement('div');
+                            tmp.innerHTML = built.html.trim();
+                            const fresh = tmp.firstElementChild;
+                            if (fresh) {
+                                row.innerHTML = fresh.innerHTML;
+                            }
+                        }
+                        row.style.height = '';
+                        row.classList.remove('is-virtual-unloaded');
+                    }
+                } else {
+                    // Unload far-offscreen rows only once list grows beyond 36 items to free images & DOM memory
+                    if (lastLoadedCatalogMods.length <= 36) continue;
+                    if (row.classList.contains('is-virtual-unloaded')) continue;
+                    if (row.querySelector('.btn-downloading, .ios-uninstalling')) continue;
+                    const h = row.offsetHeight;
+                    if (h > 0) {
+                        row.style.height = `${h}px`;
+                        row.classList.add('is-virtual-unloaded');
+                        row.innerHTML = '';
+                    }
+                }
+            }
+        }, {
+            root: modsCardsList,
+            rootMargin: '850px 0px',
+            threshold: 0
+        });
+        return catalogVirtualObserver;
+    }
+
+    function observeCatalogRow(row, modObj) {
+        if (!row) return;
+        const modId = modObj && (modObj.id || modObj.project_id || modObj.slug);
+        if (modId) catalogLoadedModMap.set(modId, modObj);
+        const obs = ensureCatalogVirtualObserver();
+        if (obs) obs.observe(row);
+    }
+
+    function updateCatalogFooterState() {
+        if (!modsCardsList) return;
+        let footer = modsCardsList.querySelector('.mods-catalog-footer');
+        if (lastLoadedCatalogMods.length === 0) {
+            if (footer) footer.remove();
+            return;
+        }
+        if (!footer) {
+            footer = document.createElement('div');
+            footer.className = 'mods-catalog-footer';
+            modsCardsList.appendChild(footer);
+        } else {
+            modsCardsList.appendChild(footer);
+        }
+        if (hasMoreCatalogMods) {
+            footer.innerHTML = `<span class="mods-catalog-footer-meta">Načteno ${lastLoadedCatalogMods.length} položek · scrolluj pro další</span>`;
+        } else {
+            footer.innerHTML = `<span class="mods-catalog-footer-meta">Zobrazeno všech ${lastLoadedCatalogMods.length} kompatibilních položek</span>`;
+        }
+    }
+
     function appendModCards(newMods) {
         if (!modsCardsList || !Array.isArray(newMods) || newMods.length === 0) {
             updateUpdateAllCatalogButton();
@@ -2162,14 +2274,23 @@
 
         const placeholder = modsCardsList.querySelector('.mods-loading');
         if (placeholder) placeholder.remove();
+        const existingFooter = modsCardsList.querySelector('.mods-catalog-footer');
+        if (existingFooter) existingFooter.remove();
 
         const tempContainer = document.createElement('div');
         tempContainer.innerHTML = displayNew.map(m => buildSingleModCardHtml(m, ctx).html).join('');
         const frag = document.createDocumentFragment();
+        const addedRows = [];
+        let idx = 0;
         while (tempContainer.firstElementChild) {
-            frag.appendChild(tempContainer.firstElementChild);
+            const el = tempContainer.firstElementChild;
+            addedRows.push([el, displayNew[idx++]]);
+            frag.appendChild(el);
         }
         modsCardsList.appendChild(frag);
+        for (const [el, modObj] of addedRows) {
+            observeCatalogRow(el, modObj);
+        }
         updateUpdateAllCatalogButton();
     }
 
@@ -2177,6 +2298,10 @@
         if (!modsCardsList) return;
         ensureCatalogDelegatedEvents();
         clearModHoverTimers();
+        if (catalogVirtualObserver) {
+            catalogVirtualObserver.disconnect();
+        }
+        catalogLoadedModMap.clear();
 
         const ctx = resolveCatalogRenderContext(mods);
         if (!ctx.rawList || ctx.rawList.length === 0) {
@@ -2195,6 +2320,8 @@
         }
 
         modsCardsList.innerHTML = displayMods.map(m => buildSingleModCardHtml(m, ctx).html).join('');
+        const rows = modsCardsList.querySelectorAll('.mod-card-row[data-mod-row-id]');
+        rows.forEach((row, i) => observeCatalogRow(row, displayMods[i]));
         updateUpdateAllCatalogButton();
     }
 
@@ -3012,9 +3139,7 @@
 
     document.addEventListener('keydown', (e) => {
         if (!modalModDetailsEl || !modalModDetailsEl.classList.contains('active')) return;
-        if (e.key === 'Escape') {
-            closeModDetailsModal();
-        } else if (e.key === 'ArrowLeft' && activeGalleryItems.length > 1) {
+        if (e.key === 'ArrowLeft' && activeGalleryItems.length > 1) {
             renderModDetailGallery(activeGalleryItems, activeGalleryIndex - 1);
         } else if (e.key === 'ArrowRight' && activeGalleryItems.length > 1) {
             renderModDetailGallery(activeGalleryItems, activeGalleryIndex + 1);

@@ -111,10 +111,12 @@ fn remove_symlink_or_junction(path: &Path) -> std::io::Result<()> {
 
 /// Safely removes a profile directory after detaching the shared `saves` link so global worlds are never touched.
 pub fn safe_remove_profile_dir(dir: &Path) {
-    let saves_entry = dir.join("saves");
-    if let Ok(meta) = fs::symlink_metadata(&saves_entry) {
-        if meta.file_type().is_symlink() {
-            let _ = remove_symlink_or_junction(&saves_entry);
+    for shared_sub in ["saves", "config"] {
+        let entry = dir.join(shared_sub);
+        if let Ok(meta) = fs::symlink_metadata(&entry) {
+            if meta.file_type().is_symlink() {
+                let _ = remove_symlink_or_junction(&entry);
+            }
         }
     }
     let _ = fs::remove_dir_all(dir);
@@ -258,7 +260,76 @@ pub fn ensure_shared_saves_link(base_dir: &Path, profile_dir: &Path) -> Result<(
         .map_err(|e| format!("Nelze propojit sdílenou složku saves: {}", e))
 }
 
-/// Ensures every configured and on-disk SMPClient profile uses the shared `<base_dir>/saves` folder.
+/// Recursively merges files from `src_dir` into `shared_dir`, preserving the newer file on conflict.
+fn merge_config_dir_into(src_dir: &Path, shared_dir: &Path) {
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return;
+    };
+    let _ = fs::create_dir_all(shared_dir);
+    for entry in entries.flatten() {
+        let src_path = entry.path();
+        let dest_path = shared_dir.join(entry.file_name());
+        if src_path.is_dir() {
+            merge_config_dir_into(&src_path, &dest_path);
+        } else if src_path.is_file() {
+            let should_copy = if !dest_path.exists() {
+                true
+            } else {
+                let src_mt = fs::metadata(&src_path).and_then(|m| m.modified()).ok();
+                let dst_mt = fs::metadata(&dest_path).and_then(|m| m.modified()).ok();
+                matches!((src_mt, dst_mt), (Some(s), Some(d)) if s > d)
+            };
+            if should_copy {
+                let _ = fs::copy(&src_path, &dest_path);
+            }
+        }
+    }
+}
+
+/// Ensures `profile_dir/config` points to the global shared `<base_dir>/shared/config` folder,
+/// safely migrating any existing profile-local mod configs first (newest file wins on conflict).
+pub fn ensure_shared_config_link(base_dir: &Path, profile_dir: &Path) -> Result<(), String> {
+    let shared_config = base_dir.join("shared").join("config");
+    fs::create_dir_all(&shared_config)
+        .map_err(|e| format!("Nelze vytvořit sdílenou složku config: {}", e))?;
+
+    if profile_dir == base_dir {
+        return Ok(());
+    }
+    if let (Ok(c1), Ok(c2)) = (fs::canonicalize(profile_dir), fs::canonicalize(base_dir)) {
+        if c1 == c2 {
+            return Ok(());
+        }
+    }
+
+    fs::create_dir_all(profile_dir).map_err(|e| format!("Nelze vytvořit složku profilu: {}", e))?;
+    let local_config = profile_dir.join("config");
+
+    if let Ok(meta) = fs::symlink_metadata(&local_config) {
+        if meta.file_type().is_symlink() {
+            if let (Ok(c_loc), Ok(c_shr)) =
+                (fs::canonicalize(&local_config), fs::canonicalize(&shared_config))
+            {
+                if c_loc == c_shr {
+                    return Ok(());
+                }
+            }
+            let _ = remove_symlink_or_junction(&local_config);
+        } else if meta.is_dir() {
+            merge_config_dir_into(&local_config, &shared_config);
+            fs::remove_dir_all(&local_config)
+                .map_err(|e| format!("Nelze nahradit lokální config odkazem: {}", e))?;
+        } else {
+            let _ = fs::remove_file(&local_config);
+        }
+    }
+
+    create_dir_link(&shared_config, &local_config)
+        .map_err(|e| format!("Nelze propojit sdílenou složku config: {}", e))
+}
+
+/// Ensures every configured and on-disk SMPClient profile shares `<base_dir>/saves`,
+/// `<base_dir>/shared/config`, `<base_dir>/shared/servers.dat`, and `<base_dir>/shared/options.txt`.
 pub fn sync_shared_saves_all_profiles() {
     let cfg = load_config();
     let base_dir = get_default_game_dir();
@@ -281,9 +352,11 @@ pub fn sync_shared_saves_all_profiles() {
             }
         }
     }
-    for d in dirs {
-        let _ = ensure_shared_saves_link(&base_dir, &d);
+    for d in &dirs {
+        let _ = ensure_shared_saves_link(&base_dir, d);
+        let _ = ensure_shared_config_link(&base_dir, d);
     }
+    crate::mods::sync_shared_servers_and_options_all_profiles(&dirs);
 }
 
 /// Copies all non-mod profile user data uniformly during import and upgrade.
@@ -2561,6 +2634,29 @@ mod tests {
         assert!(!p1.exists());
         assert!(shared.join("MyWorld").join("level.dat").exists(), "shared world must survive profile deletion");
         assert!(shared.join("UniqueWorld").join("level.dat").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_shared_config_merges_and_survives_profile_delete() {
+        let base = make_temp_dir("shared_config");
+        let shared_cfg = base.join("shared").join("config");
+        fs::create_dir_all(&shared_cfg).unwrap();
+        fs::write(shared_cfg.join("sodium-options.json"), b"{\"v\":1}").unwrap();
+
+        let p1 = base.join("instances").join("prof-26.3");
+        fs::create_dir_all(p1.join("config").join("voicechat")).unwrap();
+        fs::write(p1.join("config").join("voicechat").join("voicechat-client.properties"), b"volume=0.8").unwrap();
+
+        ensure_shared_config_link(&base, &p1).expect("config link should succeed");
+        assert!(shared_cfg.join("sodium-options.json").exists());
+        assert!(shared_cfg.join("voicechat").join("voicechat-client.properties").exists());
+        assert!(fs::symlink_metadata(p1.join("config")).unwrap().file_type().is_symlink());
+
+        safe_remove_profile_dir(&p1);
+        assert!(!p1.exists());
+        assert!(shared_cfg.join("sodium-options.json").exists(), "shared config must survive profile deletion");
+        assert!(shared_cfg.join("voicechat").join("voicechat-client.properties").exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

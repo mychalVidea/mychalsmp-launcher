@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.14">
+    <link rel="stylesheet" href="css/style.css?v=1.9.16">
 </head>
 
 <body>
@@ -200,26 +200,19 @@
                             <div class="stage-keyart-overlay"></div>
                             <div class="stage-bg-overlay"></div>
                             <div class="stage-caption">
-                                <h1 class="stage-title">Vítej zpět, <span id="heroPlayerNick">Nepřihlášen</span>!</h1>
+                                <h1 class="stage-title"><span id="heroPlayerNick">Nepřihlášen</span></h1>
                                 <div class="hero-live-stats" id="heroLiveStats">
                                     <div class="hero-stat-chip" id="heroStatActiveProfile" title="Aktivní profil">
-                                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <rect x="2" y="6" width="20" height="12" rx="4"></rect>
-                                            <line x1="6" y1="12" x2="10" y2="12"></line>
-                                            <line x1="8" y1="10" x2="8" y2="14"></line>
-                                            <line x1="15" y1="11" x2="15.01" y2="11"></line>
-                                            <line x1="18" y1="13" x2="18.01" y2="13"></line>
-                                        </svg>
-                                        <span class="hero-stat-label">Profil:</span>
+                                        <span class="hero-stat-dot" aria-hidden="true"></span>
                                         <span class="hero-stat-val" id="heroActiveProfileName">Minecraft 26.3</span>
                                     </div>
+                                    <span class="hero-stat-divider" aria-hidden="true"></span>
                                     <div class="hero-stat-chip" id="heroStatPlaytime" title="Odehraný čas">
                                         <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"
                                             style="color: #94a3b8;">
                                             <circle cx="12" cy="12" r="10"></circle>
                                             <polyline points="12 6 12 12 16 14"></polyline>
                                         </svg>
-                                        <span class="hero-stat-label">Odehráno:</span>
                                         <span class="hero-stat-val" id="heroTotalPlaytimeVal">Zatím nehráno</span>
                                     </div>
                                 </div>
@@ -297,9 +290,8 @@
                         </div>
 
                         <!-- Quick Launcher Tools / Shortcuts Toolbar -->
-                        <!-- Quick Launcher Tools / Shortcuts Toolbar -->
                         <div class="dash-quick-actions" id="dashQuickActions">
-                            <button class="mc-btn mc-btn-primary dash-action-chip" id="btnQuickMods"
+                            <button class="mc-btn mc-btn-secondary dash-action-chip" id="btnQuickMods"
                                 title="Správa verzí a módů">
                                 <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
                                     <path
@@ -326,7 +318,7 @@
                                     <polyline points="2 17 12 22 22 17"></polyline>
                                     <polyline points="2 12 12 17 22 12"></polyline>
                                 </svg>
-                                <span class="action-btn-label">Spravovat profily</span>
+                                <span class="action-btn-label">Profily</span>
                             </button>
                             <button class="mc-btn mc-btn-secondary dash-action-chip" id="btnImportProfileModalOpen"
                                 title="Importovat profil ze ZIP / složky">
@@ -335,7 +327,7 @@
                                     <polyline points="7 10 12 15 17 10"></polyline>
                                     <line x1="12" y1="15" x2="12" y2="1"></line>
                                 </svg>
-                                <span class="action-btn-label">Import profilu</span>
+                                <span class="action-btn-label">Import</span>
                             </button>
                         </div>
 
@@ -686,7 +678,7 @@
                                         <path d="M3 22v-6h6"></path>
                                         <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
                                     </svg>
-                                    AKTUALIZOVAT VŠECHNO (<span id="updateAllCount">0</span>)
+                                    Aktualizovat vše · <span id="updateAllCount">0</span>
                                 </span>
                             </button>
                         </div>
@@ -699,7 +691,7 @@
                                 </svg>
                             </span>
                             <input type="text" id="modSearchInput"
-                                placeholder="Hledat módy (Sodium, Iris, Lithium...)..." class="catalog-search-input">
+                                placeholder="Hledat módy, např. Sodium, Iris..." class="catalog-search-input">
                         </div>
                     </div>
 
@@ -794,7 +786,7 @@
                                     <polyline points="17 8 12 3 7 8" />
                                     <line x1="12" y1="3" x2="12" y2="15" />
                                 </svg>
-                                <span>Pusť soubor skinu (.png)</span>
+                                <span>Pusť soubor skinu</span>
                             </div>
                         </div>
                         <div class="skin-caption" id="skinCaption">3D Náhled</div>
@@ -840,9 +832,9 @@
                             <span class="variant-label">Model těla:</span>
                             <div class="variant-btns">
                                 <button type="button" class="btn-variant-toggle active" id="btnVariantClassic"
-                                    data-variant="classic">Classic (4px)</button>
+                                    data-variant="classic">Classic</button>
                                 <button type="button" class="btn-variant-toggle" id="btnVariantSlim"
-                                    data-variant="slim">Slim (3px)</button>
+                                    data-variant="slim">Slim</button>
                             </div>
                         </div>
 
@@ -873,7 +865,7 @@
                                         Microsoft účet
                                     </span>
                                 </div>
-                                <input type="text" id="inputNick" class="input-text" placeholder="Náhodný nick (3–12 znaků)"
+                                <input type="text" id="inputNick" class="input-text" placeholder="Zadej přezdívku"
                                     maxlength="16">
                             </div>
 
@@ -984,7 +976,7 @@
                             </div>
 
                             <div class="form-group">
-                                <label>Vlastní skin (.png)</label>
+                                <label>Vlastní skin</label>
                                 <div class="file-picker-row">
                                     <button class="mc-btn mc-btn-secondary" id="btnSelectSkinFile">
                                         <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
@@ -1013,7 +1005,7 @@
                                             <polyline points="17 8 12 3 7 8"></polyline>
                                             <line x1="12" y1="3" x2="12" y2="15"></line>
                                         </svg>
-                                        Nahrát plášť (.png)
+                                        Nahrát plášť
                                     </button>
                                     <button class="mc-btn mc-btn-secondary btn-icon-only" id="btnRemoveOfflineCape"
                                         title="Sundat plášť">
@@ -1041,7 +1033,7 @@
                 <div class="pane-header pane-header--with-actions servers-pane-header">
                     <div class="pane-header-title">
                         <h2>Servery</h2>
-                        <p>Vyber si server a klikni na Hrát.</p>
+                        <p>Rychlé připojení a stav serverů.</p>
                     </div>
                     <div class="pane-header-actions">
                         <button type="button" class="mc-btn mc-btn-secondary btn-compact servers-refresh-btn"
@@ -1087,7 +1079,7 @@
                             <span>Uloženo</span>
                         </span>
                         <button class="mc-btn mc-btn-secondary btn-compact" id="btnOpenGameDir" type="button"
-                            title="Otevřít složku hry (.minecraft)">
+                            title="Otevřít složku hry">
                             <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
                                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
                                 </path>
@@ -1173,7 +1165,7 @@
                                     </svg>
                                 </span>
                                 <span class="settings-nav-text">
-                                    <span class="settings-nav-title">Systém (OS)</span>
+                                    <span class="settings-nav-title">Systém</span>
                                     <span class="settings-nav-sub">Windows a Linux tweaky</span>
                                 </span>
                             </button>
@@ -1290,19 +1282,16 @@
                                     <label class="perf-toggle-card">
                                         <input type="checkbox" id="checkScreenshotClipboard" checked>
                                         <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Screenshot do schránky (Ctrl+V)</span>
-                                            <span class="perf-toggle-desc">Po stisku F2 ve hře se snímek automaticky
-                                                zkopíruje do schránky pro vložení na Discord.</span>
+                                            <span class="perf-toggle-title">Screenshot do schránky</span>
+                                            <span class="perf-toggle-desc">Po stisku F2 se snímek automaticky zkopíruje do schránky.</span>
                                         </div>
                                     </label>
 
                                     <label class="perf-toggle-card" for="checkCloseToTray">
                                         <input type="checkbox" id="checkCloseToTray" checked>
                                         <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Zůstat v oznamovací oblasti (Tray)</span>
-                                            <span class="perf-toggle-desc">Při kliknutí na křížek se launcher schová do
-                                                traye. Pokud je vypnuto a neběží hra, zavře se úplně (při běžící hře
-                                                zůstává v trayi kvůli měření času hraní).</span>
+                                            <span class="perf-toggle-title">Minimalizovat do oznamovací oblasti</span>
+                                            <span class="perf-toggle-desc">Po zavření okna zůstane launcher na pozadí a měří odehraný čas.</span>
                                         </div>
                                     </label>
 
@@ -1345,7 +1334,7 @@
                                                 id="btnApplyRecommendedRam" style="display: none;">
                                                 <span>Doporučeno: <strong id="ramRecommendedVal">8 GB</strong></span>
                                             </button>
-                                            <button type="button" class="btn-ram-preset" id="btnRamHighPreset" data-ram="16">16 GB (Max)</button>
+                                            <button type="button" class="btn-ram-preset" id="btnRamHighPreset" data-ram="16">16 GB</button>
                                         </div>
                                         <div class="ram-title-right">
                                             <span class="ram-detected-text" id="ramDetectedText">V počítači: <strong
@@ -1416,7 +1405,7 @@
 
                                     <div class="form-group" id="graphicsBackendGroup" style="margin-bottom: 0;">
                                         <div class="setting-section-header">
-                                            <label class="setting-section-label">Grafický režim (Render API)</label>
+                                            <label class="setting-section-label">Grafický režim</label>
                                             <span class="setting-section-hint" id="graphicsBackendHint">Minecraft
                                                 26.2+</span>
                                         </div>
@@ -1470,8 +1459,7 @@
 
                                 <!-- Java Runtime -->
                                 <div class="form-group">
-                                    <label for="javaPathInput" class="setting-section-label">Java Runtime (Verze
-                                        Javy)</label>
+                                    <label for="javaPathInput" class="setting-section-label">Java Runtime</label>
                                     <div class="input-with-button">
                                         <input type="text" id="javaPathInput" class="input-text"
                                             placeholder="Výchozí: Java 25...">
@@ -1482,26 +1470,26 @@
                                 </div>
 
                                 <!-- Argumenty Javy -->
-                                <div class="form-group" style="margin-top: 16px;">
-                                    <label for="jvmArgsInput" class="setting-section-label">Režim výkonu a argumenty Javy (JVM Flags)</label>
-                                    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px;">
-                                        <button type="button" id="btnPresetZgc" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; background: #141418; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); color: #fff; text-align: left; cursor: pointer;">
-                                            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700;">
+                                <div class="form-group settings-block-gap">
+                                    <label for="jvmArgsInput" class="setting-section-label">Režim výkonu a argumenty JVM</label>
+                                    <div class="jvm-preset-grid">
+                                        <button type="button" id="btnPresetZgc" class="jvm-preset-card">
+                                            <span class="jvm-preset-card-title">
                                                 <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                                                 </svg>
-                                                Max Stabilita (bez záseků)
+                                                Max stabilita
                                             </span>
-                                            <span style="font-size: 11px; color: #94a3b8;">Generational ZGC · nejlepší 1% lows</span>
+                                            <span class="jvm-preset-card-sub">Generational ZGC · nejlepší 1% lows</span>
                                         </button>
-                                        <button type="button" id="btnPresetMaxFps" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; background: #141418; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); color: #fff; text-align: left; cursor: pointer;">
-                                            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700;">
-                                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor" style="color: #21DE00;">
+                                        <button type="button" id="btnPresetMaxFps" class="jvm-preset-card">
+                                            <span class="jvm-preset-card-title">
+                                                <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="currentColor">
                                                     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                                                 </svg>
                                                 Max FPS
                                             </span>
-                                            <span style="font-size: 11px; color: #94a3b8;">ParallelGC bez bariér · nejvyšší špičkové FPS</span>
+                                            <span class="jvm-preset-card-sub">ParallelGC · maximální FPS</span>
                                         </button>
                                     </div>
                                     <input type="text" id="jvmArgsInput" class="input-text"
@@ -1512,12 +1500,11 @@
                                 </div>
 
                                 <!-- Vlastní proměnné prostředí -->
-                                <div class="form-group" style="margin-top: 16px; margin-bottom: 0;">
+                                <div class="form-group settings-block-gap settings-block-last">
                                     <label for="customEnvVarsInput" class="setting-section-label">Vlastní proměnné
                                         prostředí</label>
-                                    <textarea id="customEnvVarsInput" class="input-text" rows="3"
-                                        style="font-family: var(--font-mono); font-size: 11.5px; resize: vertical;"
-                                        placeholder="KEY=VALUE (jeden záznam na řádek)"></textarea>
+                                    <textarea id="customEnvVarsInput" class="input-text input-textarea-mono" rows="3"
+                                        placeholder="KEY=VALUE, jeden záznam na řádek"></textarea>
                                     <div class="env-suggestions-box" id="envVarSuggestionsBox">
                                         <div class="env-suggestions-head">
                                             <span class="env-suggestions-title">
@@ -1599,9 +1586,7 @@
                                                     <input type="checkbox" id="checkWinDedicatedGpu" checked>
                                                     <div class="perf-toggle-info">
                                                         <span class="perf-toggle-title">Vynucení dedikované GPU</span>
-                                                        <span class="perf-toggle-desc">Nastaví SHIM_MCCOMPAT
-                                                            (0xD4000000) pro preference výkonného GPU
-                                                            akcelerátoru.</span>
+                                                        <span class="perf-toggle-desc">Upřednostní výkonnou dedikovanou grafickou kartu pro proces hry.</span>
                                                         <span class="perf-toggle-reason" id="reasonWinDedicatedGpu"
                                                             style="display: none;"></span>
                                                     </div>
@@ -1645,7 +1630,7 @@
                                                 <label class="perf-toggle-card" id="cardGameMode">
                                                     <input type="checkbox" id="checkGameMode" checked>
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Herní režim (GameMode)</span>
+                                                        <span class="perf-toggle-title">Herní režim GameMode</span>
                                                         <span class="perf-toggle-desc">Spustí hru přes gamemoderun pro
                                                             výkonný CPU governor a I/O prioritu.</span>
                                                         <span class="perf-toggle-reason" id="reasonGameMode"
@@ -1656,8 +1641,7 @@
                                                 <label class="perf-toggle-card" id="cardDiscreteGpu">
                                                     <input type="checkbox" id="checkDiscreteGpu" checked>
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Dedikovaná GPU (PRIME
-                                                            Offload)</span>
+                                                        <span class="perf-toggle-title">Dedikovaná GPU přes PRIME</span>
                                                         <span class="perf-toggle-desc" id="descDiscreteGpu">Přepne
                                                             hybridní grafiku na diskrétní GPU místo integrovaného
                                                             čipu.</span>
@@ -1669,8 +1653,7 @@
                                                 <label class="perf-toggle-card" id="cardDisableVsync">
                                                     <input type="checkbox" id="checkDisableVsync">
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Nízká odezva (V-Sync
-                                                            ovladače)</span>
+                                                        <span class="perf-toggle-title">Vypnout V-Sync ovladače</span>
                                                         <span class="perf-toggle-desc">Potlačí V-Sync na úrovni OpenGL
                                                             ovladače pro nižší input lag.</span>
                                                         <span class="perf-toggle-reason" id="reasonDisableVsync"
@@ -1681,8 +1664,7 @@
                                                 <label class="perf-toggle-card" id="cardNativeWayland">
                                                     <input type="checkbox" id="checkNativeWayland">
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Nativní Wayland okno
-                                                            (GLFW)</span>
+                                                        <span class="perf-toggle-title">Nativní Wayland okno</span>
                                                         <span class="perf-toggle-desc">Spustí hru přímo na Waylandu bez
                                                             XWayland mezivrstvy.</span>
                                                         <span class="perf-toggle-reason" id="reasonNativeWayland"
@@ -1694,8 +1676,8 @@
                                                     <input type="checkbox" id="checkSystemGlfw">
                                                     <div class="perf-toggle-info">
                                                         <span class="perf-toggle-title">Systémová knihovna GLFW</span>
-                                                        <span class="perf-toggle-desc">Předá LWJGL systémovou knihovnu
-                                                            libglfw.so (např. glfw-wayland-minecraft).</span>
+                                                        <span class="perf-toggle-desc">Použije systémovou knihovnu
+                                                            libglfw.so místo vestavěné.</span>
                                                         <span class="perf-toggle-reason" id="reasonSystemGlfw"
                                                             style="display: none;"></span>
                                                     </div>
@@ -1704,7 +1686,7 @@
                                                 <label class="perf-toggle-card" id="cardZink">
                                                     <input type="checkbox" id="checkZink">
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Zink (OpenGL přes Vulkan)</span>
+                                                        <span class="perf-toggle-title">Zink OpenGL přes Vulkan</span>
                                                         <span class="perf-toggle-desc">Mesa ovladač převádějící OpenGL
                                                             volání do Vulkan API.</span>
                                                         <span class="perf-toggle-reason" id="reasonZink"
@@ -1715,7 +1697,7 @@
                                                 <label class="perf-toggle-card" id="cardMimalloc">
                                                     <input type="checkbox" id="checkMimalloc">
                                                     <div class="perf-toggle-info">
-                                                        <span class="perf-toggle-title">Alokátor mimalloc (LD_PRELOAD)</span>
+                                                        <span class="perf-toggle-title">Alokátor paměti mimalloc</span>
                                                         <span class="perf-toggle-desc">Nativní alokátor paměti Microsoft mimalloc pro LWJGL, Netty a OpenGL ovladače.</span>
                                                         <span class="perf-toggle-reason" id="reasonMimalloc"
                                                             style="display: none;"></span>
@@ -1748,8 +1730,8 @@
                                                         <div class="perf-toggle-info">
                                                             <span class="perf-toggle-title">OpenGL Threaded
                                                                 Optimization</span>
-                                                            <span class="perf-toggle-desc">Zapne vícevláknové zpracování
-                                                                draw callů (__GL_THREADED_OPTIMIZATIONS=1).</span>
+                                                            <span class="perf-toggle-desc">Vícevláknové zpracování
+                                                                OpenGL draw callů pro vyšší stabilitu FPS.</span>
                                                             <span class="perf-toggle-reason"
                                                                 id="reasonNvidiaThreadedOpt"
                                                                 style="display: none;"></span>
@@ -1759,11 +1741,9 @@
                                                     <label class="perf-toggle-card" id="cardNvidiaBusyWait">
                                                         <input type="checkbox" id="checkNvidiaBusyWait">
                                                         <div class="perf-toggle-info">
-                                                            <span class="perf-toggle-title">Aktivní čekání vlákna
-                                                                (__GL_YIELD)</span>
-                                                            <span class="perf-toggle-desc">Nastaví __GL_YIELD=NOTHING
-                                                                pro nižší latenci kamery na úkor vyššího odběru
-                                                                CPU.</span>
+                                                            <span class="perf-toggle-title">Aktivní čekání vlákna NVIDIA</span>
+                                                            <span class="perf-toggle-desc">Sníží latenci kamery na úkor
+                                                                vyššího vytížení procesoru.</span>
                                                             <span class="perf-toggle-warning"
                                                                 id="warnNvidiaBusyWaitBattery"
                                                                 style="display: none;">Detekována baterie — aktivní
@@ -1847,7 +1827,7 @@
                                         <div class="tool-card-actions">
                                             <div class="btn-group-sm">
                                                 <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnScanCache">Analyzovat</button>
-                                                <button type="button" class="mc-btn mc-btn-primary btn-sm" id="btnCleanCache">Vyčistit</button>
+                                                <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnCleanCache">Vyčistit</button>
                                             </div>
                                         </div>
                                         <div class="tool-row-progress" id="cacheCleanerProgress" aria-hidden="true">
@@ -1872,7 +1852,7 @@
                                             <span>Kopírovat log</span>
                                         </button>
                                         <button type="button" class="btn-mini" id="btnOpenLogEditor"
-                                            title="Otevřít dekomprimovaný log ve výchozím textovém editoru (Poznámkový blok)">
+                                            title="Otevřít log ve výchozím textovém editoru">
                                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6">
                                                 </path>
@@ -1882,7 +1862,7 @@
                                             <span>Otevřít log</span>
                                         </button>
                                         <button type="button" class="btn-mini" id="btnDownloadLog"
-                                            title="Stáhnout Mychal Log (.mog) pro Poznámkový blok nebo AI">
+                                            title="Stáhnout herní log ve formátu .mog">
                                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                                                 <polyline points="7 10 12 15 17 10"></polyline>
@@ -2125,12 +2105,12 @@
                     </div>
                 </div>
 
-                <label class="cp-optimized-row" id="newProfileOptimizedRow" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; background: #121215; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.08); cursor: pointer;">
-                    <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
-                        <span style="font-size: 13px; font-weight: 700; color: #ffffff;">Recommended</span>
-                        <span style="font-size: 11.5px; color: #94a3b8; line-height: 1.35;">Předinstaluje Sodium, Lithium, Iris, FerriteCore, EntityCulling, Voice Chat a další optimalizační módy. Vypnutím získáš čistý Fabric.</span>
+                <label class="cp-optimized-row" id="newProfileOptimizedRow">
+                    <span class="cp-optimized-copy">
+                        <span class="cp-optimized-title">Doporučený balíček</span>
+                        <span class="cp-optimized-desc">Předinstaluje Sodium, Lithium, Iris, FerriteCore a Voice Chat. Bez zaškrtnutí zůstane čistý Fabric.</span>
                     </span>
-                    <input type="checkbox" id="newProfileOptimizedCheck" checked style="width: 17px; height: 17px; accent-color: #0a67e5; flex-shrink: 0; cursor: pointer;">
+                    <input type="checkbox" id="newProfileOptimizedCheck" class="cp-optimized-checkbox" checked>
                 </label>
 
                 <details class="create-profile-advanced" id="createProfileAdvancedDetails">
@@ -2321,7 +2301,7 @@
                 <div class="upgrade-checkboxes">
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradeOptions" checked>
-                        <span>Zachovat herní nastavení (options.txt, screenshoty, světy sdílené)</span>
+                        <span>Zachovat herní nastavení, screenshoty a světy</span>
                     </label>
                     <label class="checkbox-label">
                         <input type="checkbox" id="checkUpgradeConfig" checked>
@@ -2429,8 +2409,7 @@
             <div class="modal-body">
                 <div class="profile-quick-upgrade-banner" id="profileQuickUpgradeBanner" style="display: none;">
                     <div>
-                        <div
-                            style="font-size: 13px; font-weight: 600; color: #f1f5f9; display: flex; align-items: center; gap: 7px;">
+                        <div class="profile-upgrade-banner-title">
                             <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24">
                                 <circle cx="12" cy="12" r="10"></circle>
                                 <polyline points="16 12 12 8 8 12"></polyline>
@@ -2438,11 +2417,10 @@
                             </svg>
                             <span id="profileUpgradeBannerTitle">Dostupný upgrade verze</span>
                         </div>
-                        <div style="font-size: 11.5px; color: #94a3b8; margin-top: 3px;" id="profileUpgradeBannerDesc">
+                        <div class="profile-upgrade-banner-desc" id="profileUpgradeBannerDesc">
                             Upgradovat profil na novější verzi Minecraftu a stáhnout aktuální módy.</div>
                     </div>
-                    <button type="button" class="mc-btn mc-btn-primary" id="btnModalUpgradeProfile"
-                        style="padding: 7px 16px; font-size: 12px; white-space: nowrap;">
+                    <button type="button" class="mc-btn mc-btn-primary profile-upgrade-banner-btn" id="btnModalUpgradeProfile">
                         <span>Upgradovat</span>
                     </button>
                 </div>
@@ -2514,18 +2492,17 @@
                             <div class="loader-card-desc">Tradiční loader pro starší modpacky.</div>
                         </div>
                     </div>
-                    <div id="profileImportedLoaderNotice"
-                        style="display: none; font-size: 12.5px; color: #94a3b8; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 11px 16px; align-items: center; gap: 10px;">
-                        <svg class="ui-icon-svg ui-icon-svg--xs" style="color: #0a67e5;" viewBox="0 0 24 24" fill="none"
+                    <div id="profileImportedLoaderNotice" class="profile-imported-loader-notice" style="display: none;">
+                        <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                         </svg>
                         <span>Zavaděč: <strong id="profileImportedLoaderLabel"
-                                style="color: #fff; text-transform: capitalize;">Fabric</strong> <span
+                                class="profile-imported-loader-name">Fabric</strong> <span
                                 id="profileLoaderLockReason"
-                                style="color: var(--text-muted); font-size: 11.5px;">(uzamčeno pro importovaný
-                                profil)</span></span>
+                                class="profile-loader-lock-reason">· uzamčeno pro importovaný
+                                profil</span></span>
                     </div>
                 </div>
 
@@ -2589,10 +2566,9 @@
 
                 <div class="form-group">
                     <label>Rychlé otevření složek profilu</label>
-                    <div class="profile-folders-quick-grid"
-                        style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+                    <div class="profile-folders-quick-grid">
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="" style="padding: 8px; font-size: 11px;">
+                            data-subfolder="">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
                                 </path>
@@ -2600,7 +2576,7 @@
                             <span>Celá složka</span>
                         </button>
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="mods" style="padding: 8px; font-size: 11px;">
+                            data-subfolder="mods">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
                                 </path>
@@ -2608,7 +2584,7 @@
                             <span>mods/</span>
                         </button>
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="config" style="padding: 8px; font-size: 11px;">
+                            data-subfolder="config">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
                                 </path>
@@ -2616,7 +2592,7 @@
                             <span>config/</span>
                         </button>
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="resourcepacks" style="padding: 8px; font-size: 11px;">
+                            data-subfolder="resourcepacks">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
                                 <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
@@ -2629,8 +2605,8 @@
                             <span>textury/</span>
                         </button>
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="shaderpacks" style="padding: 8px; font-size: 11px;">
-                            <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-pulse" viewBox="0 0 24 24">
+                            data-subfolder="shaderpacks">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path
                                     d="M12 3l1.912 5.885L20 10.8l-5.088 3.697L16.824 20.4 12 16.703 7.176 20.4l1.912-5.903L4 10.8l6.088-1.915L12 3z">
                                 </path>
@@ -2638,7 +2614,7 @@
                             <span>shadery/</span>
                         </button>
                         <button type="button" class="mc-btn mc-btn-secondary btn-open-profile-subfolder"
-                            data-subfolder="screenshots" style="padding: 8px; font-size: 11px;">
+                            data-subfolder="screenshots">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path
                                     d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z">
@@ -2650,19 +2626,16 @@
                     </div>
                 </div>
 
-                <div class="profile-studio-actions-row" id="profileStudioActionsRow"
-                    style="margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                    <div style="display: flex; gap: 8px;">
-                        <button type="button" class="mc-btn mc-btn-secondary" id="btnDuplicateCurrentProfile"
-                            style="padding: 6px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px;">
+                <div class="profile-studio-actions-row" id="profileStudioActionsRow">
+                    <div class="profile-studio-actions-left">
+                        <button type="button" class="mc-btn mc-btn-secondary btn-profile-studio-action" id="btnDuplicateCurrentProfile">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                             </svg>
                             <span>Duplikovat</span>
                         </button>
-                        <button type="button" class="mc-btn mc-btn-secondary" id="btnShareProfileSeedFromSettings"
-                            style="padding: 6px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px;">
+                        <button type="button" class="mc-btn mc-btn-secondary btn-profile-studio-action" id="btnShareProfileSeedFromSettings">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
                                 <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
                                 <polyline points="16 6 12 2 8 6"></polyline>
@@ -2672,8 +2645,7 @@
                         </button>
                     </div>
                     <div id="profileDeleteContainer">
-                        <button type="button" class="btn-danger-reset" id="btnDeleteCurrentProfile"
-                            style="padding: 6px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px;">
+                        <button type="button" class="btn-danger-reset btn-profile-studio-action" id="btnDeleteCurrentProfile">
                             <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24">
                                 <polyline points="3 6 5 6 21 6"></polyline>
                                 <path
@@ -3090,9 +3062,8 @@
                         </svg>
                     </span>
                     <div>
-                        <h3 id="crashAnalyzerTitle" style="color: #f51515;">Pád hry</h3>
-                        <p class="modal-subtitle" id="crashAnalyzerSubtitle" style="color: #94a3b8;">Chyba při běhu (kód
-                            1)</p>
+                        <h3 id="crashAnalyzerTitle" class="crash-analyzer-title">Pád hry</h3>
+                        <p class="modal-subtitle" id="crashAnalyzerSubtitle">Chyba při běhu · kód 1</p>
                     </div>
                 </div>
                 <button class="modal-close-x" id="btnCloseCrashModal">
@@ -3104,56 +3075,42 @@
             </div>
             <div class="modal-body">
                 <!-- Diagnostic Result Banner -->
-                <div class="crash-diag-card" id="crashDiagCard"
-                    style="background: rgba(245, 21, 21, 0.08); border: 1px solid rgba(245, 21, 21, 0.25); border-radius: 10px; padding: 14px; margin-bottom: 14px;">
-                    <div
-                        style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                        <strong id="crashCauseHead" style="color: #f51515; font-size: 15px;">Příčina: Nedostatek paměti
-                            RAM</strong>
-                        <span class="badge" id="crashExitCodeBadge"
-                            style="background: #f51515; color: #ffffff; font-size: 11px; padding: 2px 8px; border-radius: 4px;">Kód
-                            1</span>
+                <div class="crash-diag-card" id="crashDiagCard">
+                    <div class="crash-diag-head-row">
+                        <strong id="crashCauseHead" class="crash-cause-head">Příčina: Nedostatek paměti RAM</strong>
+                        <span class="badge crash-exit-badge" id="crashExitCodeBadge">Kód 1</span>
                     </div>
-                    <p id="crashCauseDesc"
-                        style="font-size: 13px; color: #94a3b8; line-height: 1.5; margin: 0 0 10px 0;">
+                    <p id="crashCauseDesc" class="crash-cause-desc">
                         Hře došla přidělená paměť RAM.
                     </p>
 
                     <!-- Live Autonomous Auto-Repair Status Banner -->
-                    <div id="crashAutoRepairBanner"
-                        style="display: none; align-items: center; gap: 12px; background: rgba(10, 103, 229, 0.12); border: 1px solid rgba(10, 103, 229, 0.3); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);">
-                        <span id="crashAutoRepairIcon"
-                            style="display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-spin" style="color: #0a67e5;"
+                    <div id="crashAutoRepairBanner" class="crash-autorepair-banner" style="display: none;">
+                        <span id="crashAutoRepairIcon" class="crash-autorepair-icon">
+                            <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-spin ui-icon-svg--blue"
                                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12" />
                             </svg>
                         </span>
-                        <div style="flex: 1; min-width: 0;">
-                            <div id="crashAutoRepairTitle" style="font-size: 13px; font-weight: 600; color: #0a67e5;">
-                                Automatická oprava probíhá</div>
-                            <div id="crashAutoRepairDesc"
-                                style="font-size: 12px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                Aplikuji opravy...</div>
+                        <div class="crash-autorepair-copy">
+                            <div id="crashAutoRepairTitle" class="crash-autorepair-title">Automatická oprava probíhá</div>
+                            <div id="crashAutoRepairDesc" class="crash-autorepair-desc">Aplikuji opravy...</div>
                         </div>
                     </div>
 
-                    <div id="crashRecommendationBox"
-                        style="background: rgba(0, 0, 0, 0.3); border-left: 3px solid #0a67e5; padding: 8px 12px; border-radius: 4px;">
-                        <span style="font-size: 12px; color: #94a3b8;">Doporučení / Stav:</span>
-                        <div id="crashRecommendation"
-                            style="font-size: 13px; color: #0a67e5; font-weight: 500; margin-top: 2px;">
+                    <div id="crashRecommendationBox" class="crash-recommendation-box">
+                        <span class="crash-recommendation-label">Doporučení / Stav:</span>
+                        <div id="crashRecommendation" class="crash-recommendation-text">
                             Zvyš paměť RAM v nastavení na alespoň 6 GB.
                         </div>
                     </div>
                 </div>
 
                 <!-- Technical Log Excerpt -->
-                <div style="margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-size: 12px; color: #94a3b8; font-weight: 600;">Záznam chyby:</span>
+                <div class="crash-log-header">
+                    <span>Záznam chyby:</span>
                 </div>
-                <pre id="crashLogExcerpt"
-                    style="max-height: 140px; overflow-y: auto; background: #0a0a0c; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px; font-size: 11px; font-family: monospace; color: #94a3b8; white-space: pre-wrap; user-select: text; margin: 0;"></pre>
+                <pre id="crashLogExcerpt" class="crash-log-excerpt"></pre>
             </div>
             <div class="modal-foot" style="display: flex; justify-content: space-between; align-items: center;">
                 <button class="mc-btn mc-btn-secondary" id="btnOpenCrashFullReport">
@@ -3203,18 +3160,15 @@
                     </svg>
                 </button>
             </div>
-            <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+            <div class="modal-body profile-seed-modal-body">
                 <!-- Export section -->
-                <div
-                    style="background: #141418; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 12px; box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);">
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <span style="font-size: 13px; font-weight: 600; color: #fff;">Kód balíčku</span>
-                        <span id="profileSeedSummary" style="font-size: 11px; color: #94a3b8;"></span>
+                <div class="profile-seed-card">
+                    <div class="profile-seed-card-head">
+                        <span class="profile-seed-card-title">Kód balíčku</span>
+                        <span id="profileSeedSummary" class="profile-seed-summary"></span>
                     </div>
-                    <div style="display: flex; gap: 8px;">
-                        <input type="text" id="profileSeedExportInput" readonly
-                            style="flex: 1; background: #0a0a0c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #f1f5f9; font-family: monospace; outline: none;"
+                    <div class="profile-seed-input-row">
+                        <input type="text" id="profileSeedExportInput" class="profile-seed-input" readonly
                             value="Generuji..." />
                         <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnCopyProfileSeed">
                             <span>Kopírovat</span>
@@ -3223,33 +3177,26 @@
                 </div>
 
                 <!-- Import section -->
-                <div
-                    style="background: #141418; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 12px; box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);">
-                    <div style="margin-bottom: 8px;">
-                        <span style="font-size: 13px; font-weight: 600; color: #fff;">Importovat balíček</span>
+                <div class="profile-seed-card">
+                    <div class="profile-seed-card-head">
+                        <span class="profile-seed-card-title">Importovat balíček</span>
                     </div>
-                    <div style="display: flex; gap: 8px;">
-                        <input type="text" id="profileSeedImportInput" placeholder="Vlož kód balíčku..."
-                            style="flex: 1; background: #0a0a0c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #fff; font-family: monospace; outline: none;" />
+                    <div class="profile-seed-input-row">
+                        <input type="text" id="profileSeedImportInput" class="profile-seed-input" placeholder="Vlož kód balíčku..." />
                         <button type="button" class="mc-btn mc-btn-green btn-sm" id="btnApplyProfileSeed">
                             <span>Stáhnout</span>
                         </button>
                     </div>
-                    <div id="profileSeedProgressBox" style="display: none; margin-top: 10px;">
-                        <div
-                            style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 5px;">
-                            <span id="profileSeedProgressText" style="color: #94a3b8;">Stahování...</span>
-                            <span id="profileSeedProgressPercent" style="color: #60a5fa; font-weight: 600;">0%</span>
+                    <div id="profileSeedProgressBox" class="profile-seed-progress-box" style="display: none;">
+                        <div class="profile-seed-progress-meta">
+                            <span id="profileSeedProgressText" class="profile-seed-progress-text">Stahování...</span>
+                            <span id="profileSeedProgressPercent" class="profile-seed-progress-pct">0%</span>
                         </div>
-                        <div
-                            style="height: 5px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden;">
-                            <div id="profileSeedProgressBarFill"
-                                style="width: 0%; height: 100%; background: linear-gradient(90deg, #0a67e5, #21DE00); border-radius: 999px; transition: width 0.3s cubic-bezier(0.05, 1, 1, 0.55);">
-                            </div>
+                        <div class="profile-seed-progress-track">
+                            <div id="profileSeedProgressBarFill" class="profile-seed-progress-fill"></div>
                         </div>
                     </div>
-                    <div id="profileSeedImportStatus"
-                        style="font-size: 11px; color: #94a3b8; margin-top: 6px; min-height: 16px;"></div>
+                    <div id="profileSeedImportStatus" class="profile-seed-import-status"></div>
                 </div>
             </div>
             <div class="modal-foot" style="justify-content: flex-end;">
@@ -3333,14 +3280,14 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.5"></script>
-    <script src="js/app.js?v=1.9.5"></script>
-    <script src="js/servers-warden.js?v=1.0.4"></script>
-    <script src="js/profiles-launch.js?v=1.0.3"></script>
-    <script src="js/mods-catalog.js?v=1.0.4"></script>
-    <script src="js/skin-auth.js?v=1.0.0"></script>
-    <script src="js/settings-modals.js?v=1.0.5"></script>
-    <script src="js/plasma-updater.js?v=1.0.4"></script>
+    <script src="js/tauri-bridge.js?v=1.6.7"></script>
+    <script src="js/app.js?v=1.9.6"></script>
+    <script src="js/servers-warden.js?v=1.0.5"></script>
+    <script src="js/profiles-launch.js?v=1.0.4"></script>
+    <script src="js/mods-catalog.js?v=1.0.6"></script>
+    <script src="js/skin-auth.js?v=1.0.1"></script>
+    <script src="js/settings-modals.js?v=1.0.6"></script>
+    <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 
 </html>

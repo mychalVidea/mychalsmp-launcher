@@ -2000,18 +2000,22 @@
                                 clearTimeout(capePreviewHoverTimer);
                                 capePreviewHoverTimer = null;
                             }
-                            showToast('Nastavuji plášť na Mojang účtu...', 'info');
-                            const equipRes = await window.api.setMojangCape(capeId);
-                            if (equipRes && equipRes.success) {
-                                if (capeObj && capePreviewActive) {
-                                    capePreviewSavedBadgeVisible = true;
-                                    capePreviewSavedBadgeText = capeObj.alias || 'Aktivní plášť';
-                                    if (capeObj.url) activeMojangCapeUrl = capeObj.url;
+                            if (card.classList.contains('is-equipping')) return;
+                            card.classList.add('is-equipping');
+                            try {
+                                const equipRes = await window.api.setMojangCape(capeId);
+                                if (equipRes && equipRes.success) {
+                                    if (capeObj && capePreviewActive) {
+                                        capePreviewSavedBadgeVisible = true;
+                                        capePreviewSavedBadgeText = capeObj.alias || 'Aktivní plášť';
+                                        if (capeObj.url) activeMojangCapeUrl = capeObj.url;
+                                    }
+                                    await loadMojangCapes(true);
+                                } else {
+                                    showToast('Chyba při nastavování pláště: ' + (equipRes?.error || 'Neznámá chyba'), 'error');
                                 }
-                                showToast('Plášť aktivován na Mojang účtu.', 'success');
-                                await loadMojangCapes(true);
-                            } else {
-                                showToast('Chyba při nastavování pláště: ' + (equipRes.error || 'Neznámá chyba'), 'error');
+                            } finally {
+                                card.classList.remove('is-equipping');
                             }
                         });
                     });
@@ -2168,11 +2172,12 @@
             btnUploadMojangSkin.disabled = true;
             btnUploadMojangSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Nahrávám na Mojang účet...</span>';
 
+            let uploadSucceeded = false;
             try {
                 const res = await window.api.uploadMojangSkin(picked.filePath, variant);
                 if (res && res.success) {
+                    uploadSucceeded = true;
                     if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                    showToast('Skin nahrán na Mojang účet.', 'success');
                     appendLog('[MOJANG] Skin aktualizován na serverech Mojang.');
                     const previewUrl = res.skin?.url || res.skinDataUrl || picked.dataUrl;
                     currentConfig.customSkinPath = null;
@@ -2193,6 +2198,13 @@
             } finally {
                 btnUploadMojangSkin.disabled = false;
                 btnUploadMojangSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/></svg> <span>Nahrát skin na Mojang účet</span>';
+                if (uploadSucceeded) {
+                    temporaryButtonText(
+                        btnUploadMojangSkin,
+                        '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Nahráno</span>',
+                        1800
+                    );
+                }
             }
         });
     }
@@ -2205,7 +2217,11 @@
             const res = await window.api.resetMojangSkin();
             if (res && res.success) {
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                showToast('Skin byl resetován na výchozí.', 'success');
+                temporaryButtonText(
+                    btnResetMojangSkin,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Resetováno</span>',
+                    1800
+                );
                 const isSlim = currentConfig.customSkinVariant === 'slim';
                 const defaultSkin = isSlim ? 'assets/default_alex.png' : 'assets/default_steve.png';
                 if (currentConfig.microsoftAccount) {
@@ -2227,7 +2243,6 @@
         btnHideMojangCape.addEventListener('click', async () => {
             const res = await window.api.setMojangCape(null);
             if (res && res.success) {
-                showToast('Plášť byl skryt na tvém Mojang účtu.', 'success');
                 await loadMojangCapes(true);
             } else {
                 showToast('Chyba: ' + (res?.error || 'Chyba'), 'error');
@@ -2263,7 +2278,11 @@
                 currentConfig.customSkinPath = savedPath;
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();
                 updateUserUI(currentConfig.username, currentConfig.authType || 'none', picked.dataUrl || savedPath);
-                showToast('Skin byl uložen.', 'success');
+                temporaryButtonText(
+                    btnSelectSkinFile,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>',
+                    1800
+                );
                 appendLog(`[SKIN] Vlastní offline skin nastaven: ${savedPath}`);
             } catch (err) {
                 showToast('Chyba při výběru skinu: ' + err.message, 'error');
@@ -2358,7 +2377,11 @@
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();
                 updateUserUI(currentConfig.username, currentConfig.authType || 'none', currentConfig.customSkinPath);
                 loadOfflinePresetCapes();
-                showToast('Plášť byl uložen.', 'success');
+                temporaryButtonText(
+                    btnSelectCapeFile,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>',
+                    1800
+                );
                 appendLog(`[CAPE] Vlastní offline plášť nastaven: ${savedCape}`);
             } catch (err) {
                 showToast('Chyba při výběru pláště: ' + err.message, 'error');
@@ -2374,7 +2397,11 @@
             await window.api.saveOfflineSkin({ capePath: null });
             updateUserUI(currentConfig.username, currentConfig.authType || 'none', currentConfig.customSkinPath);
             loadOfflinePresetCapes();
-            showToast('Offline plášť byl odebrán.', 'info');
+            temporaryButtonText(
+                btnRemoveOfflineCape,
+                '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Odebráno</span>',
+                1600
+            );
         });
     }
 

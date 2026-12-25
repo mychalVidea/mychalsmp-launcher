@@ -608,8 +608,25 @@ pub async fn search_modrinth_api(
     }
     let mut data: Value = resp.json().await.map_err(|e| e.to_string())?;
 
+    let raw_hits_count = data
+        .get("hits")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let total_hits = data
+        .get("total_hits")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(raw_hits_count as u64);
+    let has_more = raw_hits_count >= (clamped_limit as usize)
+        && ((offset as u64) + (raw_hits_count as u64)) < total_hits;
+
     normalize_modrinth_search_hits(&mut data);
     filter_out_server_only_mod_hits(&mut data, project_type);
+
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("raw_hits_count".to_string(), serde_json::json!(raw_hits_count));
+        obj.insert("has_more".to_string(), serde_json::json!(has_more));
+    }
 
     // Batch-resolve human-readable latest_version_number (e.g. "0.6.13") + target game_versions
     // so catalog "Aktualizovat" badges work reliably.
@@ -2921,14 +2938,247 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
         }
     }
 
-    // Write valid uncompressed NBT servers.dat if missing, synced with shared master across all profiles/instances
+    // Sync shared options.txt (keybinds/video/audio) and merged servers.dat across all profiles/instances
+    if is_path_inside_default_game_dir(game_dir) {
+        sync_shared_options_before_launch(game_dir);
+    }
     sync_shared_servers_before_launch(game_dir);
+}
+
+fn is_path_inside_default_game_dir(dir: &Path) -> bool {
+    let base = crate::config::get_default_game_dir();
+    dir.starts_with(&base)
 }
 
 fn shared_servers_dat_path() -> std::path::PathBuf {
     crate::config::get_default_game_dir()
         .join("shared")
         .join("servers.dat")
+}
+
+fn shared_options_txt_path() -> std::path::PathBuf {
+    crate::config::get_default_game_dir()
+        .join("shared")
+        .join("options.txt")
+}
+
+fn is_per_version_option_key(key: &str) -> bool {
+    matches!(
+        key,
+        "version" | "resourcePacks" | "incompatibleResourcePacks" | "lastServer"
+    )
+}
+
+/// Merges gameplay/video/audio/keybind entries from `source_raw` into `target_raw`
+/// while preserving version-specific keys (`version`, `resourcePacks`, `incompatibleResourcePacks`, `lastServer`)
+/// from `target_raw` so switching between MC 26.3 and 26.4.1 stays 100% compatible.
+fn merge_options_txt(target_raw: &str, source_raw: &str) -> String {
+    let mut source_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut source_order: Vec<String> = Vec::new();
+    for line in source_raw.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key.is_empty() || is_per_version_option_key(key) {
+                continue;
+            }
+            if !source_map.contains_key(key) {
+                source_order.push(key.to_string());
+            }
+            source_map.insert(key.to_string(), v.to_string());
+        }
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for line in target_raw.lines() {
+        if let Some((k, _)) = line.split_once(':') {
+            let key = k.trim();
+            if !key.is_empty() {
+                seen_keys.insert(key.to_string());
+                if !is_per_version_option_key(key) {
+                    if let Some(src_val) = source_map.get(key) {
+                        out_lines.push(format!("{}:{}", key, src_val));
+                        continue;
+                    }
+                }
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+
+    for key in source_order {
+        if !seen_keys.contains(&key) {
+            if let Some(val) = source_map.get(&key) {
+                out_lines.push(format!("{}:{}", key, val));
+            }
+        }
+    }
+
+    let mut joined = out_lines.join("\n");
+    if !joined.is_empty() && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn sync_shared_options_before_launch(game_dir: &Path) {
+    let shared_path = shared_options_txt_path();
+    if let Some(parent) = shared_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let inst_path = game_dir.join("options.txt");
+
+    if !shared_path.exists() {
+        let mut newest: Option<(u128, std::path::PathBuf)> = None;
+        for dir in collect_all_profile_dirs() {
+            let cand = dir.join("options.txt");
+            if cand.exists() {
+                let mt = file_mtime_nanos(&cand);
+                if newest.as_ref().map(|(b, _)| mt > *b).unwrap_or(true) {
+                    newest = Some((mt, cand));
+                }
+            }
+        }
+        if let Some((_, src)) = newest {
+            let _ = fs::copy(&src, &shared_path);
+        } else if inst_path.exists() {
+            let _ = fs::copy(&inst_path, &shared_path);
+        } else {
+            return;
+        }
+    }
+
+    let Ok(shared_raw) = fs::read_to_string(&shared_path) else {
+        return;
+    };
+    let inst_raw = fs::read_to_string(&inst_path).unwrap_or_default();
+    let merged = merge_options_txt(&inst_raw, &shared_raw);
+    if merged != inst_raw {
+        let _ = fs::write(&inst_path, merged);
+    }
+}
+
+fn sync_shared_options_after_exit(game_dir: &Path) {
+    let inst_path = game_dir.join("options.txt");
+    let Ok(inst_raw) = fs::read_to_string(&inst_path) else {
+        return;
+    };
+    if inst_raw.trim().is_empty() {
+        return;
+    }
+    let shared_path = shared_options_txt_path();
+    if let Some(parent) = shared_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let prev_shared = fs::read_to_string(&shared_path).unwrap_or_default();
+    let next_shared = merge_options_txt(&prev_shared, &inst_raw);
+    if next_shared != prev_shared {
+        let _ = fs::write(&shared_path, &next_shared);
+    }
+    for dir in collect_all_profile_dirs() {
+        if dir == game_dir {
+            continue;
+        }
+        let target = dir.join("options.txt");
+        let existing = fs::read_to_string(&target).unwrap_or_default();
+        let merged = merge_options_txt(&existing, &next_shared);
+        if merged != existing {
+            let _ = fs::write(&target, merged);
+        }
+    }
+}
+
+/// Merges two `servers.dat` entry lists, preserving order and names from `primary`
+/// and appending any unique `(ip_lower, port)` entries from `extra`.
+fn merge_servers_dat_entries(
+    primary: &[ServersDatEntry],
+    extra: &[ServersDatEntry],
+) -> Vec<ServersDatEntry> {
+    let mut out: Vec<ServersDatEntry> = Vec::with_capacity(primary.len() + extra.len());
+    let mut seen: std::collections::HashSet<(String, u16)> = std::collections::HashSet::new();
+    for entry in primary.iter().chain(extra.iter()) {
+        let key = (entry.ip.trim().to_ascii_lowercase(), entry.port);
+        if key.0.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        seen.insert(key);
+        out.push(entry.clone());
+    }
+    out
+}
+
+pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::PathBuf]) {
+    if profile_dirs.is_empty() {
+        return;
+    }
+    // 1. Merge servers.dat across shared master + all profile dirs (newest first so order reflects latest played profile)
+    let shared_srv = shared_servers_dat_path();
+    if let Some(parent) = shared_srv.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut candidates: Vec<(u128, std::path::PathBuf)> = Vec::new();
+    if shared_srv.exists() {
+        candidates.push((file_mtime_nanos(&shared_srv), shared_srv.clone()));
+    }
+    for dir in profile_dirs {
+        let p = dir.join("servers.dat");
+        if p.exists() {
+            candidates.push((file_mtime_nanos(&p), p));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut merged_entries: Vec<ServersDatEntry> = Vec::new();
+    for (_, path) in &candidates {
+        if let Ok(bytes) = fs::read(path) {
+            let parsed = parse_servers_dat_entries(&bytes);
+            if !parsed.is_empty() {
+                merged_entries = merge_servers_dat_entries(&merged_entries, &parsed);
+            }
+        }
+    }
+    if merged_entries.is_empty() {
+        let _ = fs::write(&shared_srv, build_default_servers_dat_nbt());
+    } else {
+        let nbt = build_servers_dat_nbt(&merged_entries);
+        let _ = fs::write(&shared_srv, &nbt);
+        for dir in profile_dirs {
+            let target = dir.join("servers.dat");
+            let same = fs::read(&target).ok().as_deref() == Some(nbt.as_slice());
+            if !same {
+                let _ = fs::write(&target, &nbt);
+            }
+        }
+    }
+
+    // 2. Sync shared options.txt from newest profile to all profiles (preserving per-version keys)
+    let shared_opt = shared_options_txt_path();
+    if !shared_opt.exists() {
+        let mut newest_opt: Option<(u128, std::path::PathBuf)> = None;
+        for dir in profile_dirs {
+            let p = dir.join("options.txt");
+            if p.exists() {
+                let mt = file_mtime_nanos(&p);
+                if newest_opt.as_ref().map(|(b, _)| mt > *b).unwrap_or(true) {
+                    newest_opt = Some((mt, p));
+                }
+            }
+        }
+        if let Some((_, src)) = newest_opt {
+            let _ = fs::copy(&src, &shared_opt);
+        }
+    }
+    if let Ok(shared_raw) = fs::read_to_string(&shared_opt) {
+        for dir in profile_dirs {
+            let target = dir.join("options.txt");
+            let existing = fs::read_to_string(&target).unwrap_or_default();
+            let merged = merge_options_txt(&existing, &shared_raw);
+            if merged != existing {
+                let _ = fs::write(&target, merged);
+            }
+        }
+    }
 }
 
 fn file_mtime_nanos(path: &Path) -> u128 {
@@ -2958,7 +3208,8 @@ fn collect_all_profile_dirs() -> Vec<std::path::PathBuf> {
 }
 
 /// Ensures every profile/instance shares the same `servers.dat` (exact names & order)
-/// via `~/.mychalsmp/shared/servers.dat` — works on both Windows & Linux with zero symlinks.
+/// via `~/.mychalsmp/shared/servers.dat` using entry-level merging so a fresh profile
+/// never overwrites an existing player's server list.
 pub fn sync_shared_servers_before_launch(game_dir: &Path) {
     let shared_path = shared_servers_dat_path();
     if let Some(parent) = shared_path.parent() {
@@ -2966,52 +3217,70 @@ pub fn sync_shared_servers_before_launch(game_dir: &Path) {
     }
 
     let instance_servers = game_dir.join("servers.dat");
-    let shared_mtime = file_mtime_nanos(&shared_path);
+    let shared_entries = fs::read(&shared_path)
+        .ok()
+        .map(|b| parse_servers_dat_entries(&b))
+        .unwrap_or_default();
+    let inst_entries = fs::read(&instance_servers)
+        .ok()
+        .map(|b| parse_servers_dat_entries(&b))
+        .unwrap_or_default();
 
-    if !shared_path.exists() {
-        // First-time bootstrap: adopt the newest existing servers.dat across all profiles/instances
-        let mut newest: Option<(u128, std::path::PathBuf)> = None;
+    let mut merged = if shared_entries.is_empty() {
+        // Bootstrap: collect entries across all existing profiles (newest first) so nothing from 26.3 is missed!
+        let mut cands: Vec<(u128, std::path::PathBuf)> = Vec::new();
         if instance_servers.exists() {
-            newest = Some((file_mtime_nanos(&instance_servers), instance_servers.clone()));
+            cands.push((file_mtime_nanos(&instance_servers), instance_servers.clone()));
         }
         for dir in collect_all_profile_dirs() {
-            let cand = dir.join("servers.dat");
-            if cand.exists() {
-                let mt = file_mtime_nanos(&cand);
-                if newest.as_ref().map(|(best, _)| mt > *best).unwrap_or(true) {
-                    newest = Some((mt, cand));
-                }
+            let p = dir.join("servers.dat");
+            if p.exists() {
+                cands.push((file_mtime_nanos(&p), p));
             }
         }
-        if let Some((_, src)) = newest {
-            let _ = fs::copy(&src, &shared_path);
-        } else {
-            let _ = fs::write(&shared_path, build_default_servers_dat_nbt());
+        cands.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut acc: Vec<ServersDatEntry> = Vec::new();
+        for (_, p) in cands {
+            if let Ok(b) = fs::read(&p) {
+                acc = merge_servers_dat_entries(&acc, &parse_servers_dat_entries(&b));
+            }
         }
-    } else if instance_servers.exists() {
-        let inst_mtime = file_mtime_nanos(&instance_servers);
-        if inst_mtime > shared_mtime {
-            let _ = fs::copy(&instance_servers, &shared_path);
+        acc
+    } else if file_mtime_nanos(&instance_servers) > file_mtime_nanos(&shared_path) && !inst_entries.is_empty() {
+        // Instance is newer -> keep its order first, while preserving any servers only present in shared!
+        merge_servers_dat_entries(&inst_entries, &shared_entries)
+    } else {
+        // Shared is newer -> keep shared order first, while appending any unique server from this instance!
+        merge_servers_dat_entries(&shared_entries, &inst_entries)
+    };
+
+    if merged.is_empty() {
+        let default_bytes = build_default_servers_dat_nbt();
+        let _ = fs::write(&shared_path, &default_bytes);
+        if !instance_servers.exists() {
+            let _ = fs::write(&instance_servers, &default_bytes);
         }
+        return;
     }
 
-    // Pull canonical shared servers.dat into launching profile/instance if missing or stale/different
-    let should_copy = if !instance_servers.exists() {
-        true
-    } else {
-        match (fs::read(&shared_path), fs::read(&instance_servers)) {
-            (Ok(s_bytes), Ok(i_bytes)) => s_bytes != i_bytes,
-            _ => false,
-        }
-    };
-    if should_copy {
-        let _ = fs::copy(&shared_path, &instance_servers);
+    // Ensure shared master and launching instance both have the merged servers.dat
+    let merged_bytes = build_servers_dat_nbt(&merged);
+    if fs::read(&shared_path).ok().as_deref() != Some(merged_bytes.as_slice()) {
+        let _ = fs::write(&shared_path, &merged_bytes);
     }
+    if fs::read(&instance_servers).ok().as_deref() != Some(merged_bytes.as_slice()) {
+        let _ = fs::write(&instance_servers, &merged_bytes);
+    }
+    // Keep unused mutable warning away if needed
+    merged.clear();
 }
 
-/// After a profile/instance closes, pushes any updated `servers.dat` to the shared master,
-/// mirrors it to every other profile/instance, and syncs newly added servers into launcher UI.
+/// After a profile/instance closes, pushes any updated `servers.dat` and `options.txt`
+/// to the shared master, mirrors them to every other profile/instance, and syncs newly added servers into launcher UI.
 pub fn sync_shared_servers_after_exit(game_dir: &Path) {
+    if is_path_inside_default_game_dir(game_dir) {
+        sync_shared_options_after_exit(game_dir);
+    }
     let instance_servers = game_dir.join("servers.dat");
     if !instance_servers.exists() {
         return;
@@ -3889,6 +4158,55 @@ mod tests {
         assert!(cands2.contains(&"fabric_language_kotlin".to_string()));
 
         assert!(build_modrinth_slug_candidates("   ").is_empty());
+    }
+
+    #[test]
+    fn test_merge_servers_dat_entries_preserves_unique_servers() {
+        let primary = vec![
+            ServersDatEntry {
+                name: "MYCHAL SMP".to_string(),
+                ip: "mychalsmp.net".to_string(),
+                port: 25565,
+                icon_data_url: None,
+            },
+            ServersDatEntry {
+                name: "Hypixel".to_string(),
+                ip: "mc.hypixel.net".to_string(),
+                port: 25565,
+                icon_data_url: None,
+            },
+        ];
+        let extra = vec![
+            ServersDatEntry {
+                name: "Mychal Duplicate".to_string(),
+                ip: "MYCHALSMP.NET".to_string(),
+                port: 25565,
+                icon_data_url: None,
+            },
+            ServersDatEntry {
+                name: "PvP".to_string(),
+                ip: "pvp.mychalsmp.xyz".to_string(),
+                port: 25566,
+                icon_data_url: None,
+            },
+        ];
+        let merged = merge_servers_dat_entries(&primary, &extra);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].name, "MYCHAL SMP");
+        assert_eq!(merged[1].name, "Hypixel");
+        assert_eq!(merged[2].name, "PvP");
+    }
+
+    #[test]
+    fn test_merge_options_txt_preserves_per_version_keys() {
+        let target = "version:4189\nresourcePacks:[\"vanilla\",\"custom_26_4\"]\nfov:0.0\nkey_key.jump:key.keyboard.space\n";
+        let source = "version:4082\nresourcePacks:[\"vanilla\"]\nfov:0.5\nkey_key.jump:key.keyboard.v\nrenderDistance:16\n";
+        let merged = merge_options_txt(target, source);
+        assert!(merged.contains("version:4189"), "target version key must be preserved");
+        assert!(merged.contains("resourcePacks:[\"vanilla\",\"custom_26_4\"]"), "target resourcePacks preserved");
+        assert!(merged.contains("fov:0.5"), "shared fov synced");
+        assert!(merged.contains("key_key.jump:key.keyboard.v"), "shared keybind synced");
+        assert!(merged.contains("renderDistance:16"), "new shared option appended");
     }
 }
 

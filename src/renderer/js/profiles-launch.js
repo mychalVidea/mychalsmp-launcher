@@ -306,7 +306,7 @@
             if (isComingSoon) {
                 sidebarPlayBtn.disabled = true;
                 sidebarPlayBtn.classList.add('mc-btn-disabled');
-                sidebarPlayBtn.title = 'Minecraft 26.4 ještě nevyšel (Coming Soon).';
+                sidebarPlayBtn.title = 'Minecraft 26.4 zatím není vydaný.';
             } else {
                 sidebarPlayBtn.disabled = false;
                 sidebarPlayBtn.classList.remove('mc-btn-disabled');
@@ -504,7 +504,7 @@
             if (!activeProfile) {
                 sideConsoleStatus.textContent = 'Nejprve vytvoř nebo importuj profil.';
             } else if (isComingSoonProfile(activeProfile)) {
-                sideConsoleStatus.textContent = `Minecraft ${activeProfile.version} ještě nevyšel (Coming Soon).`;
+                sideConsoleStatus.textContent = `Minecraft ${activeProfile.version} zatím není vydaný.`;
             } else {
                 const activeInst = Array.isArray(installedVersions) && installedVersions.includes(activeProfile.version);
                 sideConsoleStatus.textContent = activeInst
@@ -689,11 +689,11 @@
 
             if (isComingSoon) {
                 launchBtnClass += ' is-coming-soon-btn mc-btn-disabled';
-                launchBtnAttrs += ' disabled title="Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné."';
+                launchBtnAttrs += ' disabled title="Minecraft 26.4 zatím není vydaný."';
                 launchBtnContent = '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> Coming Soon';
             } else if (isThisRunning) {
                 launchBtnClass += ' mc-btn-red btn-stop-running';
-                launchBtnAttrs += ' title="Kliknutím ukončíš běžící hru"';
+                launchBtnAttrs += ' title="Ukončit hru"';
                 launchBtnContent = '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg> Stop';
             } else if (isThisLaunching) {
                 launchBtnClass += ' mc-btn-primary';
@@ -739,7 +739,7 @@
             `;
 
             const dragHandleHtml = sortedProfiles.length > 1
-                ? '<span class="profile-drag-handle" title="Přetažením změníš pořadí" aria-hidden="true"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="2.5" cy="3" r="1.2"></circle><circle cx="7.5" cy="3" r="1.2"></circle><circle cx="2.5" cy="8" r="1.2"></circle><circle cx="7.5" cy="8" r="1.2"></circle><circle cx="2.5" cy="13" r="1.2"></circle><circle cx="7.5" cy="13" r="1.2"></circle></svg></span>'
+                ? '<span class="profile-drag-handle" title="Změnit pořadí" aria-hidden="true"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="2.5" cy="3" r="1.2"></circle><circle cx="7.5" cy="3" r="1.2"></circle><circle cx="2.5" cy="8" r="1.2"></circle><circle cx="7.5" cy="8" r="1.2"></circle><circle cx="2.5" cy="13" r="1.2"></circle><circle cx="7.5" cy="13" r="1.2"></circle></svg></span>'
                 : '';
 
             return `
@@ -793,7 +793,7 @@
                     const pid = btn.dataset.profileId;
                     const prof = (currentConfig.profiles || []).find(p => p.id === pid);
                     if (isComingSoonProfile(prof)) {
-                        showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.', 'info');
+                        showToast('Minecraft 26.4 zatím není vydaný.', 'info');
                         return;
                     }
                     if (btn.disabled) return;
@@ -939,7 +939,7 @@
             const isInst = !isComingSoonProfile(p) && Array.isArray(installedVersions) && installedVersions.includes(p.version);
             if (sideConsoleStatus && !isRunning && !isLaunching) {
                 sideConsoleStatus.textContent = isComingSoonProfile(p)
-                    ? `Minecraft ${p.version} ještě nevyšel (Coming Soon).`
+                    ? `Minecraft ${p.version} zatím není vydaný.`
                     : (isInst
                         ? 'Klient je připraven ke spuštění.'
                         : `Verze ${p.version} není nainstalována.`);
@@ -1005,7 +1005,7 @@
                 return;
             }
             if (isComingSoonProfile(targetProf)) {
-                showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.', 'info');
+                showToast('Minecraft 26.4 zatím není vydaný.', 'info');
                 return;
             }
             selectActiveProfile(targetProfileId, true);
@@ -1207,7 +1207,7 @@
             return;
         }
         if (isComingSoonProfile(targetProf)) {
-            showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.', 'info');
+            showToast('Minecraft 26.4 zatím není vydaný.', 'info');
             return;
         }
         if (!isUserAuthenticated()) {
@@ -1651,7 +1651,7 @@
                 btn.style.opacity = '';
                 btn.classList.remove('mc-btn-red', 'mc-btn-green', 'btn-stop-running', 'mc-btn-primary');
                 btn.classList.add('is-coming-soon-btn', 'mc-btn-disabled');
-                btn.title = 'Minecraft 26.4 ještě nevyšel (Coming Soon). Spuštění zatím není dostupné.';
+                btn.title = 'Minecraft 26.4 zatím není vydaný.';
                 btn.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> Coming Soon</span>';
                 return;
             }
@@ -1672,7 +1672,7 @@
                 sideConsoleStatus.textContent = 'Nejprve vytvoř nebo importuj profil.';
             } else {
                 sideConsoleStatus.textContent = isComingSoonProfile(activeP)
-                    ? `Minecraft ${activeP.version} ještě nevyšel (Coming Soon).`
+                    ? `Minecraft ${activeP.version} zatím není vydaný.`
                     : (activeInst
                         ? 'Klient je připraven ke spuštění.'
                         : `Verze ${activeP.version} není nainstalována.`);
@@ -1721,10 +1721,11 @@
                 } else if (navigator.clipboard) {
                     await navigator.clipboard.writeText(logText);
                 }
-                showToast('Log byl zkopírován do schránky!', 'success');
-                const orig = btnCopyLog.innerHTML;
-                btnCopyLog.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> <span>Zkopírováno!</span>';
-                setTimeout(() => { if (btnCopyLog) btnCopyLog.innerHTML = orig; }, 2000);
+                temporaryButtonText(
+                    btnCopyLog,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> <span>Zkopírováno</span>',
+                    1800
+                );
             } catch (err) {
                 console.error('[COPY LOG]', err);
                 showToast('Nepodařilo se zkopírovat log.', 'error');

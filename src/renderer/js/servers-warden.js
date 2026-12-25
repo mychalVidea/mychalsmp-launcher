@@ -101,7 +101,7 @@
             return;
         }
         if (isComingSoonProfile(targetProf)) {
-            showToast('Minecraft 26.4 ještě nevyšel (Coming Soon). Vyber jiný profil pro připojení na server.', 'info');
+            showToast('Minecraft 26.4 zatím není vydaný. Vyber jiný profil.', 'info');
             return;
         }
         if (!isUserAuthenticated()) {
@@ -162,7 +162,7 @@
             btn.classList.toggle('is-warden-blocked', blocked);
             btn.innerHTML = blocked ? PLAY_BLOCKED_ICON_SVG : PLAY_ICON_SVG;
             const label = blocked
-                ? `Zablokováno (${currentIllegalMods.length} nepovolených módů) — klikni pro vyřešení`
+                ? `Zablokováno · ${currentIllegalMods.length} nepovolených módů`
                 : 'Připojit se';
             btn.title = label;
             btn.setAttribute('aria-label', label);
@@ -452,7 +452,7 @@
             const playMeta = `<span class="server-play-meta">• ${metaParts.join(' • ')}</span>`;
             const isBlocked = isQuickJoinBlockedForServer(s);
             const quickJoinTitle = isBlocked
-                ? `Zablokováno (${currentIllegalMods.length} nepovolených módů) — klikni pro vyřešení`
+                ? `Zablokováno · ${currentIllegalMods.length} nepovolených módů`
                 : 'Připojit se';
             return `
                 <div class="tracked-server-item ${isExpanded ? 'is-expanded' : ''}" data-server-key="${escapeHtml(key)}">
@@ -925,11 +925,6 @@
         modalAddServer.addEventListener('click', (e) => {
             if (e.target === modalAddServer) closeAddServerModal();
         });
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && modalAddServer.style.display === 'flex') {
-                closeAddServerModal();
-            }
-        });
     }
     [newServerNameInput, newServerIpInput].forEach(inp => {
         if (!inp) return;
@@ -1111,7 +1106,7 @@
 
         if (list) {
             if (currentIllegalMods.length === 0) {
-                list.innerHTML = '<div class="cape-loading-hint">Nebyly nalezeny žádné nepovolené módy. Profil je čistý!</div>';
+                list.innerHTML = '<div class="cape-loading-hint">Nebyly nalezeny žádné nepovolené módy. Profil je čistý.</div>';
             } else {
                 list.innerHTML = currentIllegalMods.map(m => `
                     <div class="illegal-mod-item">
@@ -1123,7 +1118,7 @@
                             <span class="illegal-mod-file"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg> ${escapeHtml(m.filename)}</span>
                             <span class="illegal-mod-reason"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> ${escapeHtml(m.reason)}</span>
                         </div>
-                        <button class="btn-disable-single-mod" data-filename="${escapeHtml(m.filename)}">Zakázat (.disabled)</button>
+                        <button class="btn-disable-single-mod" data-filename="${escapeHtml(m.filename)}">Zakázat</button>
                     </div>
                 `).join('');
 

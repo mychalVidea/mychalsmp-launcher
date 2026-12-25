@@ -24,10 +24,10 @@
                     });
 
                     if (sideJavaBadge) {
-                        sideJavaBadge.textContent = 'Java 25 (LTS)';
+                        sideJavaBadge.textContent = 'Java 25';
                     }
                 } else {
-                    javaDetectedList.innerHTML = `<span class="java-pill">Java 25 automatická detekce</span>`;
+                    javaDetectedList.innerHTML = `<span class="java-pill">Java 25 · automaticky</span>`;
                 }
             }
         } catch (e) { }
@@ -576,7 +576,7 @@
                 jvmInput.value = '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:+UseStringDeduplication';
                 syncJvmPresetHighlight();
                 autoSaveSettings(true);
-                showToast('Režim Max Stabilita (ZGC bez záseků) aktivován.', 'info');
+                showToast('Režim ZGC aktivován.', 'info');
             }
         });
     }
@@ -588,7 +588,7 @@
                 jvmInput.value = '-XX:+UseParallelGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:NewRatio=2 -XX:SurvivorRatio=8';
                 syncJvmPresetHighlight();
                 autoSaveSettings(true);
-                showToast('Režim Max FPS (ParallelGC) aktivován.', 'info');
+                showToast('Režim Max FPS aktivován.', 'info');
             }
         });
     }
@@ -649,7 +649,7 @@
                 if (cacheCleanerSummary) {
                     const logsSize = res.breakdown?.logs?.formatted || '0 B';
                     const tempsSize = res.breakdown?.temps?.formatted || '0 B';
-                    cacheCleanerSummary.textContent = `${res.fileCount} souborů · ${res.formattedSize} (logy ${logsSize}, temp ${tempsSize})`;
+                    cacheCleanerSummary.textContent = `${res.fileCount} souborů · ${res.formattedSize} · logy ${logsSize} · dočasné ${tempsSize}`;
                 }
                 setTimeout(() => setCacheBusy(false, '', 0), 380);
             } catch (err) {
@@ -682,6 +682,11 @@
                     cacheCleanerSummary.classList.add('is-success');
                     cacheCleanerSummary.textContent = msg;
                 }
+                temporaryButtonText(
+                    btnCleanCache,
+                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> <span>Vyčištěno</span>',
+                    1800
+                );
                 appendLog(`[ČIŠTĚNÍ CACHE] ${msg}`);
                 setTimeout(() => setCacheBusy(false, '', 0), 900);
             } catch (err) {
@@ -918,11 +923,6 @@
         modalCreateProfile.addEventListener('click', (e) => {
             if (e.target === modalCreateProfile) closeCreateProfileModal();
         });
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && modalCreateProfile.style.display !== 'none') {
-                closeCreateProfileModal();
-            }
-        });
     }
     if (newProfileNameInput) {
         newProfileNameInput.addEventListener('keydown', (e) => {
@@ -977,8 +977,8 @@
                 optimizedChosen: wantsOptimized ? 'optimized' : 'vanilla',
                 defaultsApplied: !wantsOptimized,
                 desc: isCs
-                    ? `Připravovaná verze Minecraft ${ver} — Coming Soon.`
-                    : `${rawName} (${ver}${ldr !== 'vanilla' ? ' • ' + ldr : ''}${wantsOptimized ? ' • Recommended' : ''})`,
+                    ? `Připravovaná verze Minecraft ${ver}.`
+                    : `${rawName} · ${ver}${ldr !== 'vanilla' ? ' · ' + ldr : ''}`,
                 icon: newProfileSelectedIcon,
                 ramMax: ram,
                 jvmArgs: rawJvm,
@@ -1001,23 +1001,18 @@
             renderModsProfileDropdown();
             refreshVersionStatuses();
             if (wantsOptimized && window.api && typeof window.api.applyProfileOptimization === 'function') {
-                showToast(`Profil "${rawName}" vytvořen — instaluji Recommended módy…`, 'info');
+                showToast(`Profil "${rawName}" vytvořen · instaluji doporučené módy…`, 'info');
                 window.api.applyProfileOptimization(newId)
                     .then(res => {
                         const cnt = res?.installedCount ?? 0;
-                        showToast(`Recommended módy připraveny (${cnt} módů).`, 'success');
+                        showToast(`Doporučené módy připraveny (${cnt}).`, 'success');
                         if (typeof loadModsList === 'function') loadModsList(newId);
                     })
                     .catch(() => {
                         showToast('Některé optimalizační módy se nepodařilo stáhnout.', 'warning');
                     });
             } else {
-                showToast(
-                    isCs
-                        ? `Profil "${rawName}" (${ver} • Coming Soon) byl vytvořen.`
-                        : `Profil "${rawName}" vytvořen.`,
-                    'success'
-                );
+                showToast(`Profil "${rawName}" vytvořen.`, 'success');
             }
         });
     }
@@ -1830,8 +1825,8 @@
                 }
                 if (loaderLockReasonEl) {
                     loaderLockReasonEl.textContent = isComingSoon
-                        ? '(Coming Soon — zatím dostupná pouze čistá hra)'
-                        : '(uzamčeno pro importovaný profil)';
+                        ? 'Zatím dostupná pouze čistá hra'
+                        : 'Uzamčeno pro importovaný profil';
                 }
             }
         } else {
@@ -1985,6 +1980,16 @@
 
     if (btnCloseProfileSettingsModal) btnCloseProfileSettingsModal.addEventListener('click', closeProfileSettingsModal);
     if (btnCancelProfileSettings) btnCancelProfileSettings.addEventListener('click', closeProfileSettingsModal);
+
+    const profileSettingsNameInputEl = document.getElementById('profileSettingsNameInput');
+    if (profileSettingsNameInputEl) {
+        profileSettingsNameInputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && btnSaveProfileSettings && !btnSaveProfileSettings.disabled) {
+                e.preventDefault();
+                btnSaveProfileSettings.click();
+            }
+        });
+    }
 
     // Quick profile subfolders
     document.querySelectorAll('.btn-open-profile-subfolder').forEach(btn => {
