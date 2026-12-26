@@ -1,6 +1,6 @@
 [package]
 name = "mychalsmp-launcher"
-version = "1.12.5"
+version = "1.12.6"
 description = "MYCHAL SMP Official Launcher (SMPClient) — Pure Rust & Tauri v2"
 authors = ["mychalVidea"]
 license = "MIT"

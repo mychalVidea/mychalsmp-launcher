@@ -3136,6 +3136,148 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
         sync_shared_options_before_launch(game_dir);
     }
     sync_shared_servers_before_launch(game_dir);
+
+    // Ensure OneConfig does not hijack Right Shift (reserved for SMPClient's in-game HUD/menu)
+    ensure_oneconfig_yields_right_shift(game_dir);
+}
+
+/// Applies mod enable/disable toggles queued from the in-game `Módy` tab when the JVM held file locks (Windows).
+pub fn apply_pending_mod_toggles(game_dir: &Path) -> usize {
+    let mods_dir = game_dir.join("mods");
+    let pending_file = mods_dir.join(".smpclient-pending-toggles.txt");
+    if !pending_file.is_file() {
+        return 0;
+    }
+    let Ok(raw) = fs::read_to_string(&pending_file) else {
+        return 0;
+    };
+    let mut applied = 0usize;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let (enable, base_name) = if let Some(rest) = trimmed.strip_prefix("enable:") {
+            (true, rest.trim())
+        } else if let Some(rest) = trimmed.strip_prefix("disable:") {
+            (false, rest.trim())
+        } else {
+            continue;
+        };
+        if base_name.is_empty() || base_name.contains('/') || base_name.contains('\\') || base_name.contains("..") {
+            continue;
+        }
+        let enabled_path = mods_dir.join(base_name);
+        let disabled_path = mods_dir.join(format!("{}.disabled", base_name));
+        let (src, dst) = if enable {
+            (disabled_path, enabled_path)
+        } else {
+            (enabled_path, disabled_path)
+        };
+        if src.is_file() && resilient_rename(&src, &dst).is_ok() {
+            applied += 1;
+        }
+    }
+    let _ = fs::remove_file(&pending_file);
+    applied
+}
+
+/// Configures OneConfig so it stays quiet and native to SMPClient:
+/// - Disables `pauseMenuButton`, `profileSwitchToast`, `allowNetworkRequests`, and `showFirstLaunchMessage`.
+/// - Remaps OneConfig's default bare Right Shift hotkey (`["key.keyboard.right.shift"]`)
+///   to Right Control (`["key.keyboard.right.control"]`) so Right Shift always opens SMPClient's menu.
+/// - Seeds `config/oneconfig.json` on first launch when OneConfig is installed in `mods/`.
+/// - Preserves any custom user keybind (e.g. modified shortcuts, other keys, or unbound).
+pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
+    let cfg_path = game_dir.join("config").join("oneconfig.json");
+    let has_oneconfig_jar = fs::read_dir(game_dir.join("mods"))
+        .ok()
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                (n.ends_with(".jar") || n.ends_with(".jar.disabled")) && n.contains("oneconfig")
+            })
+        })
+        .unwrap_or(false);
+
+    if !cfg_path.is_file() {
+        if !has_oneconfig_jar {
+            return false;
+        }
+        if let Some(parent) = cfg_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let seed = json!({
+            "pauseMenuButton": false,
+            "profileSwitchToast": false,
+            "allowNetworkRequests": false,
+            "showFirstLaunchMessage": false,
+            "oneConfigKeybind": {
+                "class": "org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind",
+                "keyCodes": ["key.keyboard.right.control"]
+            }
+        });
+        if let Ok(raw) = serde_json::to_string_pretty(&seed) {
+            return fs::write(&cfg_path, raw).is_ok();
+        }
+        return false;
+    }
+
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return false;
+    };
+    let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let Some(obj_root) = val.as_object_mut() else {
+        return false;
+    };
+
+    let mut changed = false;
+    for forced_false_key in [
+        "pauseMenuButton",
+        "profileSwitchToast",
+        "allowNetworkRequests",
+        "showFirstLaunchMessage",
+    ] {
+        if obj_root.get(forced_false_key).and_then(|v| v.as_bool()) != Some(false) {
+            obj_root.insert(forced_false_key.to_string(), json!(false));
+            changed = true;
+        }
+    }
+
+    let should_remap_rshift = obj_root
+        .get("oneConfigKeybind")
+        .and_then(|kb| kb.as_object())
+        .map(|obj| {
+            let no_mods = obj
+                .get("mods")
+                .and_then(|m| m.as_i64())
+                .map(|m| m == 0)
+                .unwrap_or(true);
+            let only_rshift = obj
+                .get("keyCodes")
+                .and_then(|kc| kc.as_array())
+                .map(|arr| {
+                    arr.len() == 1
+                        && arr[0].as_str() == Some("key.keyboard.right.shift")
+                })
+                .unwrap_or(false);
+            no_mods && only_rshift
+        })
+        .unwrap_or(false);
+
+    if should_remap_rshift {
+        if let Some(kb) = obj_root.get_mut("oneConfigKeybind").and_then(|v| v.as_object_mut()) {
+            kb.insert("keyCodes".to_string(), json!(["key.keyboard.right.control"]));
+            changed = true;
+        }
+    }
+
+    if !changed {
+        return false;
+    }
+    if let Ok(next) = serde_json::to_string_pretty(&val) {
+        return fs::write(&cfg_path, next).is_ok();
+    }
+    false
 }
 
 fn is_path_inside_default_game_dir(dir: &Path) -> bool {
@@ -4466,6 +4608,72 @@ mod tests {
         let enabled_iris = json!({ "iris": true });
         let missing_iris = collect_missing_optimization_mods(&tmp, &enabled_iris, "26.3", &unavailable, now);
         assert!(missing_iris.iter().any(|m| m.id == "iris"), "iris should sync when explicitly enabled");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_ensure_oneconfig_yields_right_shift_preserves_custom_bind() {
+        let tmp = std::env::temp_dir().join(format!(
+            "smpclient_oneconfig_rshift_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let cfg_dir = tmp.join("config");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("oneconfig.json");
+
+        // Default bare Right Shift + noisy OneConfig flags -> remapped/disabled
+        fs::write(
+            &cfg_path,
+            r#"{"pauseMenuButton":true,"profileSwitchToast":true,"allowNetworkRequests":true,"showFirstLaunchMessage":true,"oneConfigKeybind":{"class":"org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind","keyCodes":["key.keyboard.right.shift"]}}"#,
+        )
+        .unwrap();
+        assert!(ensure_oneconfig_yields_right_shift(&tmp));
+        let after: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(
+            after.pointer("/oneConfigKeybind/keyCodes/0").and_then(|v| v.as_str()),
+            Some("key.keyboard.right.control")
+        );
+        assert_eq!(after.get("pauseMenuButton").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("profileSwitchToast").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("allowNetworkRequests").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("showFirstLaunchMessage").and_then(|v| v.as_bool()), Some(false));
+        // Second call is idempotent
+        assert!(!ensure_oneconfig_yields_right_shift(&tmp));
+
+        // Custom modified Right Shift (e.g. Ctrl+Right Shift) -> preserved untouched while flags stay false
+        fs::write(
+            &cfg_path,
+            r#"{"pauseMenuButton":false,"profileSwitchToast":false,"allowNetworkRequests":false,"showFirstLaunchMessage":false,"oneConfigKeybind":{"keyCodes":["key.keyboard.right.shift"],"mods":2}}"#,
+        )
+        .unwrap();
+        assert!(!ensure_oneconfig_yields_right_shift(&tmp));
+
+        // Fresh profile with OneConfig jar & no config file -> seeds quiet config automatically
+        let tmp_seed = tmp.join("seed");
+        fs::create_dir_all(tmp_seed.join("mods")).unwrap();
+        fs::write(tmp_seed.join("mods").join("OneConfig-26.3-fabric-1.13.0.jar"), b"").unwrap();
+        assert!(ensure_oneconfig_yields_right_shift(&tmp_seed));
+        let seeded: Value = serde_json::from_str(
+            &fs::read_to_string(tmp_seed.join("config").join("oneconfig.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(seeded.get("pauseMenuButton").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(seeded.get("allowNetworkRequests").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(seeded.get("showFirstLaunchMessage").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(
+            seeded.pointer("/oneConfigKeybind/keyCodes/0").and_then(|v| v.as_str()),
+            Some("key.keyboard.right.control")
+        );
+
+        // Fresh profile WITHOUT OneConfig jar -> does not create stray config file
+        let tmp_vanilla = tmp.join("vanilla");
+        fs::create_dir_all(tmp_vanilla.join("mods")).unwrap();
+        assert!(!ensure_oneconfig_yields_right_shift(&tmp_vanilla));
+        assert!(!tmp_vanilla.join("config").join("oneconfig.json").exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }

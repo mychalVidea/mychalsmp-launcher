@@ -1,5 +1,5 @@
 use crate::config::{load_config, resolve_profile_dir, save_config};
-use crate::mods::download_mod_or_pack_with_deps;
+use crate::mods::{download_mod_or_pack_with_deps, find_best_modrinth_version, OPTIMIZATION_PACK_MODS};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs::{self, File};
@@ -122,68 +122,262 @@ fn is_valid_dep_candidate(dep_lower: &str) -> bool {
     !dep_lower.is_empty() && !NON_MOD_WORDS.contains(&dep_lower)
 }
 
-/// Extracts missing mod dependencies from logs.
-pub fn extract_missing_dependency(text: &str) -> Option<(String, String)> {
-    let lower = text.to_lowercase();
+fn push_dep_unique(out: &mut Vec<(String, String)>, dep_id: String, mod_id: String) {
+    let dl = dep_id.to_lowercase();
+    if !is_valid_dep_candidate(&dl)
+        || (is_protected_mod_id(&dl) && dl != "fabric-api" && dl != "fabric_api")
+    {
+        return;
+    }
+    if !out.iter().any(|(d, _)| d.eq_ignore_ascii_case(&dep_id)) {
+        out.push((dep_id, mod_id));
+    }
+}
+
+/// Extracts ALL missing mod dependencies from logs (handles HARD_DEP, Fix: add,
+/// Fabric "which is missing!", and Fabric "- Install <mod>," lines).
+pub fn extract_all_missing_dependencies(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
 
     // 1. [HARD_DEP particle_core {depends fzzy_config}]
     let re_hard = Regex::new(
         r"(?i)\[HARD_DEP(?:_NO_CANDIDATE)?\s+([a-zA-Z0-9_\-]+)\s+[^{]*\{depends\s+([a-zA-Z0-9_\-]+)",
     )
     .unwrap();
-    if let Some(caps) = re_hard.captures(text) {
-        let mod_id = caps[1].to_string();
-        let dep_id = caps[2].to_string();
-        if is_valid_dep_candidate(&dep_id.to_lowercase()) {
-            return Some((dep_id, mod_id));
-        }
+    for caps in re_hard.captures_iter(text) {
+        push_dep_unique(&mut out, caps[2].to_string(), caps[1].to_string());
     }
 
     // 2. Fix: add [add:fzzy_config
     let re_fix = Regex::new(r"(?i)Fix:\s*add\s*\[add:([a-zA-Z0-9_\-]+)").unwrap();
-    if let Some(caps) = re_fix.captures(text) {
-        let dep_id = caps[1].to_string();
-        if is_valid_dep_candidate(&dep_id.to_lowercase()) {
-            return Some((dep_id, "Nainstalovaný mód".to_string()));
-        }
+    for caps in re_fix.captures_iter(text) {
+        push_dep_unique(&mut out, caps[1].to_string(), "Nainstalovaný mód".to_string());
     }
 
-    // 2.5 Fabric formatted: "Mod 'Name' (mod_id) ... of mod 'Dep Name' (dep_id), which is missing!"
+    // 3. Fabric formatted: "Mod 'Name' (mod_id) ... of mod 'Dep Name' (dep_id), which is missing!"
     let re_missing_mod = Regex::new(
         r"(?i)Mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\)[^\n]*(?:requires|depends\s+on)[^\n]*of\s+mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\),?\s*which\s+is\s+missing",
     )
     .unwrap();
-    if let Some(caps) = re_missing_mod.captures(text) {
-        let mod_id = caps[1].to_string();
-        let dep_id = caps[2].to_string();
-        if is_valid_dep_candidate(&dep_id.to_lowercase()) {
-            return Some((dep_id, mod_id));
+    for caps in re_missing_mod.captures_iter(text) {
+        push_dep_unique(&mut out, caps[2].to_string(), caps[1].to_string());
+    }
+
+    // 4. Fabric solution: "- Install fzzy_config, any version." or "- Install mod 'Foo' (foo)"
+    let re_install_line =
+        Regex::new(r"(?im)^\s*-\s*Install\s+(?:mod\s+'[^']+'\s+\()?([a-zA-Z0-9_\-]+)\)?").unwrap();
+    for caps in re_install_line.captures_iter(text) {
+        push_dep_unique(&mut out, caps[1].to_string(), "Nainstalovaný mód".to_string());
+    }
+
+    // 5. Fallback single-line patterns (only when structured rules found nothing)
+    if out.is_empty() {
+        let re_req = Regex::new(r"(?i)requires\s+([a-zA-Z0-9_\-]+)").unwrap();
+        if let Some(caps) = re_req.captures(text) {
+            push_dep_unique(&mut out, caps[1].to_string(), "Nainstalovaný mód".to_string());
+        }
+    }
+    if out.is_empty() {
+        let lower = text.to_lowercase();
+        if let Some(idx) = lower.find("depends ") {
+            let after = &text[idx + 8..];
+            let dep = after
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+            push_dep_unique(&mut out, dep.to_string(), "Nainstalovaný mód".to_string());
         }
     }
 
-    // 3. Mod 'X' requires 'Y'
-    let re_req = Regex::new(r"(?i)requires\s+([a-zA-Z0-9_\-]+)").unwrap();
-    if let Some(caps) = re_req.captures(text) {
-        let dep_id = caps[1].to_string();
-        if is_valid_dep_candidate(&dep_id.to_lowercase()) {
-            return Some((dep_id, "Nainstalovaný mód".to_string()));
+    out
+}
+
+/// Extracts missing mod dependencies from logs (returns the first high-confidence match).
+pub fn extract_missing_dependency(text: &str) -> Option<(String, String)> {
+    extract_all_missing_dependencies(text).into_iter().next()
+}
+
+/// Returns protection rank for conflict tie-breaking:
+/// 3 = core/protected (never disable), 2 = SMPClient optimization pack (keep when competing), 1 = extra mod (disable first).
+fn mod_protection_rank(mod_id: &str, filename: &str) -> u8 {
+    let id_l = mod_id.to_lowercase();
+    let fn_l = filename.to_lowercase();
+    if is_protected_mod_id(&id_l)
+        || fn_l.starts_with("fabric-loader")
+        || fn_l.starts_with("fabric-api")
+        || fn_l.starts_with("minecraft")
+        || fn_l.starts_with("selfnametag")
+        || fn_l.starts_with("smpclient")
+    {
+        return 3;
+    }
+    let in_opt_pack = OPTIMIZATION_PACK_MODS.iter().any(|m| {
+        m.id.eq_ignore_ascii_case(&id_l)
+            || m.slug.eq_ignore_ascii_case(&id_l)
+            || normalize_mod_token(m.id) == normalize_mod_token(&id_l)
+            || (!fn_l.is_empty() && (fn_l.contains(m.file_prefix) || fn_l.contains(m.slug)))
+    });
+    if in_opt_pack {
+        2
+    } else {
+        1
+    }
+}
+
+/// Builds a deterministic multi-action smart fix plan from a Fabric Loader incompatibility crash.
+/// Never blindly deletes mods: installs missing deps, updates outdated/wrong-MC mods when a Modrinth
+/// build exists, and disables conflicting/unsupported mods cleanly as `.jar.disabled`.
+fn plan_smart_fabric_fixes(mods_dir: &Path, full_text: &str) -> Vec<Value> {
+    let mut actions: Vec<Value> = Vec::new();
+    let mut touched_files: Vec<String> = Vec::new();
+    let mut touched_install_ids: Vec<String> = Vec::new();
+
+    let is_file_touched = |touched: &[String], f: &str| touched.iter().any(|x| x.eq_ignore_ascii_case(f));
+
+    // A. Missing dependencies -> install_mod
+    for (dep_id, required_by) in extract_all_missing_dependencies(full_text) {
+        if find_installed_mod_jar_by_ids(mods_dir, &[dep_id.clone()]).is_some() {
+            continue;
+        }
+        if touched_install_ids.iter().any(|x| x.eq_ignore_ascii_case(&dep_id)) {
+            continue;
+        }
+        touched_install_ids.push(dep_id.clone());
+        actions.push(json!({
+            "type": "install_mod",
+            "modId": dep_id,
+            "reason": format!("Vyžadováno módem '{}'", required_by)
+        }));
+    }
+
+    // B. Hard pairwise incompatibilities: "Mod 'A' (a) ... is incompatible with ... mod 'B' (b)"
+    let re_incompat = Regex::new(
+        r"(?i)Mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\)[^\n]*is\s+incompatible\s+with[^\n]*mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\)",
+    )
+    .unwrap();
+    for caps in re_incompat.captures_iter(full_text) {
+        let id_a = caps[1].to_string();
+        let id_b = caps[2].to_string();
+        let jar_a = find_installed_mod_jar_by_ids(mods_dir, &[id_a.clone()]);
+        let jar_b = find_installed_mod_jar_by_ids(mods_dir, &[id_b.clone()]);
+        match (jar_a, jar_b) {
+            (Some((fa, ma)), Some((fb, mb))) => {
+                if is_file_touched(&touched_files, &fa) || is_file_touched(&touched_files, &fb) {
+                    continue;
+                }
+                let ra = mod_protection_rank(&ma, &fa);
+                let rb = mod_protection_rank(&mb, &fb);
+                let (victim_f, victim_id, kept_id) = if ra <= rb {
+                    (fa, ma, mb)
+                } else {
+                    (fb, mb, ma)
+                };
+                if mod_protection_rank(&victim_id, &victim_f) >= 3 {
+                    continue;
+                }
+                touched_files.push(victim_f.clone());
+                actions.push(json!({
+                    "type": "disable_mod",
+                    "filename": victim_f,
+                    "modId": victim_id,
+                    "reason": format!("Konflikt s '{}' (ponecháno)", kept_id)
+                }));
+            }
+            (Some((fa, ma)), None) if mod_protection_rank(&ma, &fa) < 3 && !is_file_touched(&touched_files, &fa) => {
+                touched_files.push(fa.clone());
+                actions.push(json!({
+                    "type": "disable_mod",
+                    "filename": fa,
+                    "modId": ma,
+                    "reason": format!("Konflikt s '{}'", id_b)
+                }));
+            }
+            (None, Some((fb, mb))) if mod_protection_rank(&mb, &fb) < 3 && !is_file_touched(&touched_files, &fb) => {
+                touched_files.push(fb.clone());
+                actions.push(json!({
+                    "type": "disable_mod",
+                    "filename": fb,
+                    "modId": mb,
+                    "reason": format!("Konflikt s '{}'", id_a)
+                }));
+            }
+            _ => {}
         }
     }
 
-    // 4. depends on <dep_id>
-    if let Some(idx) = lower.find("depends ") {
-        let after = &text[idx + 8..];
-        let dep = after
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-        if is_valid_dep_candidate(&dep.to_lowercase()) {
-            return Some((dep.to_string(), "Nainstalovaný mód".to_string()));
+    // C. Mod requires wrong Minecraft / Fabric / Java version -> try update from Modrinth, else disable (.jar.disabled)
+    let re_wrong_mc = Regex::new(
+        r"(?i)Mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\)[^\n]*requires\s+(?:any\s+)?version[^\n]*of\s+'(?:Minecraft|Fabric\s+Loader|Java)'\s*\((?:minecraft|fabricloader|java)\),?\s*but\s+only\s+the\s+wrong\s+version",
+    )
+    .unwrap();
+    for caps in re_wrong_mc.captures_iter(full_text) {
+        let mid = caps[1].to_string();
+        if let Some((fname, resolved_id)) = find_installed_mod_jar_by_ids(mods_dir, &[mid]) {
+            if !is_file_touched(&touched_files, &fname) && mod_protection_rank(&resolved_id, &fname) < 3 {
+                touched_files.push(fname.clone());
+                actions.push(json!({
+                    "type": "update_or_disable_mod",
+                    "filename": fname,
+                    "modId": resolved_id,
+                    "reason": "Jiná verze Minecraftu (zkusí aktualizaci, jinak zakáže)"
+                }));
+            }
         }
     }
 
-    None
+    // D. Mod A requires different version of Mod B ("but only the wrong version is present") -> update B (or disable A)
+    let re_wrong_dep = Regex::new(
+        r"(?i)Mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\)[^\n]*requires[^\n]*of\s+mod\s+'[^']+'\s+\(([a-zA-Z0-9_\-]+)\),?\s*but\s+only\s+the\s+wrong\s+version",
+    )
+    .unwrap();
+    for caps in re_wrong_dep.captures_iter(full_text) {
+        let mod_a = caps[1].to_string();
+        let dep_b = caps[2].to_string();
+        if let Some((fb, mb)) = find_installed_mod_jar_by_ids(mods_dir, &[dep_b.clone()]) {
+            if !is_file_touched(&touched_files, &fb) && mod_protection_rank(&mb, &fb) < 3 {
+                let fallback = find_installed_mod_jar_by_ids(mods_dir, &[mod_a.clone()])
+                    .map(|(fa, _)| fa);
+                touched_files.push(fb.clone());
+                actions.push(json!({
+                    "type": "update_or_disable_mod",
+                    "filename": fb,
+                    "modId": mb,
+                    "fallbackDisableFilename": fallback,
+                    "reason": format!("Mód '{}' vyžaduje jinou verzi '{}'", mod_a, dep_b)
+                }));
+                continue;
+            }
+        }
+        if let Some((fa, ma)) = find_installed_mod_jar_by_ids(mods_dir, &[mod_a.clone()]) {
+            if !is_file_touched(&touched_files, &fa) && mod_protection_rank(&ma, &fa) < 3 {
+                touched_files.push(fa.clone());
+                actions.push(json!({
+                    "type": "update_or_disable_mod",
+                    "filename": fa,
+                    "modId": ma,
+                    "reason": format!("Vyžaduje jinou verzi závislosti '{}'", dep_b)
+                }));
+            }
+        }
+    }
+
+    // E. Duplicate JARs (e.g. "Duplicate mod" / two active JARs with same mod id)
+    if let Some(dup_file) = extract_incompatible_mod_filename(full_text) {
+        if mods_dir.join(&dup_file).exists()
+            && !is_file_touched(&touched_files, &dup_file)
+            && mod_protection_rank("", &dup_file) < 3
+        {
+            touched_files.push(dup_file.clone());
+            actions.push(json!({
+                "type": "disable_mod",
+                "filename": dup_file,
+                "reason": "Duplicitní nebo kolidující JAR"
+            }));
+        }
+    }
+
+    actions
 }
 
 /// Returns true when the Fabric crash log describes a version/compatibility conflict
@@ -461,6 +655,34 @@ pub fn extract_mixin_culprit_mod(text: &str) -> Option<String> {
         }
     }
 
+    // 5. Check for Polyfrost/community naming: mixins.<culpritModId>.json
+    let re_mixins_dot = Regex::new(r"mixins\.([a-zA-Z0-9_\-]+)\.json").unwrap();
+    if let Some(caps) = re_mixins_dot.captures(text) {
+        let mod_id = caps[1].to_string();
+        if !is_protected_mod_id(&mod_id) {
+            return Some(mod_id);
+        }
+    }
+
+    // 6. Check Minecraft crash report "Suspected Mods: Foo (foo), Bar (bar)"
+    //    Prefer non-optimization-pack extra mods over pack mods, never blame protected core IDs.
+    let re_suspected_line = Regex::new(r"(?im)^\s*Suspected Mods:\s*(.+)$").unwrap();
+    let re_paren_id = Regex::new(r"\(([a-zA-Z0-9_\-]+)\)").unwrap();
+    if let Some(line_caps) = re_suspected_line.captures(text) {
+        let mut candidates: Vec<(u8, String)> = Vec::new();
+        for id_caps in re_paren_id.captures_iter(&line_caps[1]) {
+            let mod_id = id_caps[1].to_string();
+            let rank = mod_protection_rank(&mod_id, "");
+            if rank < 3 {
+                candidates.push((rank, mod_id));
+            }
+        }
+        candidates.sort_by_key(|(r, _)| *r);
+        if let Some((_, best)) = candidates.into_iter().next() {
+            return Some(best);
+        }
+    }
+
     None
 }
 
@@ -616,15 +838,58 @@ pub fn analyze_crash(
         });
     }
 
-    // 3. Missing Mod Dependency (only when NOT an incompatibility crash and dependency isn't already installed)
+    // 3. Smart Multi-Issue Missing Dependency / Conflict / Wrong-Version Planner
     let mods_dir = game_dir.join("mods");
-    if !is_mod_incompatibility_crash(&full_lower)
+    let smart_actions = plan_smart_fabric_fixes(&mods_dir, &full_text);
+    let is_incompat_log = is_mod_incompatibility_crash(&full_lower);
+
+    if smart_actions.len() > 1
+        || smart_actions.iter().any(|a| a.get("type").and_then(|v| v.as_str()) == Some("update_or_disable_mod"))
+    {
+        let mut parts = Vec::new();
+        let n_install = smart_actions.iter().filter(|a| a.get("type").and_then(|v| v.as_str()) == Some("install_mod")).count();
+        let n_update = smart_actions.iter().filter(|a| a.get("type").and_then(|v| v.as_str()) == Some("update_or_disable_mod")).count();
+        let n_disable = smart_actions.iter().filter(|a| a.get("type").and_then(|v| v.as_str()) == Some("disable_mod")).count();
+        if n_install > 0 { parts.push(format!("dostahovat {}", n_install)); }
+        if n_update > 0 { parts.push(format!("aktualizovat/zakázat {}", n_update)); }
+        if n_disable > 0 { parts.push(format!("zakázat {}", n_disable)); }
+        let summary = parts.join(", ");
+        let msg = format!(
+            "Chytrá diagnostika našla {} problémů s módy a připravila přesný plán opravy bez mazání souborů: {}.",
+            smart_actions.len(),
+            summary
+        );
+        return json!({
+            "hasCrash": true,
+            "isCleanShutdown": false,
+            "fixed": false,
+            "exitCode": exit_code,
+            "crashType": if is_incompat_log { "INCOMPATIBLE_MODS" } else { "MISSING_DEPENDENCY" },
+            "title": format!("Chytrá oprava módů ({})", smart_actions.len()),
+            "message": msg,
+            "description": msg,
+            "recommendation": format!("Spustit bezpečnou opravu ({}).", summary),
+            "autoFix": {
+                "id": "SMART_FIX",
+                "type": "smart_fix",
+                "label": format!("Chytře opravit ({})", summary),
+                "actions": smart_actions
+            },
+            "logExcerpt": log_excerpt,
+            "stackExcerpt": log_excerpt,
+            "crashReportPath": report_path_str,
+            "reportPath": report_path_str
+        });
+    }
+
+    if !is_incompat_log
         && (full_lower.contains("[hard_dep")
             || full_lower.contains("requires {")
             || full_lower.contains("fix: add [add:")
             || full_lower.contains("missing dependency")
             || full_lower.contains("depends on")
-            || full_lower.contains("which is missing"))
+            || full_lower.contains("which is missing")
+            || full_lower.contains("- install "))
     {
         if let Some((dep_id, mod_name)) = extract_missing_dependency(&full_text) {
             let dep_already_installed =
@@ -657,6 +922,41 @@ pub fn analyze_crash(
                 });
             }
         }
+    }
+
+    // Single smart disable picked by protection rank (keeps core/optimization-pack mods over extras)
+    if smart_actions.len() == 1
+        && smart_actions[0].get("type").and_then(|v| v.as_str()) == Some("disable_mod")
+    {
+        let fname = smart_actions[0].get("filename").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mid = smart_actions[0].get("modId").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let reason = smart_actions[0].get("reason").and_then(|v| v.as_str()).unwrap_or("Konflikt módů");
+        let msg = format!("Mód '{}' byl vyhodnocen jako problematický ({}). Bude bezpečně zakázán (.disabled).", fname, reason);
+        let mut fix = json!({
+            "id": "DISABLE_MOD",
+            "type": "disable_mod",
+            "label": format!("Zakázat mód {}", fname),
+            "filename": fname
+        });
+        if let Some(m) = mid {
+            fix["modId"] = json!(m);
+        }
+        return json!({
+            "hasCrash": true,
+            "isCleanShutdown": false,
+            "fixed": false,
+            "exitCode": exit_code,
+            "crashType": "INCOMPATIBLE_MODS",
+            "title": "Nekompatibilní mód",
+            "message": msg,
+            "description": msg,
+            "recommendation": format!("Zakázat kolidující mód '{}' (.disabled).", fname),
+            "autoFix": fix,
+            "logExcerpt": log_excerpt,
+            "stackExcerpt": log_excerpt,
+            "crashReportPath": report_path_str,
+            "reportPath": report_path_str
+        });
     }
 
     // Helper to find a mod JAR matching an ID or prefix in the mods directory
@@ -894,6 +1194,55 @@ pub fn analyze_crash(
         });
     }
 
+    // 7.7 Vulkan Pipeline / Device Lost / Shader Crash
+    if full_lower.contains("vk_error_device_lost")
+        || full_lower.contains("pipeline is not valid")
+        || full_lower.contains("vk_error_initialization_failed")
+    {
+        let iris_file = find_mod_file_in_dir(&mods_dir, "iris");
+        let (title, msg, rec, auto_fix) = if let Some(iris_f) = iris_file {
+            (
+                "Vulkan / Shader konflikt (Iris)",
+                "Vulkan renderovací pipeline selhala (často kvůli shaderu nebo Irisu). Doporučujeme Iris bezpečně zakázat (.disabled).",
+                format!("Zakázat Iris ({}) a spustit znovu.", iris_f),
+                json!({
+                    "id": "DISABLE_MOD",
+                    "type": "disable_mod",
+                    "label": format!("Zakázat Iris ({})", iris_f),
+                    "filename": iris_f,
+                    "modId": "iris"
+                }),
+            )
+        } else {
+            (
+                "Chyba grafického backendu Vulkan",
+                "Vulkan backend na této grafické kartě nebo ovladači selhal. Přepnutím na OpenGL se hra bezpečně spustí bez mazání modů.",
+                "Přepnout grafický backend na OpenGL.".to_string(),
+                json!({
+                    "id": "SWITCH_BACKEND_OPENGL",
+                    "type": "switch_backend_opengl",
+                    "label": "Přepnout backend na OpenGL"
+                }),
+            )
+        };
+        return json!({
+            "hasCrash": true,
+            "isCleanShutdown": false,
+            "fixed": false,
+            "exitCode": exit_code,
+            "crashType": "VULKAN_BACKEND_ERROR",
+            "title": title,
+            "message": msg,
+            "description": msg,
+            "recommendation": rec,
+            "autoFix": auto_fix,
+            "logExcerpt": log_excerpt,
+            "stackExcerpt": log_excerpt,
+            "crashReportPath": report_path_str,
+            "reportPath": report_path_str
+        });
+    }
+
     // 8. OpenGL / Graphics Driver
     if full_lower.contains("glfw error 65542")
         || full_lower.contains("wgl: the driver does not appear to support opengl")
@@ -998,21 +1347,22 @@ pub async fn apply_crash_fix(
     match fix_type.to_lowercase().as_str() {
         "increase_ram" => {
             let mut cfg = load_config();
-            let current_max = cfg
-                .get("maxRam")
+            let current_gb = cfg
+                .get("ramMax")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(4096) as u32;
+                .or_else(|| cfg.get("maxRam").and_then(|v| v.as_u64()).map(|mb| mb / 1024))
+                .unwrap_or(4) as u32;
 
             let add_gb = auto_fix.get("addRamGb").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
-            let target_mb = (current_max + (add_gb * 1024)).min(16384);
+            let target_gb = (current_gb + add_gb).min(16);
 
-            cfg["maxRam"] = json!(target_mb);
+            cfg["ramMax"] = json!(target_gb);
 
             if let Some(pid) = profile_id {
                 if let Some(profiles) = cfg.get_mut("profiles").and_then(|p| p.as_array_mut()) {
                     for p in profiles {
                         if p.get("id").and_then(|v| v.as_str()) == Some(pid) {
-                            p["maxRam"] = json!(target_mb);
+                            p["ramMax"] = json!(target_gb);
                         }
                     }
                 }
@@ -1021,8 +1371,125 @@ pub async fn apply_crash_fix(
             save_config(&cfg);
             json!({
                 "success": true,
-                "message": format!("Paměť RAM byla úspěšně navýšena na {} MB.", target_mb)
+                "message": format!("Paměť RAM byla úspěšně navýšena na {} GB.", target_gb)
             })
+        }
+        "switch_backend_opengl" => {
+            let mut cfg = load_config();
+            cfg["graphicsBackend"] = json!("opengl");
+            save_config(&cfg);
+            json!({
+                "success": true,
+                "message": "Grafický backend byl přepnut na OpenGL."
+            })
+        }
+        "smart_fix" => {
+            let Some(actions) = auto_fix.get("actions").and_then(|v| v.as_array()) else {
+                return json!({ "success": false, "error": "Chybí plán oprav." });
+            };
+            let cfg = load_config();
+            let game_dir = resolve_profile_dir(&cfg, profile_id);
+            let mods_dir = game_dir.join("mods");
+            let mc_ver = profile_id
+                .and_then(|pid| {
+                    cfg.get("profiles")
+                        .and_then(|p| p.as_array())
+                        .and_then(|arr| arr.iter().find(|x| x.get("id").and_then(|v| v.as_str()) == Some(pid)))
+                        .and_then(|p| p.get("version").and_then(|v| v.as_str()))
+                })
+                .or_else(|| cfg.get("version").and_then(|v| v.as_str()))
+                .unwrap_or("26.3");
+
+            let mut done_notes: Vec<String> = Vec::new();
+            let mut fail_notes: Vec<String> = Vec::new();
+
+            for action in actions {
+                let atype = action.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                match atype {
+                    "install_mod" => {
+                        let Some(mid) = action.get("modId").and_then(|v| v.as_str()) else { continue };
+                        if let Some(a) = app {
+                            let opts = json!({
+                                "id": mid,
+                                "title": mid,
+                                "projectType": "mod",
+                                "profileId": profile_id
+                            });
+                            match download_mod_or_pack_with_deps(a, &opts).await {
+                                Ok(_) => done_notes.push(format!("nainstalováno '{}'", mid)),
+                                Err(e) => fail_notes.push(format!("'{}': {}", mid, e)),
+                            }
+                        } else {
+                            fail_notes.push(format!("nelze stáhnout '{}' (chybí kontext)", mid));
+                        }
+                    }
+                    "disable_mod" => {
+                        if let Some(fname) = action.get("filename").and_then(|v| v.as_str()) {
+                            let src = mods_dir.join(fname);
+                            if src.exists() {
+                                let dst = mods_dir.join(format!("{}.disabled", fname.replace(".disabled", "")));
+                                if dst.exists() { let _ = fs::remove_file(&dst); }
+                                match crate::mods::resilient_rename(&src, &dst) {
+                                    Ok(_) => done_notes.push(format!("zakázáno '{}'", fname)),
+                                    Err(e) => fail_notes.push(format!("nelze zakázat '{}': {}", fname, e)),
+                                }
+                            }
+                        }
+                    }
+                    "update_or_disable_mod" => {
+                        let fname = action.get("filename").and_then(|v| v.as_str()).unwrap_or("");
+                        let mid = action.get("modId").and_then(|v| v.as_str()).unwrap_or("");
+                        let mut updated = false;
+                        if let Some(a) = app {
+                            if !mid.is_empty() && find_best_modrinth_version(mid, mc_ver, "fabric", "mod").await.is_ok() {
+                                // Safely disable old incompatible JAR only after confirming a compatible Modrinth build exists
+                                let src = mods_dir.join(fname);
+                                let dst = mods_dir.join(format!("{}.disabled", fname.replace(".disabled", "")));
+                                if src.exists() {
+                                    if dst.exists() { let _ = fs::remove_file(&dst); }
+                                    let _ = crate::mods::resilient_rename(&src, &dst);
+                                }
+                                let opts = json!({
+                                    "id": mid,
+                                    "title": mid,
+                                    "projectType": "mod",
+                                    "profileId": profile_id
+                                });
+                                if download_mod_or_pack_with_deps(a, &opts).await.is_ok() {
+                                    done_notes.push(format!("aktualizováno '{}'", mid));
+                                    updated = true;
+                                } else if dst.exists() {
+                                    // Download failed -> keep old incompatible mod disabled safely
+                                    done_notes.push(format!("zakázáno '{}' (aktualizace selhala)", fname));
+                                    updated = true;
+                                }
+                            }
+                        }
+                        if !updated && !fname.is_empty() {
+                            let src = mods_dir.join(fname);
+                            if src.exists() {
+                                let dst = mods_dir.join(format!("{}.disabled", fname.replace(".disabled", "")));
+                                if dst.exists() { let _ = fs::remove_file(&dst); }
+                                match crate::mods::resilient_rename(&src, &dst) {
+                                    Ok(_) => done_notes.push(format!("zakázáno '{}' (nenalezena kompatibilní verze)", fname)),
+                                    Err(e) => fail_notes.push(format!("nelze zakázat '{}': {}", fname, e)),
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if !done_notes.is_empty() {
+                let mut msg = format!("Dokončeno: {}.", done_notes.join(", "));
+                if !fail_notes.is_empty() {
+                    msg.push_str(&format!(" Přeskočeno: {}.", fail_notes.join(", ")));
+                }
+                json!({ "success": true, "message": msg })
+            } else {
+                json!({ "success": false, "error": format!("Nepodařilo se provést opravu: {}", fail_notes.join(", ")) })
+            }
         }
         "disable_zink" => {
             let mut cfg = load_config();
@@ -1385,6 +1852,91 @@ mod tests {
         assert_eq!(res.get("crashType").and_then(|v| v.as_str()), Some("MISSING_DEPENDENCY"));
         assert_eq!(res.pointer("/autoFix/type").and_then(|v| v.as_str()), Some("install_mod"));
         assert_eq!(res.pointer("/autoFix/modId").and_then(|v| v.as_str()), Some("fzzy_config"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_smart_fix_resolves_cull_vs_moreculling_and_wrong_mc_version() {
+        let tmp = std::env::temp_dir().join(format!("mychalsmp_smart_fix_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mods_dir = tmp.join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+
+        let make_jar = |fname: &str, mod_id: &str| {
+            let file = File::create(mods_dir.join(fname)).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("fabric.mod.json", opts).unwrap();
+            zip.write_all(format!(r#"{{"id":"{}","version":"1.0.0"}}"#, mod_id).as_bytes()).unwrap();
+            zip.finish().unwrap();
+        };
+        make_jar("cull-fewer-leaves-1.1.3+26.1-fabric.jar", "cull-fewer-leaves");
+        make_jar("moreculling-fabric-26.3-1.9.2.jar", "moreculling");
+        make_jar("macos-input-fixes-1.17.jar", "macos_input_fixes");
+
+        let logs = "Incompatible mods found!\n\
+            More details:\n\
+            \t - Mod 'Cull Fewer Leaves' (cull-fewer-leaves) 1.1.3 is incompatible with any version of mod 'More Culling' (moreculling), yet a conflicting version is present: 1.9.2!\n\
+            \t - Mod 'MacOS Input Fixes' (macos_input_fixes) 1.17+1.21.11 requires any version before 26.1 of 'Minecraft' (minecraft), but only the wrong version is present: 26.3!";
+
+        let res = analyze_crash(&tmp, 1, logs, None);
+        assert_eq!(res.pointer("/autoFix/type").and_then(|v| v.as_str()), Some("smart_fix"));
+        let actions = res.pointer("/autoFix/actions").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(actions.len(), 2);
+        // Must keep moreculling (in OPTIMIZATION_PACK_MODS) and disable cull-fewer-leaves!
+        assert!(actions.iter().any(|a| {
+            a.get("type").and_then(|v| v.as_str()) == Some("disable_mod")
+                && a.get("modId").and_then(|v| v.as_str()) == Some("cull-fewer-leaves")
+        }));
+        assert!(!actions.iter().any(|a| a.get("modId").and_then(|v| v.as_str()) == Some("moreculling")));
+        // Must try update_or_disable_mod on macos_input_fixes!
+        assert!(actions.iter().any(|a| {
+            a.get("type").and_then(|v| v.as_str()) == Some("update_or_disable_mod")
+                && a.get("modId").and_then(|v| v.as_str()) == Some("macos_input_fixes")
+        }));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_smart_fix_plans_multiple_missing_deps_and_suspected_mods() {
+        let tmp = std::env::temp_dir().join(format!("mychalsmp_smart_multi_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("mods")).unwrap();
+
+        let logs = "Incompatible mods found!\n\
+            \t - Install fzzy_config, any version.\n\
+            \t - Mod 'Foo' (foo) 1.0 depends on any version of mod 'Cloth Config' (cloth-config), which is missing!";
+        let res = analyze_crash(&tmp, 1, logs, None);
+        assert_eq!(res.pointer("/autoFix/type").and_then(|v| v.as_str()), Some("smart_fix"));
+        let actions = res.pointer("/autoFix/actions").and_then(|v| v.as_array()).unwrap();
+        let ids: Vec<&str> = actions.iter().filter_map(|a| a.get("modId").and_then(|v| v.as_str())).collect();
+        assert!(ids.contains(&"fzzy_config"));
+        assert!(ids.contains(&"cloth-config"));
+
+        // Mixin dot-config & Suspected Mods prefer extra mod over optimization pack
+        assert_eq!(
+            extract_mixin_culprit_mod("Failed applying mixins.overflowparticles.json"),
+            Some("overflowparticles".to_string())
+        );
+        assert_eq!(
+            extract_mixin_culprit_mod("Suspected Mods: Sodium (sodium), SomeExtra (someextra), More Culling (moreculling)"),
+            Some("someextra".to_string())
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_analyze_crash_detects_vulkan_backend_failure() {
+        let tmp = std::env::temp_dir().join(format!("mychalsmp_vk_crash_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("mods")).unwrap();
+
+        let res = analyze_crash(&tmp, 1, "FATAL: VK_ERROR_DEVICE_LOST while submitting command buffer", None);
+        assert_eq!(res.get("crashType").and_then(|v| v.as_str()), Some("VULKAN_BACKEND_ERROR"));
+        assert_eq!(res.pointer("/autoFix/type").and_then(|v| v.as_str()), Some("switch_backend_opengl"));
 
         let _ = fs::remove_dir_all(&tmp);
     }
