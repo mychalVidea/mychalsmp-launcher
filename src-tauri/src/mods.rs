@@ -3357,6 +3357,33 @@ fn merge_options_txt(target_raw: &str, source_raw: &str) -> String {
     joined
 }
 
+pub fn merge_options_by_mtime(
+    inst_raw: &str,
+    inst_mtime_nanos: u128,
+    shared_raw: &str,
+    shared_mtime_nanos: u128,
+) -> (Option<String>, Option<String>) {
+    if !inst_raw.trim().is_empty() && inst_mtime_nanos > shared_mtime_nanos {
+        // Instance options.txt is newer than shared (e.g. edited in-game before a kill/crash or manually)
+        // -> promote instance changes into shared instead of rolling them back!
+        let next_shared = merge_options_txt(shared_raw, inst_raw);
+        let shared_update = if next_shared != shared_raw {
+            Some(next_shared)
+        } else {
+            None
+        };
+        (None, shared_update)
+    } else {
+        let merged = merge_options_txt(inst_raw, shared_raw);
+        let inst_update = if merged != inst_raw {
+            Some(merged)
+        } else {
+            None
+        };
+        (inst_update, None)
+    }
+}
+
 fn sync_shared_options_before_launch(game_dir: &Path) {
     let shared_path = shared_options_txt_path();
     if let Some(parent) = shared_path.parent() {
@@ -3388,9 +3415,15 @@ fn sync_shared_options_before_launch(game_dir: &Path) {
         return;
     };
     let inst_raw = fs::read_to_string(&inst_path).unwrap_or_default();
-    let merged = merge_options_txt(&inst_raw, &shared_raw);
-    if merged != inst_raw {
-        let _ = fs::write(&inst_path, merged);
+    let inst_mt = if inst_path.exists() { file_mtime_nanos(&inst_path) } else { 0 };
+    let shared_mt = file_mtime_nanos(&shared_path);
+
+    let (inst_update, shared_update) = merge_options_by_mtime(&inst_raw, inst_mt, &shared_raw, shared_mt);
+    if let Some(next_shared) = shared_update {
+        let _ = fs::write(&shared_path, next_shared);
+    }
+    if let Some(next_inst) = inst_update {
+        let _ = fs::write(&inst_path, next_inst);
     }
 }
 
@@ -4542,6 +4575,25 @@ mod tests {
         assert!(merged.contains("fov:0.5"), "shared fov synced");
         assert!(merged.contains("key_key.jump:key.keyboard.v"), "shared keybind synced");
         assert!(merged.contains("renderDistance:16"), "new shared option appended");
+    }
+
+    #[test]
+    fn test_merge_options_by_mtime_prefers_newer_instance_over_stale_shared() {
+        let inst = "version:5023\nrenderDistance:16\nsimulationDistance:10\n";
+        let shared = "version:5023\nrenderDistance:12\nsimulationDistance:5\n";
+
+        // Instance newer than shared -> promote instance into shared, never roll instance back to 12!
+        let (inst_upd, shared_upd) = merge_options_by_mtime(inst, 200, shared, 100);
+        assert!(inst_upd.is_none(), "newer instance must not be overwritten");
+        let next_shared = shared_upd.expect("stale shared should be updated");
+        assert!(next_shared.contains("renderDistance:16"));
+        assert!(next_shared.contains("simulationDistance:10"));
+
+        // Shared newer than instance -> apply shared onto instance
+        let (inst_upd2, shared_upd2) = merge_options_by_mtime(inst, 100, shared, 200);
+        assert!(shared_upd2.is_none());
+        let next_inst = inst_upd2.expect("older instance should receive newer shared");
+        assert!(next_inst.contains("renderDistance:12"));
     }
 
     #[test]
