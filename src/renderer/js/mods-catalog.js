@@ -174,7 +174,16 @@
                 const countVal = Number(res.count ?? res.itemCount ?? 0) || 0;
                 if (profileSeedExportInput) profileSeedExportInput.value = seedVal || 'Prázdný balíček';
                 if (profileSeedSummary) {
-                    profileSeedSummary.textContent = `${countVal} ${countVal === 1 ? 'položka' : (countVal >= 2 && countVal <= 4 ? 'položky' : 'položek')}`;
+                    const b = res.breakdown;
+                    if (b && (b.mods || b.resourcepacks || b.shaders)) {
+                        const parts = [];
+                        if (b.mods) parts.push(`${b.mods} módů`);
+                        if (b.resourcepacks) parts.push(`${b.resourcepacks} textur`);
+                        if (b.shaders) parts.push(`${b.shaders} shaderů`);
+                        profileSeedSummary.textContent = `${countVal} položek · ${parts.join(' · ')}`;
+                    } else {
+                        profileSeedSummary.textContent = `${countVal} ${countVal === 1 ? 'položka' : (countVal >= 2 && countVal <= 4 ? 'položky' : 'položek')}`;
+                    }
                 }
             } else {
                 if (profileSeedExportInput) profileSeedExportInput.value = 'Chyba';
@@ -310,10 +319,11 @@
                     if (profileSeedProgressPercent) profileSeedProgressPercent.textContent = '100%';
                     if (profileSeedProgressText) profileSeedProgressText.textContent = 'Hotovo';
                     if (profileSeedImportStatus) {
+                        const skipTxt = res.skippedCount > 0 ? ` · již existovalo: ${res.skippedCount}` : '';
                         if (res.failedCount > 0) {
-                            profileSeedImportStatus.innerHTML = `<span style="color: #f59e0b;">Staženo: ${res.installedCount}, selhalo: ${res.failedCount}</span>`;
+                            profileSeedImportStatus.innerHTML = `<span style="color: #f59e0b;">Staženo: ${res.installedCount}${skipTxt} · selhalo: ${res.failedCount}</span>`;
                         } else {
-                            profileSeedImportStatus.innerHTML = '<span style="color: #21DE00;">Všechny mody byly nainstalovány</span>';
+                            profileSeedImportStatus.innerHTML = `<span style="color: #21DE00;">Hotovo · staženo: ${res.installedCount}${skipTxt}</span>`;
                             setTimeout(() => {
                                 closeProfileSeedModal();
                             }, 3000);

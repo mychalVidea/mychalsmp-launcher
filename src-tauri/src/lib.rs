@@ -1153,8 +1153,8 @@ fn reset_launcher_data() -> Value {
 }
 
 #[tauri::command]
-fn generate_profile_seed(profile_id: String) -> Value {
-    crate::profiles::generate_profile_seed(&profile_id)
+async fn generate_profile_seed(profile_id: String) -> Value {
+    crate::profiles::generate_profile_seed(&profile_id).await
 }
 
 #[tauri::command]

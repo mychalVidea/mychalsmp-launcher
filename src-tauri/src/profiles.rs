@@ -1,16 +1,23 @@
 use crate::config::{
     get_default_game_dir, load_config, resolve_profile_dir, save_config,
 };
-use crate::mods::{download_mod_or_pack_with_deps, get_version_candidates};
+use crate::mods::{
+    download_file_with_progress, find_best_modrinth_version, get_version_candidates,
+    modrinth_client, read_dir_registry, write_dir_registry,
+};
 use futures_util::stream::{self, StreamExt};
-use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as BASE64_URL};
 use base64::Engine as _;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use sha1::{Digest as _, Sha1};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
@@ -2288,8 +2295,163 @@ pub fn reset_launcher_data() -> Value {
     json!({ "success": true })
 }
 
-/// Generates an exportable profile seed (base64 encoded JSON starting with SMP-PACK:).
-pub fn generate_profile_seed(profile_id: &str) -> Value {
+fn compute_file_sha1(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha1::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hex::encode(hasher.finalize()))
+}
+
+fn sanitize_pack_filename(raw: &str) -> Option<String> {
+    let name = Path::new(raw.trim()).file_name()?.to_string_lossy().to_string();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return None;
+    }
+    Some(name)
+}
+
+fn pack_type_to_code(project_type: &str) -> &'static str {
+    match project_type {
+        "resourcepack" | "r" => "r",
+        "shader" | "shaderpack" | "s" => "s",
+        _ => "m",
+    }
+}
+
+fn pack_code_to_type(code: &str) -> &'static str {
+    match code {
+        "r" | "resourcepack" => "resourcepack",
+        "s" | "shader" | "shaderpack" => "shader",
+        _ => "mod",
+    }
+}
+
+fn pack_type_subdir(project_type: &str) -> &'static str {
+    match project_type {
+        "resourcepack" => "resourcepacks",
+        "shader" => "shaderpacks",
+        _ => "mods",
+    }
+}
+
+fn is_safe_modrinth_cdn_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://cdn.modrinth.com/")
+        || lower.starts_with("https://cdn-raw.modrinth.com/")
+}
+
+fn encode_profile_seed_v2(payload: &Value) -> Result<String, String> {
+    let raw = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let mut enc = GzEncoder::new(Vec::new(), Compression::best());
+    enc.write_all(&raw).map_err(|e| e.to_string())?;
+    let gz = enc.finish().map_err(|e| e.to_string())?;
+    Ok(format!("SMP-PACK2:{}", BASE64_URL.encode(&gz)))
+}
+
+fn decode_profile_seed_payload(seed_string: &str) -> Result<Value, String> {
+    let trimmed = seed_string.trim();
+    if trimmed.is_empty() {
+        return Err("Zadej platný kód balíčku.".to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("SMP-PACK2:") {
+        let compact: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+        let gz = BASE64_URL
+            .decode(compact.as_bytes())
+            .or_else(|_| BASE64.decode(compact.as_bytes()))
+            .map_err(|_| "Formát kódu balíčku (v2) je poškozený nebo neplatný.".to_string())?;
+        let mut dec = GzDecoder::new(&gz[..]);
+        let mut raw = Vec::new();
+        // Hard 16 MB uncompressed guard against zip bombs
+        dec.by_ref()
+            .take(16 * 1024 * 1024)
+            .read_to_end(&mut raw)
+            .map_err(|_| "Komprimovaný obsah balíčku je poškozený.".to_string())?;
+        return serde_json::from_slice(&raw)
+            .map_err(|_| "JSON struktura balíčku je neplatná.".to_string());
+    }
+
+    let legacy = trimmed
+        .strip_prefix("SMP-PACK:")
+        .or_else(|| trimmed.strip_prefix("SMP-SEED:"))
+        .unwrap_or(trimmed);
+    let compact: String = legacy.chars().filter(|c| !c.is_whitespace()).collect();
+    let decoded = BASE64
+        .decode(compact.as_bytes())
+        .map_err(|_| "Formát kódu balíčku je poškozený nebo neplatný.".to_string())?;
+    serde_json::from_slice(&decoded)
+        .map_err(|_| "Formát kódu balíčku je poškozený nebo neplatný.".to_string())
+}
+
+/// Resolves unknown local file SHA-1 hashes against Modrinth's batch endpoint
+/// (`POST /v2/version_files`) in chunks of 100 so even 500+ manually dropped mods/packs resolve cleanly.
+async fn batch_resolve_modrinth_hashes(hashes: &[String]) -> HashMap<String, Value> {
+    let mut resolved = HashMap::new();
+    if hashes.is_empty() {
+        return resolved;
+    }
+    let client = modrinth_client();
+    for chunk in hashes.chunks(100) {
+        let body = json!({
+            "hashes": chunk,
+            "algorithm": "sha1"
+        });
+        let resp = match client
+            .post("https://api.modrinth.com/v2/version_files")
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        if let Ok(map) = resp.json::<HashMap<String, Value>>().await {
+            for (h, v) in map {
+                resolved.insert(h.to_lowercase(), v);
+            }
+        }
+    }
+    resolved
+}
+
+fn read_fabric_mod_hint(jar_path: &Path) -> (Option<String>, Option<String>) {
+    let Ok(file) = File::open(jar_path) else {
+        return (None, None);
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return (None, None);
+    };
+    let Ok(mut entry) = zip.by_name("fabric.mod.json") else {
+        return (None, None);
+    };
+    let mut s = String::new();
+    if entry.read_to_string(&mut s).is_err() {
+        return (None, None);
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&s) else {
+        return (None, None);
+    };
+    let id = v.get("id").and_then(|x| x.as_str()).map(|x| x.to_string());
+    let name = v.get("name").and_then(|x| x.as_str()).map(|x| x.to_string());
+    (id, name)
+}
+
+/// Generates a compact, gzip-compressed exportable profile seed (`SMP-PACK2:...`) covering
+/// ALL mods (including `.jar.disabled`), resource packs, and shader packs.
+/// Reads `.modrinth-registry.json` and batch-resolves unknown files via Modrinth SHA-1 lookup.
+pub async fn generate_profile_seed(profile_id: &str) -> Value {
     let cfg = load_config();
     let profiles = cfg.get("profiles").and_then(|p| p.as_array());
     if profiles.map(|a| a.is_empty()).unwrap_or(true) || profile_id.trim().is_empty() {
@@ -2309,124 +2471,279 @@ pub fn generate_profile_seed(profile_id: &str) -> Value {
     let profile_name = profile
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Můj balíček");
+        .unwrap_or("Můj balíček")
+        .to_string();
     let mc_version = profile
         .get("version")
         .and_then(|v| v.as_str())
-        .unwrap_or("26.3");
+        .unwrap_or("26.3")
+        .to_string();
     let loader = profile
         .get("loader")
         .and_then(|v| v.as_str())
-        .unwrap_or("fabric");
+        .unwrap_or("fabric")
+        .to_string();
 
-    let mut items = Vec::new();
+    struct ScannedEntry {
+        project_type: &'static str,
+        filename: String,
+        base_name: String,
+        path: PathBuf,
+        disabled: bool,
+        sha1: Option<String>,
+        reg_meta: Value,
+    }
 
-    // 1. Mods
-    let mods_dir = game_dir.join("mods");
-    if mods_dir.exists() {
-        let meta_map = fs::read_to_string(mods_dir.join(".mod_meta.json"))
+    let mut scanned: Vec<ScannedEntry> = Vec::new();
+    let specs: &[(&str, &str)] = &[
+        ("mod", "mods"),
+        ("resourcepack", "resourcepacks"),
+        ("shader", "shaderpacks"),
+    ];
+
+    for (ptype, subdir) in specs {
+        let dir = game_dir.join(subdir);
+        if !dir.is_dir() {
+            continue;
+        }
+        // Read the REAL registry written by mods.rs (.modrinth-registry.json), fallback to legacy .mod_meta.json
+        let reg = read_dir_registry(&dir);
+        let legacy = fs::read_to_string(dir.join(".mod_meta.json"))
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .unwrap_or_else(|| json!({}));
 
-        if let Ok(entries) = fs::read_dir(&mods_dir) {
+        if let Ok(entries) = fs::read_dir(&dir) {
             for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
                 let fname = entry.file_name().to_string_lossy().to_string();
-                if fname.to_lowercase().ends_with(".jar") {
-                    let clean = fname.replace(".jar", "");
-                    let meta = meta_map.get(&fname).cloned().unwrap_or_else(|| json!({}));
-                    items.push(json!({
-                        "id": meta.get("id").and_then(|v| v.as_str()).unwrap_or(&clean).to_lowercase(),
-                        "title": meta.get("title").and_then(|v| v.as_str()).unwrap_or(&clean),
-                        "type": "mod",
-                        "filename": fname,
-                        "version": meta.get("version"),
-                        "loader": meta.get("loader").and_then(|v| v.as_str()).unwrap_or(loader),
-                        "downloadUrl": meta.get("downloadUrl")
-                    }));
+                if fname.starts_with('.') {
+                    continue;
+                }
+                let lower = fname.to_lowercase();
+                if *ptype == "mod" {
+                    let is_jar = lower.ends_with(".jar");
+                    let is_dis = lower.ends_with(".jar.disabled");
+                    if !is_jar && !is_dis {
+                        continue;
+                    }
+                    if lower.starts_with("smpclient") || lower.starts_with("selfnametag") {
+                        continue;
+                    }
+                    let base = if is_dis {
+                        fname[..fname.len() - ".disabled".len()].to_string()
+                    } else {
+                        fname.clone()
+                    };
+                    let meta = reg
+                        .get(&fname)
+                        .or_else(|| reg.get(&base))
+                        .or_else(|| legacy.get(&fname))
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    let sha1 = compute_file_sha1(&path);
+                    scanned.push(ScannedEntry {
+                        project_type: ptype,
+                        filename: fname,
+                        base_name: base,
+                        path,
+                        disabled: is_dis,
+                        sha1,
+                        reg_meta: meta,
+                    });
+                } else {
+                    if !lower.ends_with(".zip") {
+                        continue;
+                    }
+                    let meta = reg
+                        .get(&fname)
+                        .or_else(|| legacy.get(&fname))
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    let sha1 = compute_file_sha1(&path);
+                    scanned.push(ScannedEntry {
+                        project_type: ptype,
+                        filename: fname.clone(),
+                        base_name: fname,
+                        path,
+                        disabled: false,
+                        sha1,
+                        reg_meta: meta,
+                    });
                 }
             }
         }
     }
 
-    // 2. Resource Packs
-    let rp_dir = game_dir.join("resourcepacks");
-    if rp_dir.exists() {
-        let meta_map = fs::read_to_string(rp_dir.join(".mod_meta.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .unwrap_or_else(|| json!({}));
+    // Batch-resolve every SHA-1 hash missing a Modrinth versionId/URL in ~100-hash chunks
+    let unknown_hashes: Vec<String> = scanned
+        .iter()
+        .filter_map(|e| {
+            let has_proj = e
+                .reg_meta
+                .get("projectId")
+                .or_else(|| e.reg_meta.get("slug"))
+                .and_then(|v| v.as_str())
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            if has_proj {
+                return None;
+            }
+            e.sha1.clone()
+        })
+        .collect();
+    let hash_hits = batch_resolve_modrinth_hashes(&unknown_hashes).await;
 
-        if let Ok(entries) = fs::read_dir(&rp_dir) {
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_string();
-                if fname.to_lowercase().ends_with(".zip") {
-                    let clean = fname.replace(".zip", "");
-                    let meta = meta_map.get(&fname).cloned().unwrap_or_else(|| json!({}));
-                    items.push(json!({
-                        "id": meta.get("id").and_then(|v| v.as_str()).unwrap_or(&clean).to_lowercase(),
-                        "title": meta.get("title").and_then(|v| v.as_str()).unwrap_or(&clean),
-                        "type": "resourcepack",
-                        "filename": fname,
-                        "downloadUrl": meta.get("downloadUrl")
-                    }));
+    let mut items = Vec::with_capacity(scanned.len());
+    let mut mod_count = 0usize;
+    let mut rp_count = 0usize;
+    let mut sp_count = 0usize;
+    let mut unresolved_count = 0usize;
+
+    for e in scanned {
+        match e.project_type {
+            "resourcepack" => rp_count += 1,
+            "shader" => sp_count += 1,
+            _ => mod_count += 1,
+        }
+
+        let hit = e.sha1.as_ref().and_then(|h| hash_hits.get(&h.to_lowercase()));
+        let mut proj = e
+            .reg_meta
+            .get("projectId")
+            .or_else(|| e.reg_meta.get("slug"))
+            .or_else(|| e.reg_meta.get("id"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let mut ver_id = e
+            .reg_meta
+            .get("versionId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let mut dl_url = e
+            .reg_meta
+            .get("downloadUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| is_safe_modrinth_cdn_url(s))
+            .map(|s| s.to_string());
+        let mut title = e
+            .reg_meta
+            .get("name")
+            .or_else(|| e.reg_meta.get("title"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        if let Some(hval) = hit {
+            if proj.is_none() {
+                proj = hval
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+            }
+            if ver_id.is_none() {
+                ver_id = hval
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+            }
+            if dl_url.is_none() {
+                if let Some(primary) = hval.get("files").and_then(|v| v.as_array()).and_then(|arr| {
+                    arr.iter()
+                        .find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true))
+                        .or_else(|| arr.first())
+                }) {
+                    dl_url = primary
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| is_safe_modrinth_cdn_url(s))
+                        .map(|s| s.to_string());
                 }
             }
         }
-    }
 
-    // 3. Shader Packs
-    let sp_dir = game_dir.join("shaderpacks");
-    if sp_dir.exists() {
-        let meta_map = fs::read_to_string(sp_dir.join(".mod_meta.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .unwrap_or_else(|| json!({}));
+        if proj.is_none() && e.project_type == "mod" {
+            let (fid, fname_hint) = read_fabric_mod_hint(&e.path);
+            if let Some(id) = fid {
+                proj = Some(id);
+            }
+            if title.is_none() {
+                title = fname_hint;
+            }
+            unresolved_count += 1;
+        } else if proj.is_none() {
+            unresolved_count += 1;
+        }
 
-        if let Ok(entries) = fs::read_dir(&sp_dir) {
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_string();
-                if fname.to_lowercase().ends_with(".zip") {
-                    let clean = fname.replace(".zip", "");
-                    let meta = meta_map.get(&fname).cloned().unwrap_or_else(|| json!({}));
-                    items.push(json!({
-                        "id": meta.get("id").and_then(|v| v.as_str()).unwrap_or(&clean).to_lowercase(),
-                        "title": meta.get("title").and_then(|v| v.as_str()).unwrap_or(&clean),
-                        "type": "shader",
-                        "filename": fname,
-                        "downloadUrl": meta.get("downloadUrl")
-                    }));
-                }
+        let clean_fallback = e
+            .base_name
+            .trim_end_matches(".jar")
+            .trim_end_matches(".zip")
+            .to_string();
+        let mut obj = serde_json::Map::new();
+        obj.insert("t".to_string(), json!(pack_type_to_code(e.project_type)));
+        obj.insert("p".to_string(), json!(proj.unwrap_or_else(|| clean_fallback.to_lowercase())));
+        obj.insert("f".to_string(), json!(e.base_name));
+        if let Some(v) = ver_id {
+            obj.insert("v".to_string(), json!(v));
+        }
+        if let Some(u) = dl_url {
+            obj.insert("u".to_string(), json!(u));
+        }
+        if let Some(h) = e.sha1 {
+            obj.insert("h".to_string(), json!(h));
+        }
+        if let Some(t) = title {
+            if t != clean_fallback {
+                obj.insert("n".to_string(), json!(t));
             }
         }
+        if e.disabled {
+            obj.insert("d".to_string(), json!(1));
+        }
+        items.push(Value::Object(obj));
     }
 
     let payload = json!({
-        "v": 1,
+        "v": 2,
         "name": profile_name,
         "mc": mc_version,
         "loader": loader,
-        "date": Utc::now().to_rfc3339(),
         "items": items
     });
 
-    let json_str = serde_json::to_string(&payload).unwrap_or_default();
-    let seed_string = format!("SMP-PACK:{}", BASE64.encode(json_str.as_bytes()));
+    let seed_string = match encode_profile_seed_v2(&payload) {
+        Ok(s) => s,
+        Err(e) => return json!({ "success": false, "error": e }),
+    };
 
     json!({
         "success": true,
+        "format": "v2",
         "seed": seed_string,
         "seedString": seed_string,
         "code": seed_string,
         "packCode": seed_string,
         "count": items.len(),
         "itemCount": items.len(),
-        "items": items,
-        "payload": payload
+        "breakdown": {
+            "mods": mod_count,
+            "resourcepacks": rp_count,
+            "shaders": sp_count,
+            "unresolved": unresolved_count
+        },
+        "payloadSizeBytes": seed_string.len()
     })
 }
 
-/// Imports items from a seed string (SMP-PACK: or SMP-SEED:) into the specified profile.
+/// Imports items from a compact `SMP-PACK2:` (or legacy `SMP-PACK:` / `SMP-SEED:`) seed
+/// into the specified profile using bounded 8-way parallel downloads, SHA-1 deduplication,
+/// verified direct Modrinth CDN downloads, and a single atomic `.modrinth-registry.json` write.
 pub async fn import_profile_seed(
     app: Option<&AppHandle>,
     profile_id: &str,
@@ -2435,97 +2752,332 @@ pub async fn import_profile_seed(
     if profile_id.trim().is_empty() {
         return json!({ "success": false, "error": "Nejprve vytvoř nebo importuj profil." });
     }
-    if seed_string.trim().is_empty() {
-        return json!({ "success": false, "error": "Zadej platný kód balíčku." });
-    }
-
-    let mut cleaned = seed_string.trim();
-    if let Some(s) = cleaned.strip_prefix("SMP-PACK:") {
-        cleaned = s.trim();
-    } else if let Some(s) = cleaned.strip_prefix("SMP-SEED:") {
-        cleaned = s.trim();
-    }
-
-    let decoded = match BASE64.decode(cleaned.as_bytes()) {
-        Ok(b) => b,
-        Err(_) => {
-            return json!({ "success": false, "error": "Formát kódu balíčku je poškozený nebo neplatný." })
-        }
-    };
-
-    let payload: Value = match serde_json::from_slice(&decoded) {
+    let payload = match decode_profile_seed_payload(seed_string) {
         Ok(v) => v,
-        Err(_) => {
-            return json!({ "success": false, "error": "Formát kódu balíčku je poškozený nebo neplatný." })
-        }
+        Err(e) => return json!({ "success": false, "error": e }),
     };
-
     let items = match payload.get("items").and_then(|i| i.as_array()) {
         Some(arr) if !arr.is_empty() => arr.clone(),
         _ => return json!({ "success": false, "error": "Balíček neobsahuje žádné módy ani doplňky." }),
     };
 
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, Some(profile_id));
+    let profile = cfg
+        .get("profiles")
+        .and_then(|p| p.as_array())
+        .and_then(|arr| arr.iter().find(|x| x.get("id").and_then(|v| v.as_str()) == Some(profile_id)));
+    let target_mc = profile
+        .and_then(|p| p.get("version").and_then(|v| v.as_str()))
+        .or_else(|| payload.get("mc").and_then(|v| v.as_str()))
+        .unwrap_or("26.3")
+        .to_string();
+    let target_loader = profile
+        .and_then(|p| p.get("loader").and_then(|v| v.as_str()))
+        .or_else(|| payload.get("loader").and_then(|v| v.as_str()))
+        .unwrap_or("fabric")
+        .to_string();
+
+    // Ensure all 3 pack dirs exist & snapshot existing files + SHA-1 hashes for instant 0-network dedup
+    let mut existing_hashes: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    let mut existing_names: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    for ptype in ["mod", "resourcepack", "shader"] {
+        let dir = prof_dir.join(pack_type_subdir(ptype));
+        let _ = fs::create_dir_all(&dir);
+        let mut hset = HashSet::new();
+        let mut nset = HashSet::new();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let fname = e.file_name().to_string_lossy().to_string();
+                let lower = fname.to_lowercase();
+                if lower.starts_with('.') {
+                    continue;
+                }
+                nset.insert(lower.clone());
+                if lower.ends_with(".disabled") {
+                    nset.insert(lower[..lower.len() - ".disabled".len()].to_string());
+                }
+                if let Some(h) = compute_file_sha1(&p) {
+                    hset.insert(h.to_lowercase());
+                }
+            }
+        }
+        existing_hashes.insert(ptype, hset);
+        existing_names.insert(ptype, nset);
+    }
+
     let total = items.len();
-    let mut installed_count = 0;
-    let mut failed_count = 0;
-    let mut failed_items = Vec::new();
+    let progress_counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let app_arc = app.cloned();
+    let prof_dir_arc = std::sync::Arc::new(prof_dir.clone());
+    let existing_hashes_arc = std::sync::Arc::new(existing_hashes);
+    let existing_names_arc = std::sync::Arc::new(existing_names);
+    let target_mc_arc = std::sync::Arc::new(target_mc);
+    let target_loader_arc = std::sync::Arc::new(target_loader);
 
-    for (idx, it) in items.iter().enumerate() {
-        let it_title = it
-            .get("title")
-            .or_else(|| it.get("id"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Položka")
-            .to_string();
+    let results = stream::iter(items.into_iter().map(|it| {
+        let app_c = app_arc.clone();
+        let counter = progress_counter.clone();
+        let pdir = prof_dir_arc.clone();
+        let ehashes = existing_hashes_arc.clone();
+        let enames = existing_names_arc.clone();
+        let mc_v = target_mc_arc.clone();
+        let ldr = target_loader_arc.clone();
 
-        if let Some(a) = app {
-            let _ = a.emit(
-                "profile-seed-progress",
-                json!({
-                    "current": idx + 1,
-                    "total": total,
-                    "percent": ((idx + 1) * 100 / total) as u32,
-                    "title": it_title
-                }),
+        async move {
+            let ptype = pack_code_to_type(
+                it.get("t")
+                    .or_else(|| it.get("projectType"))
+                    .or_else(|| it.get("type"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mod"),
             );
-        }
+            let proj_id = it
+                .get("p")
+                .or_else(|| it.get("projectId"))
+                .or_else(|| it.get("slug"))
+                .or_else(|| it.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let raw_fname = it
+                .get("f")
+                .or_else(|| it.get("filename"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let safe_base_fname = sanitize_pack_filename(raw_fname);
+            let ver_id = it
+                .get("v")
+                .or_else(|| it.get("versionId"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let sha1_opt = it
+                .get("h")
+                .or_else(|| it.get("sha1"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_lowercase());
+            let direct_url = it
+                .get("u")
+                .or_else(|| it.get("downloadUrl"))
+                .and_then(|v| v.as_str())
+                .filter(|s| is_safe_modrinth_cdn_url(s))
+                .map(|s| s.to_string());
+            let disabled = it.get("d").and_then(|v| v.as_u64()).unwrap_or(0) == 1
+                || raw_fname.to_ascii_lowercase().ends_with(".disabled");
+            let display_title = it
+                .get("n")
+                .or_else(|| it.get("title"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(if proj_id.is_empty() { raw_fname } else { &proj_id })
+                .to_string();
 
-        let mut mod_opts = it.clone();
-        mod_opts["profileId"] = json!(profile_id);
-        if mod_opts.get("version").is_none() {
-            if let Some(mc) = payload.get("mc") {
-                mod_opts["version"] = mc.clone();
+            let target_dir = pdir.join(pack_type_subdir(ptype));
+
+            // 1. Instant skip if already installed (by SHA-1 or exact filename)
+            let already_by_hash = sha1_opt
+                .as_ref()
+                .and_then(|h| ehashes.get(ptype).map(|set| set.contains(h)))
+                .unwrap_or(false);
+            let already_by_name = safe_base_fname
+                .as_ref()
+                .and_then(|n| enames.get(ptype).map(|set| set.contains(&n.to_lowercase())))
+                .unwrap_or(false);
+
+            let outcome: (&'static str, &'static str, Option<(String, Value)>, String) =
+                if already_by_hash || already_by_name {
+                    ("skipped", ptype, None, display_title.clone())
+                } else {
+                    // 2. Fast-path: verified direct Modrinth CDN URL with retry
+                    let mut done_entry: Option<(String, Value)> = None;
+                    if let (Some(url), Some(base_fn)) = (direct_url.as_deref(), safe_base_fname.as_deref()) {
+                        let clean_base = base_fn.trim_end_matches(".disabled");
+                        let final_fn = if disabled && ptype == "mod" {
+                            format!("{}.disabled", clean_base)
+                        } else {
+                            clean_base.to_string()
+                        };
+                        let dest = target_dir.join(&final_fn);
+                        for attempt in 0..2 {
+                            if download_file_with_progress(url, &dest, sha1_opt.as_deref())
+                                .await
+                                .is_ok()
+                            {
+                                let meta = json!({
+                                    "projectId": proj_id,
+                                    "slug": proj_id,
+                                    "versionId": ver_id,
+                                    "name": display_title,
+                                    "projectType": ptype,
+                                    "downloadUrl": url,
+                                    "installedAt": Utc::now().timestamp()
+                                });
+                                done_entry = Some((final_fn, meta));
+                                break;
+                            }
+                            if attempt == 0 {
+                                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                            }
+                        }
+                    }
+
+                    // 3. Fallback: resolve compatible version on Modrinth for target MC version
+                    if done_entry.is_none() && !proj_id.is_empty() {
+                        if let Ok(ver_info) =
+                            find_best_modrinth_version(&proj_id, mc_v.as_str(), ldr.as_str(), ptype).await
+                        {
+                            if let Some(primary) = ver_info
+                                .get("files")
+                                .and_then(|v| v.as_array())
+                                .and_then(|files| {
+                                    files
+                                        .iter()
+                                        .find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true))
+                                        .or_else(|| files.first())
+                                })
+                            {
+                                if let (Some(url), Some(rf)) = (
+                                    primary.get("url").and_then(|v| v.as_str()),
+                                    primary.get("filename").and_then(|v| v.as_str()),
+                                ) {
+                                    if let Some(clean_fn) = sanitize_pack_filename(rf) {
+                                        let final_fn = if disabled && ptype == "mod" {
+                                            format!("{}.disabled", clean_fn)
+                                        } else {
+                                            clean_fn
+                                        };
+                                        let sha = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                                        if download_file_with_progress(url, &target_dir.join(&final_fn), sha)
+                                            .await
+                                            .is_ok()
+                                        {
+                                            let meta = json!({
+                                                "projectId": ver_info.get("project_id").cloned().unwrap_or_else(|| json!(proj_id)),
+                                                "slug": proj_id,
+                                                "versionId": ver_info.get("id").cloned().unwrap_or(Value::Null),
+                                                "versionNumber": ver_info.get("version_number").cloned().unwrap_or(Value::Null),
+                                                "name": display_title,
+                                                "projectType": ptype,
+                                                "downloadUrl": url,
+                                                "installedAt": Utc::now().timestamp()
+                                            });
+                                            done_entry = Some((final_fn, meta));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if done_entry.is_some() {
+                        ("installed", ptype, done_entry, display_title.clone())
+                    } else {
+                        ("failed", ptype, None, display_title.clone())
+                    }
+                };
+
+            let done = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if let Some(a) = app_c {
+                let _ = a.emit(
+                    "profile-seed-progress",
+                    json!({
+                        "current": done,
+                        "total": total,
+                        "percent": (done * 100 / total.max(1)) as u32,
+                        "title": display_title
+                    }),
+                );
             }
+            outcome
         }
-        if mod_opts.get("loader").is_none() {
-            if let Some(ldr) = payload.get("loader") {
-                mod_opts["loader"] = ldr.clone();
-            }
-        }
+    }))
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
 
-        let dl_res = if let Some(a) = app {
-            download_mod_or_pack_with_deps(a, &mod_opts).await
-        } else {
-            Err("AppHandle not provided for download".to_string())
-        };
+    let mut installed_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut failed_items = Vec::new();
+    let mut mod_ok = 0usize;
+    let mut rp_ok = 0usize;
+    let mut sp_ok = 0usize;
 
-        match dl_res {
-            Ok(res) if res.get("success").and_then(|v| v.as_bool()) == Some(true) => {
+    let mut reg_mods = read_dir_registry(&prof_dir.join("mods"));
+    let mut reg_rps = read_dir_registry(&prof_dir.join("resourcepacks"));
+    let mut reg_sps = read_dir_registry(&prof_dir.join("shaderpacks"));
+    let mut reg_mods_dirty = false;
+    let mut reg_rps_dirty = false;
+    let mut reg_sps_dirty = false;
+
+    for (status, ptype, meta_opt, title) in results {
+        match status {
+            "installed" => {
                 installed_count += 1;
+                match ptype {
+                    "resourcepack" => rp_ok += 1,
+                    "shader" => sp_ok += 1,
+                    _ => mod_ok += 1,
+                }
+                if let Some((fname, meta)) = meta_opt {
+                    match ptype {
+                        "resourcepack" => {
+                            reg_rps[&fname] = meta;
+                            reg_rps_dirty = true;
+                        }
+                        "shader" => {
+                            reg_sps[&fname] = meta;
+                            reg_sps_dirty = true;
+                        }
+                        _ => {
+                            reg_mods[&fname] = meta;
+                            reg_mods_dirty = true;
+                        }
+                    }
+                }
+            }
+            "skipped" => {
+                skipped_count += 1;
+                match ptype {
+                    "resourcepack" => rp_ok += 1,
+                    "shader" => sp_ok += 1,
+                    _ => mod_ok += 1,
+                }
             }
             _ => {
                 failed_count += 1;
-                failed_items.push(it_title);
+                failed_items.push(title);
             }
         }
+    }
+
+    if reg_mods_dirty {
+        write_dir_registry(&prof_dir.join("mods"), &reg_mods);
+    }
+    if reg_rps_dirty {
+        write_dir_registry(&prof_dir.join("resourcepacks"), &reg_rps);
+    }
+    if reg_sps_dirty {
+        write_dir_registry(&prof_dir.join("shaderpacks"), &reg_sps);
     }
 
     json!({
         "success": true,
         "total": total,
         "installedCount": installed_count,
+        "skippedCount": skipped_count,
         "failedCount": failed_count,
-        "failedItems": failed_items
+        "failedItems": failed_items,
+        "breakdown": {
+            "mods": mod_ok,
+            "resourcepacks": rp_ok,
+            "shaders": sp_ok
+        }
     })
 }
 
@@ -2542,6 +3094,75 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mychalsmp_{}_{}", label, nanos));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn test_seed_v2_roundtrip_and_compression_500_items() {
+        let mut items = Vec::new();
+        for i in 0..500 {
+            items.push(json!({
+                "t": "m",
+                "p": format!("mod_{}", i),
+                "v": format!("ver_{}", i),
+                "f": format!("mod-{}-1.0.0+26.3.jar", i),
+                "u": format!("https://cdn.modrinth.com/data/abc{}/versions/v{}/mod-{}-1.0.0+26.3.jar", i, i, i),
+                "h": format!("{:040x}", i),
+                "d": if i % 25 == 0 { 1 } else { 0 }
+            }));
+        }
+        for i in 0..20 {
+            items.push(json!({
+                "t": "r",
+                "p": format!("rp_{}", i),
+                "f": format!("pack-{}.zip", i),
+                "u": format!("https://cdn.modrinth.com/data/rp{}/pack-{}.zip", i, i)
+            }));
+        }
+        for i in 0..15 {
+            items.push(json!({
+                "t": "s",
+                "p": format!("sh_{}", i),
+                "f": format!("shader-{}.zip", i),
+                "u": format!("https://cdn.modrinth.com/data/sh{}/shader-{}.zip", i, i)
+            }));
+        }
+        let payload = json!({
+            "v": 2,
+            "name": "MegaPack",
+            "mc": "26.3",
+            "loader": "fabric",
+            "items": items
+        });
+        let raw_b64_len = BASE64.encode(serde_json::to_vec(&payload).unwrap()).len();
+        let v2_code = encode_profile_seed_v2(&payload).unwrap();
+        assert!(v2_code.starts_with("SMP-PACK2:"));
+        assert!(
+            v2_code.len() * 3 < raw_b64_len,
+            "expected >3x compression: v2={} vs raw_b64={}",
+            v2_code.len(),
+            raw_b64_len
+        );
+
+        let decoded = decode_profile_seed_payload(&v2_code).unwrap();
+        let dec_items = decoded.get("items").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(dec_items.len(), 535);
+        assert_eq!(dec_items[0].get("d").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(pack_code_to_type(dec_items[505]["t"].as_str().unwrap()), "resourcepack");
+        assert_eq!(pack_code_to_type(dec_items[525]["t"].as_str().unwrap()), "shader");
+        assert_eq!(sanitize_pack_filename("../../evil.jar"), Some("evil.jar".to_string()));
+    }
+
+    #[test]
+    fn test_decode_profile_seed_legacy_v1_compat() {
+        let legacy_json = json!({
+            "v": 1,
+            "mc": "26.3",
+            "loader": "fabric",
+            "items": [{ "id": "sodium", "type": "mod", "filename": "sodium.jar" }]
+        });
+        let legacy = format!("SMP-PACK:{}", BASE64.encode(legacy_json.to_string().as_bytes()));
+        let decoded = decode_profile_seed_payload(&legacy).unwrap();
+        assert_eq!(decoded["items"][0]["id"], "sodium");
     }
 
     #[test]

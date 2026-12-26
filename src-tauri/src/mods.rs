@@ -400,7 +400,7 @@ const MODRINTH_SEARCH_CACHE_MAX: usize = 40;
 const MODRINTH_PROJECT_CACHE_TTL: Duration = Duration::from_secs(600);
 const MODRINTH_PROJECT_CACHE_MAX: usize = 120;
 
-fn modrinth_client() -> reqwest::Client {
+pub(crate) fn modrinth_client() -> reqwest::Client {
     MODRINTH_HTTP_CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
@@ -794,7 +794,7 @@ fn normalize_modrinth_search_hits(data: &mut Value) {
     }
 }
 
-fn read_dir_registry(dir: &Path) -> Value {
+pub(crate) fn read_dir_registry(dir: &Path) -> Value {
     let reg_path = dir.join(".modrinth-registry.json");
     if let Ok(raw) = fs::read_to_string(&reg_path) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -806,7 +806,7 @@ fn read_dir_registry(dir: &Path) -> Value {
     json!({})
 }
 
-fn write_dir_registry(dir: &Path, registry: &Value) {
+pub(crate) fn write_dir_registry(dir: &Path, registry: &Value) {
     let _ = fs::create_dir_all(dir);
     let reg_path = dir.join(".modrinth-registry.json");
     if let Ok(s) = serde_json::to_string_pretty(registry) {
