@@ -1112,13 +1112,13 @@
                     <div class="illegal-mod-item">
                         <div class="illegal-mod-meta">
                             <div class="illegal-mod-name-row">
-                                <span class="illegal-mod-name">${escapeHtml(m.modName)}</span>
-                                <span class="illegal-mod-pill">${escapeHtml(m.categoryLabel)}</span>
+                                <span class="illegal-mod-name">${escapeHtml(m.modName || m.name || m.filename || 'Nepovolený mód')}</span>
+                                <span class="illegal-mod-pill">${escapeHtml(m.categoryLabel || m.category || 'Nepovolený')}</span>
                             </div>
-                            <span class="illegal-mod-file"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg> ${escapeHtml(m.filename)}</span>
-                            <span class="illegal-mod-reason"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> ${escapeHtml(m.reason)}</span>
+                            <span class="illegal-mod-file"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg> ${escapeHtml(m.filename || '')}</span>
+                            <span class="illegal-mod-reason"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> ${escapeHtml(m.reason || 'Nepovolená modifikace pro MYCHAL SMP.')}</span>
                         </div>
-                        <button class="btn-disable-single-mod" data-filename="${escapeHtml(m.filename)}">Zakázat</button>
+                        <button class="btn-disable-single-mod" data-filename="${escapeHtml(m.filename || '')}">Zakázat</button>
                     </div>
                 `).join('');
 

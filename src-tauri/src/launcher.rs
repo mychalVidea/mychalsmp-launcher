@@ -695,9 +695,13 @@ pub fn apply_capability_launch_tuning(
         high_priority = cfg_bool(config, "winHighPriority", true);
     }
 
-    // 3. User Custom Env Vars (applied LAST so manual overrides always win)
+    // 3. User Custom Env Vars (applied LAST so manual overrides always win,
+    // except OpenGL-only variables which are blocked when native Vulkan backend is active)
     if let Some(custom_val) = config.get("customEnvVars") {
         for (k, v) in parse_custom_env_vars(custom_val) {
+            if is_vulkan_backend && is_opengl_only_env_var(&k) {
+                continue;
+            }
             env_vars.insert(k, v);
         }
     }
@@ -711,6 +715,25 @@ pub fn apply_capability_launch_tuning(
     }
 
     (wrapper, high_priority)
+}
+
+pub fn is_opengl_only_env_var(key: &str) -> bool {
+    matches!(
+        key.trim(),
+        "__GL_MaxFramesAllowed"
+            | "__GL_THREADED_OPTIMIZATIONS"
+            | "__GL_YIELD"
+            | "__GL_SYNC_TO_VBLANK"
+            | "__GL_GSYNC_ALLOWED"
+            | "__GL_VRR_ALLOWED"
+            | "__GLX_VENDOR_LIBRARY_NAME"
+            | "mesa_glthread"
+            | "MESA_NO_ERROR"
+            | "vblank_mode"
+            | "MESA_LOADER_DRIVER_OVERRIDE"
+            | "GALLIUM_DRIVER"
+            | "LIBGL_ALWAYS_SOFTWARE"
+    )
 }
 
 /// Detects dedicated GPU VRAM in MB when exposed without blocking (Linux sysfs / nvidia-smi).
@@ -1525,6 +1548,33 @@ mod capability_gating_tests {
     }
 
     #[test]
+    fn test_vulkan_blocks_opengl_only_custom_env_vars() {
+        let caps = base_linux_nvidia_wayland_caps();
+        let cfg = serde_json::json!({
+            "graphicsBackend": "vulkan",
+            "customEnvVars": "__GL_MaxFramesAllowed=1\nmesa_glthread=true\n__GL_THREADED_OPTIMIZATIONS=1\n__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1\nMANGOHUD=1\n"
+        });
+        let mut jvm = Vec::new();
+        let mut game = vec!["--version".to_string(), "26.3".to_string()];
+        let mut env = HashMap::new();
+        apply_capability_launch_tuning(
+            &cfg,
+            TargetOs::Linux,
+            &caps,
+            &[],
+            &mut jvm,
+            &mut game,
+            &mut env,
+            None,
+        );
+        assert!(!env.contains_key("__GL_MaxFramesAllowed"));
+        assert!(!env.contains_key("mesa_glthread"));
+        assert!(!env.contains_key("__GL_THREADED_OPTIMIZATIONS"));
+        assert_eq!(env.get("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP").map(String::as_str), Some("1"));
+        assert_eq!(env.get("MANGOHUD").map(String::as_str), Some("1"));
+    }
+
+    #[test]
     fn test_custom_env_vars_string_object_and_gamemode_dedup() {
         let caps = base_linux_nvidia_wayland_caps();
         let cfg = serde_json::json!({
@@ -2163,7 +2213,11 @@ pub fn get_available_javas() -> Vec<JavaCandidate> {
         if seen.insert(cand.clone()) {
             let major = get_java_major_version(&cand);
             if major > 0 {
-                let label = format!("Java {} ({})", major, cand.display());
+                let label = if is_smp_jre_binary(&cand) {
+                    format!("SMP-JRE {} · GraalVM CE ({})", major, cand.display())
+                } else {
+                    format!("Java {} ({})", major, cand.display())
+                };
                 result.push(JavaCandidate {
                     path: cand,
                     major,
@@ -2173,7 +2227,11 @@ pub fn get_available_javas() -> Vec<JavaCandidate> {
         }
     }
 
-    result.sort_by(|a, b| b.major.cmp(&a.major));
+    result.sort_by(|a, b| {
+        b.major
+            .cmp(&a.major)
+            .then_with(|| is_smp_jre_binary(&b.path).cmp(&is_smp_jre_binary(&a.path)))
+    });
     result
 }
 
@@ -2325,6 +2383,43 @@ async fn resolve_github_graalvm_ce25_url(
 pub fn is_smp_jre_binary(java_path: &Path) -> bool {
     let lower = java_path.to_string_lossy().to_ascii_lowercase();
     lower.contains("smp-jre-25") || lower.contains("graalvm")
+}
+
+/// Appends Java 25 JEP 519 Compact Object Headers when Beta Deep Optimizations are enabled,
+/// unless explicitly configured or running with ParallelGC (which can trigger HotSpot SIGSEGV
+/// in `TypeStackSlotEntries::clean_weak_klass_links` on Temurin 25).
+pub fn append_compact_object_headers_flag(
+    jvm_args: &mut Vec<String>,
+    deep_opt_enabled: bool,
+    java_major: u32,
+) {
+    if !deep_opt_enabled || java_major < 25 {
+        return;
+    }
+    let has_coh_flag = jvm_args
+        .iter()
+        .any(|a| a == "-XX:+UseCompactObjectHeaders" || a == "-XX:-UseCompactObjectHeaders");
+    let uses_parallel_gc = jvm_args.iter().any(|a| a == "-XX:+UseParallelGC");
+    if !has_coh_flag && !uses_parallel_gc {
+        jvm_args.push("-XX:+UseCompactObjectHeaders".to_string());
+    }
+}
+
+/// Extracts a reliable process exit code, mapping Unix signal terminations (e.g. SIGSEGV=11)
+/// to POSIX `128 + signal` (e.g. `139`) instead of `0`, so signal crashes trigger crash analysis.
+fn extract_exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .code()
+            .or_else(|| status.signal().map(|s| 128 + s))
+            .unwrap_or(-1)
+    }
+    #[cfg(not(unix))]
+    {
+        status.code().unwrap_or(-1)
+    }
 }
 
 /// Appends GraalVM JVMCI JIT flags strictly when executing SMP-JRE (GraalVM CE 25).
@@ -2999,24 +3094,9 @@ where
 {
     let target_version = get_required_java_version(mc_version);
 
-    // 1. Check custom path in config (exact major match for legacy MC < 26.x to avoid Mixin/ASM breakage on Java 25)
-    let mut has_custom_java = false;
-    if let Some(custom_path_str) = config.get("javaPath").and_then(|v| v.as_str()) {
-        let trimmed = custom_path_str.trim();
-        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
-            let custom_path = PathBuf::from(trimmed);
-            if custom_path.exists() {
-                has_custom_java = true;
-                let major = get_java_major_version(&custom_path);
-                if (target_version >= 25 && major >= target_version) || major == target_version {
-                    return Ok(custom_path);
-                }
-            }
-        }
-    }
-
-    // 1b. Optional Beta SMP-JRE (GraalVM CE 25) for Java 25 games with automatic fallback to standard Java 25
-    if !has_custom_java && target_version == 25 && cfg_bool(config, "useSmpJre", false) {
+    // 1. Optional Beta SMP-JRE (GraalVM CE 25) takes priority for Java 25 games when enabled,
+    // even if javaPath holds a previously auto-detected system Java 25; falls back cleanly on error.
+    if target_version == 25 && cfg_bool(config, "useSmpJre", false) {
         match download_and_install_smp_jre_25(base_dir, &on_progress).await {
             Ok(graal_java) => return Ok(graal_java),
             Err(e) => {
@@ -3026,7 +3106,21 @@ where
         }
     }
 
-    // 2. Try local/system detection matching target version
+    // 2. Check custom path in config (exact major match for legacy MC < 26.x to avoid Mixin/ASM breakage on Java 25)
+    if let Some(custom_path_str) = config.get("javaPath").and_then(|v| v.as_str()) {
+        let trimmed = custom_path_str.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+            let custom_path = PathBuf::from(trimmed);
+            if custom_path.exists() {
+                let major = get_java_major_version(&custom_path);
+                if (target_version >= 25 && major >= target_version) || major == target_version {
+                    return Ok(custom_path);
+                }
+            }
+        }
+    }
+
+    // 3. Try local/system detection matching target version
     if let Some(detected) = detect_java_path_exact(target_version) {
         return Ok(detected);
     }
@@ -4648,12 +4742,7 @@ pub fn construct_launch_spec(
 
     let deep_opt_enabled = cfg_bool(config, "deepOptimizations", false);
     // Java 25 JEP 519 (Project Lilliput): 8-byte Compact Object Headers (Beta toggle)
-    let has_coh_flag = jvm_args
-        .iter()
-        .any(|a| a == "-XX:+UseCompactObjectHeaders" || a == "-XX:-UseCompactObjectHeaders");
-    if deep_opt_enabled && java_major >= 25 && !has_coh_flag {
-        jvm_args.push("-XX:+UseCompactObjectHeaders".to_string());
-    }
+    append_compact_object_headers_flag(&mut jvm_args, deep_opt_enabled, java_major);
     // SMP-JRE (GraalVM CE 25): enable Graal JVMCI JIT only when running from smp-jre-25 / graalvm runtime
     append_smp_jre_graal_flags(&mut jvm_args, java_path, java_major);
 
@@ -5784,6 +5873,8 @@ async fn spawn_game_process_internal<R: Runtime>(
         if added > 0 {
             eprintln!("[OPT-SYNC] Automaticky doplněno {} optimalizačních módů pro MC {}", added, mc_version);
         }
+        // Re-apply OneConfig defaults AFTER opt-sync so freshly downloaded OneConfig never shows the ESC button or steals Right Shift on first launch
+        crate::mods::ensure_oneconfig_yields_right_shift(&game_instance_dir);
     }
 
     // Runtime core JAR injection via -Dfabric.addMods (keeps smpclient.jar out of profile mods/)
@@ -6337,7 +6428,7 @@ async fn spawn_game_process_internal<R: Runtime>(
     }
     let status = wait_res?;
     finished_flag.store(true, Ordering::SeqCst);
-    let exit_code = status.code().unwrap_or(0);
+    let exit_code = extract_exit_code(status);
 
     // Finalize or auto-heal Project Leyden AOT Cache (always remove sidecar .tmp.config)
     if let (Some(ref tmp_p), Some(ref final_p)) = (&spec.aot_output_tmp, &spec.aot_output_final) {
@@ -7381,12 +7472,46 @@ mod tests {
     fn test_java25_compact_object_headers_beta_gating() {
         let mut j25_off = vec!["-XX:+UseZGC".to_string()];
         append_java_version_safe_flags(&mut j25_off, 25, TargetOs::Windows);
+        append_compact_object_headers_flag(&mut j25_off, false, 25);
         assert!(!j25_off.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
 
-        // Explicitly opting out is preserved by build_jvm_gc_and_tuning_args
+        // Explicitly opting out is preserved
         let mut j25_opt_out = vec!["-XX:-UseCompactObjectHeaders".to_string()];
         append_java_version_safe_flags(&mut j25_opt_out, 25, TargetOs::Linux);
+        append_compact_object_headers_flag(&mut j25_opt_out, true, 25);
         assert!(!j25_opt_out.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+
+        // ParallelGC suppresses CompactObjectHeaders to avoid HotSpot JDK 25 SIGSEGV
+        let mut j25_parallel = vec!["-XX:+UseParallelGC".to_string()];
+        append_compact_object_headers_flag(&mut j25_parallel, true, 25);
+        assert!(!j25_parallel.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+
+        // G1GC and ZGC receive CompactObjectHeaders on Java 25 with deepOptimizations enabled
+        let mut j25_g1 = vec!["-XX:+UseG1GC".to_string()];
+        append_compact_object_headers_flag(&mut j25_g1, true, 25);
+        assert!(j25_g1.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+
+        let mut j25_zgc = vec!["-XX:+UseZGC".to_string()];
+        append_compact_object_headers_flag(&mut j25_zgc, true, 25);
+        assert!(j25_zgc.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+
+        // Java < 25 never receives CompactObjectHeaders
+        let mut j21_g1 = vec!["-XX:+UseG1GC".to_string()];
+        append_compact_object_headers_flag(&mut j21_g1, true, 21);
+        assert!(!j21_g1.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_extract_exit_code_maps_unix_signals() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(extract_exit_code(std::process::ExitStatus::from_raw(0)), 0);
+        // Normal exit code 1 (wait status = 1 << 8)
+        assert_eq!(extract_exit_code(std::process::ExitStatus::from_raw(1 << 8)), 1);
+        // Killed by SIGSEGV (signal 11) -> 128 + 11 = 139
+        assert_eq!(extract_exit_code(std::process::ExitStatus::from_raw(11)), 139);
+        // Killed by SIGABRT (signal 6) -> 128 + 6 = 134
+        assert_eq!(extract_exit_code(std::process::ExitStatus::from_raw(6)), 134);
     }
 
     #[test]

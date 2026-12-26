@@ -1586,6 +1586,7 @@
 
             const checkUseSmpJre = document.getElementById('checkUseSmpJre');
             if (checkUseSmpJre) checkUseSmpJre.checked = currentConfig.useSmpJre === true;
+            if (typeof syncSmpJreRuntimeHint === 'function') syncSmpJreRuntimeHint();
 
             const jvmArgsInput = document.getElementById('jvmArgsInput');
             if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();

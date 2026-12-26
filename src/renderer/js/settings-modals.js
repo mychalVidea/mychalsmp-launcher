@@ -2,6 +2,14 @@
  * MYCHAL SMP Launcher - Settings, Java/Cache Cleaner & Profile Modals (Create / Import / Upgrade / Settings)
  */
 
+    function syncSmpJreRuntimeHint() {
+        const chk = document.getElementById('checkUseSmpJre');
+        const note = document.getElementById('smpJreActiveNote');
+        if (note) {
+            note.style.display = (chk && chk.checked) ? 'block' : 'none';
+        }
+    }
+
     // ── Java & Settings Handlers ────────────────────────────────────────────
     async function detectAvailableJavas() {
         try {
@@ -17,7 +25,14 @@
                     javaDetectedList.querySelectorAll('.java-pill').forEach(pill => {
                         pill.addEventListener('click', () => {
                             if (javaPathInput) {
-                                javaPathInput.value = pill.dataset.path;
+                                const chosen = pill.dataset.path || '';
+                                javaPathInput.value = chosen;
+                                const chk = document.getElementById('checkUseSmpJre');
+                                if (chk) {
+                                    const lower = chosen.toLowerCase();
+                                    chk.checked = lower.includes('smp-jre-25') || lower.includes('graalvm');
+                                    syncSmpJreRuntimeHint();
+                                }
                                 autoSaveSettings(true);
                             }
                         });
@@ -411,7 +426,10 @@
 
     const checkUseSmpJreEl = document.getElementById('checkUseSmpJre');
     if (checkUseSmpJreEl) {
-        checkUseSmpJreEl.addEventListener('change', () => autoSaveSettings(true));
+        checkUseSmpJreEl.addEventListener('change', () => {
+            syncSmpJreRuntimeHint();
+            autoSaveSettings(true);
+        });
     }
 
     document.querySelectorAll('input[name="res"]').forEach(radio => {
@@ -431,44 +449,138 @@
         jvmArgsEl.addEventListener('change', () => autoSaveSettings(true));
     }
 
+    const OPENGL_ONLY_ENV_KEYS = new Set([
+        '__GL_MaxFramesAllowed',
+        '__GL_THREADED_OPTIMIZATIONS',
+        '__GL_YIELD',
+        '__GL_SYNC_TO_VBLANK',
+        '__GL_GSYNC_ALLOWED',
+        '__GL_VRR_ALLOWED',
+        '__GLX_VENDOR_LIBRARY_NAME',
+        'mesa_glthread',
+        'MESA_NO_ERROR',
+        'vblank_mode',
+        'MESA_LOADER_DRIVER_OVERRIDE',
+        'GALLIUM_DRIVER',
+        'LIBGL_ALWAYS_SOFTWARE'
+    ]);
+
+    function getActiveGraphicsBackendMode(info) {
+        const checked = document.querySelector('input[name="graphicsBackend"]:checked')?.value;
+        const raw = String(checked || currentConfig?.graphicsBackend || 'default').toLowerCase();
+        if (raw === 'vulkan' && info?.hasVulkan !== false) return 'vulkan';
+        if (raw === 'opengl') return 'opengl';
+        return 'default';
+    }
+
     function buildEnvVarSuggestions(info) {
         const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
         const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
-        if (isWindows) return [];
-
+        const backend = getActiveGraphicsBackendMode(info);
+        const isVulkan = backend === 'vulkan';
         const list = [];
+
+        if (isWindows) {
+            if (isVulkan) {
+                list.push({
+                    key: 'DISABLE_VK_LAYER_VALVE_steam_overlay_1',
+                    value: '1',
+                    desc: 'Vypne Steam Overlay Vulkan vrstvu (stabilnější frametime a méně konfliktů).'
+                });
+                list.push({
+                    key: 'DISABLE_VK_LAYER_EOS_OVERLAY_1',
+                    value: '1',
+                    desc: 'Vypne Epic Games Overlay Vulkan vrstvu pro nižší režii snímků.'
+                });
+                if (info?.hasAmdGpu && info?.isHybridGpu) {
+                    list.push({
+                        key: 'DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1',
+                        value: '1',
+                        desc: 'Obchází přepínací vrstvu AMD Switchable Graphics při problémech s Vulkanem.'
+                    });
+                }
+            }
+            list.push({
+                key: 'ALSOFT_DRIVERS',
+                value: 'wasapi',
+                desc: 'Použije nativní Windows WASAPI audio backend v OpenAL (nižší latence zvuku).'
+            });
+            return list;
+        }
+
         const hasAmdOrIntel = !!(info?.hasAmdGpu || info?.hasIntelGpu);
-        if (hasAmdOrIntel || !info?.hasNvidiaProprietary) {
-            list.push({
-                key: 'mesa_glthread',
-                value: 'true',
-                desc: 'Vícevláknový OpenGL v ovladači Mesa (vyšší FPS na multi-core CPU).'
-            });
-            list.push({
-                key: 'MESA_SHADER_CACHE_MAX_SIZE',
-                value: '2G',
-                desc: 'Rozšíří diskovou cache shaderů Mesa pro plynulejší načítání chunků.'
-            });
+
+        if (isVulkan) {
+            if (info?.hasNvidiaProprietary) {
+                list.push({
+                    key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
+                    value: '1',
+                    desc: 'Zabrání mazání diskové shader cache NVIDIA (platí pro Vulkan i OpenGL).'
+                });
+                list.push({
+                    key: '__GL_SHADER_DISK_CACHE_SIZE',
+                    value: '4294967296',
+                    desc: 'Zvětší limit NVIDIA shader cache na 4 GB pro rychlejší načítání Vulkan pipeline.'
+                });
+                if (info?.isHybridGpu) {
+                    list.push({
+                        key: '__VK_LAYER_NV_optimus',
+                        value: 'NVIDIA_only',
+                        desc: 'Vynutí dedikovanou NVIDIA GPU ve Vulkanu na hybridních sestavách.'
+                    });
+                }
+            }
+            if (info?.hasAmdGpu) {
+                list.push({
+                    key: 'RADV_PERFTEST',
+                    value: 'gpl',
+                    desc: 'RADV Graphics Pipeline Library — minimalizuje záseky při kompilaci Vulkan shaderů.'
+                });
+                list.push({
+                    key: 'AMD_VULKAN_ICD',
+                    value: 'RADV',
+                    desc: 'Vynutí rychlý open-source Vulkan ovladač RADV (místo AMDVLK).'
+                });
+            }
+            if (hasAmdOrIntel) {
+                list.push({
+                    key: 'MESA_VK_WSI_PRESENT_MODE',
+                    value: 'immediate',
+                    desc: 'Vypne Vulkan VSync v Mesa WSI pro maximální FPS a nejnižší input lag.'
+                });
+                list.push({
+                    key: 'MESA_SHADER_CACHE_MAX_SIZE',
+                    value: '4G',
+                    desc: 'Rozšíří diskovou cache Vulkan shaderů Mesa na 4 GB.'
+                });
+            }
+        } else {
+            if (hasAmdOrIntel || !info?.hasNvidiaProprietary) {
+                list.push({
+                    key: 'mesa_glthread',
+                    value: 'true',
+                    desc: 'Vícevláknový OpenGL v ovladači Mesa (vyšší FPS na multi-core CPU).'
+                });
+                list.push({
+                    key: 'MESA_SHADER_CACHE_MAX_SIZE',
+                    value: '2G',
+                    desc: 'Rozšíří diskovou cache shaderů Mesa pro plynulejší načítání chunků.'
+                });
+            }
+            if (info?.hasNvidiaProprietary) {
+                list.push({
+                    key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
+                    value: '1',
+                    desc: 'Zabrání ořezávání NVIDIA shader cache mezi spuštěními.'
+                });
+                list.push({
+                    key: '__GL_MaxFramesAllowed',
+                    value: '1',
+                    desc: 'Omezí frontu předrenderovaných snímků v OpenGL ovladači NVIDIA (nižší input lag).'
+                });
+            }
         }
-        if (info?.hasAmdGpu && info?.hasVulkan) {
-            list.push({
-                key: 'RADV_PERFTEST',
-                value: 'gpl',
-                desc: 'RADV Graphics Pipeline Library — minimalizuje záseky při kompilaci shaderů.'
-            });
-        }
-        if (info?.hasNvidiaProprietary) {
-            list.push({
-                key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
-                value: '1',
-                desc: 'Zabrání ořezávání NVIDIA shader cache mezi spuštěními.'
-            });
-            list.push({
-                key: '__GL_MaxFramesAllowed',
-                value: '1',
-                desc: 'Omezí frontu předrenderovaných snímků v ovladači NVIDIA (nižší input lag).'
-            });
-        }
+
         list.push({
             key: 'PULSE_LATENCY_MSEC',
             value: '30',
@@ -477,7 +589,9 @@
         list.push({
             key: 'MANGOHUD',
             value: '1',
-            desc: 'Zapne MangoHud překryv s FPS a frametime grafem (je-li nainstalován).'
+            desc: isVulkan
+                ? 'Zapne MangoHud překryv s FPS a frametime grafem (nativní Vulkan vrstva).'
+                : 'Zapne MangoHud překryv s FPS a frametime grafem (je-li nainstalován).'
         });
         return list;
     }
@@ -495,6 +609,22 @@
             map.set(k, v);
         }
         return map;
+    }
+
+    function stripOpenGlEnvVarsFromInput() {
+        const input = document.getElementById('customEnvVarsInput');
+        if (!input) return;
+        const kept = String(input.value || '').split(/\r?\n/).filter(line => {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) return trimmed.length > 0;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) return true;
+            const k = trimmed.slice(0, eqIdx).trim().replace(/^export\s+/i, '').trim();
+            return !OPENGL_ONLY_ENV_KEYS.has(k);
+        });
+        input.value = kept.join('\n');
+        renderEnvVarSuggestions(cachedSystemInfo);
+        autoSaveSettings(true);
     }
 
     function toggleEnvSuggestion(key, value) {
@@ -535,31 +665,50 @@
         const input = document.getElementById('customEnvVarsInput');
         if (!grid) return;
 
+        const backend = getActiveGraphicsBackendMode(info);
+        const isVulkan = backend === 'vulkan';
+        const backendLabel = isVulkan ? 'Vulkan' : (backend === 'opengl' ? 'OpenGL' : 'Výchozí');
+
         const suggestions = buildEnvVarSuggestions(info);
         if (meta) {
             const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
             const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
             if (isWindows) {
-                meta.textContent = info?.gpuName ? `Windows • ${info.gpuName}` : 'Windows';
+                meta.textContent = info?.gpuName ? `Windows • ${info.gpuName} • ${backendLabel}` : `Windows • ${backendLabel}`;
             } else {
                 const gpuLabel = info?.gpuName ? info.gpuName.replace(/NVIDIA Corporation\s*/i, '') : 'Linux';
-                meta.textContent = `Linux • ${gpuLabel}`;
+                meta.textContent = `Linux • ${gpuLabel} • ${backendLabel}`;
             }
         }
 
+        const activeMap = parseEnvLinesMap(input ? input.value : '');
+        const blockedGlKeys = isVulkan
+            ? Array.from(activeMap.keys()).filter(k => OPENGL_ONLY_ENV_KEYS.has(k.replace(/^export\s+/i, '').trim()))
+            : [];
+
+        const blockedNoticeHtml = blockedGlKeys.length > 0
+            ? `<div style="grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(245, 21, 21, 0.08); border: 1px solid rgba(245, 21, 21, 0.22); font-size: 12px; color: #94a3b8;">
+                <span>OpenGL proměnné (<code style="color: #e2e8f0;">${escapeHtml(blockedGlKeys.join(', '))}</code>) jsou v režimu Vulkan při spuštění automaticky blokovány.</span>
+                <button type="button" id="btnStripOpenGlEnvVars" style="flex-shrink: 0; background: #18181c; color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12); border-radius: 7px; padding: 4px 10px; font-size: 11px; cursor: pointer;">Vyčistit</button>
+            </div>`
+            : '';
+
         if (suggestions.length === 0) {
-            grid.innerHTML = '<div class="env-suggestions-empty">Na Windows řídí GPU a prioritu přepínače Výkon systému výše. Vlastní KEY=VALUE můžete přidat ručně do pole výše.</div>';
-            return;
+            grid.innerHTML = blockedNoticeHtml + '<div class="env-suggestions-empty">Vlastní KEY=VALUE můžete přidat ručně do pole výše.</div>';
+        } else {
+            grid.innerHTML = blockedNoticeHtml + suggestions.map(item => {
+                const isApplied = activeMap.has(item.key) && activeMap.get(item.key) === item.value;
+                const iconSvg = isApplied
+                    ? '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                    : '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+                return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}"><div class="env-suggest-body"><div class="env-suggest-kv">${escapeHtml(item.key)}=${escapeHtml(item.value)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div></div>${iconSvg}</button>`;
+            }).join('');
         }
 
-        const activeMap = parseEnvLinesMap(input ? input.value : '');
-        grid.innerHTML = suggestions.map(item => {
-            const isApplied = activeMap.has(item.key) && activeMap.get(item.key) === item.value;
-            const iconSvg = isApplied
-                ? '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
-                : '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-            return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}"><div class="env-suggest-body"><div class="env-suggest-kv">${escapeHtml(item.key)}=${escapeHtml(item.value)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div></div>${iconSvg}</button>`;
-        }).join('');
+        const stripBtn = document.getElementById('btnStripOpenGlEnvVars');
+        if (stripBtn) {
+            stripBtn.addEventListener('click', stripOpenGlEnvVarsFromInput);
+        }
 
         grid.querySelectorAll('.env-suggest-card').forEach(btn => {
             btn.addEventListener('click', () => {

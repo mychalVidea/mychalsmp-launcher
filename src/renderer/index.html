@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.22">
+    <link rel="stylesheet" href="css/style.css?v=1.9.24">
 </head>
 
 <body>
@@ -1318,21 +1318,27 @@
                                     <label class="loading-theme-card">
                                         <input type="radio" name="loadingTheme" value="obsidian" checked>
                                         <div class="loading-theme-card-inner">
-                                            <div class="loading-theme-preview" aria-hidden="true">
-                                                <svg viewBox="0 0 120 56" fill="none">
-                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
-                                                    <ellipse cx="60" cy="36" rx="12" ry="2" fill="rgba(0,0,0,0.55)"/>
-                                                    <polygon points="60,11 72,17 60,23 48,17" fill="#2a2a33"/>
-                                                    <polygon points="48,17 60,23 60,34 48,28" fill="#1a1a21"/>
-                                                    <polygon points="72,17 60,23 60,34 72,28" fill="#121216"/>
-                                                    <polyline points="48,17 60,23 72,17" stroke="#0a67e5" stroke-width="1" stroke-linecap="round"/>
-                                                    <rect x="38" y="42" width="44" height="2" rx="1" fill="#1a1a20"/>
-                                                    <rect x="38" y="42" width="26" height="2" rx="1" fill="#0a67e5"/>
-                                                </svg>
+                                            <div class="loading-theme-preview loading-theme-preview-obsidian" aria-hidden="true">
+                                                <div class="obsidian-cube-stage">
+                                                    <div class="obsidian-cube-float">
+                                                        <div class="obsidian-cube">
+                                                            <span class="obsidian-face obsidian-face-front"></span>
+                                                            <span class="obsidian-face obsidian-face-back"></span>
+                                                            <span class="obsidian-face obsidian-face-right"></span>
+                                                            <span class="obsidian-face obsidian-face-left"></span>
+                                                            <span class="obsidian-face obsidian-face-top"></span>
+                                                            <span class="obsidian-face obsidian-face-bottom"></span>
+                                                        </div>
+                                                    </div>
+                                                    <div class="obsidian-cube-shadow"></div>
+                                                </div>
+                                                <div class="obsidian-preview-bar">
+                                                    <span class="obsidian-preview-bar-fill"></span>
+                                                </div>
                                             </div>
                                             <div class="loading-theme-meta">
                                                 <span class="loading-theme-name">Obsidian</span>
-                                                <span class="loading-theme-sub">Čistá bloková kostka se stínem</span>
+                                                <span class="loading-theme-sub">Otáčející se 3D blok obsidiánu</span>
                                             </div>
                                         </div>
                                     </label>
@@ -1616,6 +1622,9 @@
                                             placeholder="Výchozí: Java 25...">
                                         <button type="button" class="mc-btn mc-btn-secondary"
                                             id="btnDetectJava">Detekovat</button>
+                                    </div>
+                                    <div id="smpJreActiveNote" style="display: none; margin-top: 8px; font-size: 12px; color: #94a3b8; line-height: 1.45;">
+                                        Aktivní <span style="color: #0a67e5; font-weight: 600;">SMP-JRE 25 · GraalVM CE</span> — pro MC 26.x má přednost před ruční cestou výše (stáhne se automaticky při příštím spuštění).
                                     </div>
                                     <div class="java-detected-pills" id="javaDetectedList"></div>
                                 </div>
@@ -3432,12 +3441,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.8"></script>
-    <script src="js/app.js?v=1.9.12"></script>
-    <script src="js/servers-warden.js?v=1.0.5"></script>
+    <script src="js/app.js?v=1.9.13"></script>
+    <script src="js/servers-warden.js?v=1.0.6"></script>
     <script src="js/profiles-launch.js?v=1.0.6"></script>
     <script src="js/mods-catalog.js?v=1.0.8"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.11"></script>
+    <script src="js/settings-modals.js?v=1.0.13"></script>
     <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 

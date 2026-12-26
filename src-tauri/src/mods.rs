@@ -3186,42 +3186,8 @@ pub fn apply_pending_mod_toggles(game_dir: &Path) -> usize {
 ///   to Right Control (`["key.keyboard.right.control"]`) so Right Shift always opens SMPClient's menu.
 /// - Seeds `config/oneconfig.json` on first launch when OneConfig is installed in `mods/`.
 /// - Preserves any custom user keybind (e.g. modified shortcuts, other keys, or unbound).
-pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
-    let cfg_path = game_dir.join("config").join("oneconfig.json");
-    let has_oneconfig_jar = fs::read_dir(game_dir.join("mods"))
-        .ok()
-        .map(|entries| {
-            entries.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                (n.ends_with(".jar") || n.ends_with(".jar.disabled")) && n.contains("oneconfig")
-            })
-        })
-        .unwrap_or(false);
-
-    if !cfg_path.is_file() {
-        if !has_oneconfig_jar {
-            return false;
-        }
-        if let Some(parent) = cfg_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let seed = json!({
-            "pauseMenuButton": false,
-            "profileSwitchToast": false,
-            "allowNetworkRequests": false,
-            "showFirstLaunchMessage": false,
-            "oneConfigKeybind": {
-                "class": "org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind",
-                "keyCodes": ["key.keyboard.right.control"]
-            }
-        });
-        if let Ok(raw) = serde_json::to_string_pretty(&seed) {
-            return fs::write(&cfg_path, raw).is_ok();
-        }
-        return false;
-    }
-
-    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+fn patch_oneconfig_json_file(cfg_path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(cfg_path) else {
         return false;
     };
     let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
@@ -3276,9 +3242,64 @@ pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
         return false;
     }
     if let Ok(next) = serde_json::to_string_pretty(&val) {
-        return fs::write(&cfg_path, next).is_ok();
+        return fs::write(cfg_path, next).is_ok();
     }
     false
+}
+
+pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
+    let cfg_path = game_dir.join("config").join("oneconfig.json");
+    let has_oneconfig_jar = fs::read_dir(game_dir.join("mods"))
+        .ok()
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                (n.ends_with(".jar") || n.ends_with(".jar.disabled")) && n.contains("oneconfig")
+            })
+        })
+        .unwrap_or(false);
+
+    let mut any_changed = false;
+
+    if !cfg_path.is_file() {
+        if has_oneconfig_jar {
+            if let Some(parent) = cfg_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let seed = json!({
+                "pauseMenuButton": false,
+                "profileSwitchToast": false,
+                "allowNetworkRequests": false,
+                "showFirstLaunchMessage": false,
+                "oneConfigKeybind": {
+                    "class": "org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind",
+                    "keyCodes": ["key.keyboard.right.control"]
+                }
+            });
+            if let Ok(raw) = serde_json::to_string_pretty(&seed) {
+                any_changed |= fs::write(&cfg_path, raw).is_ok();
+            }
+        }
+    } else {
+        any_changed |= patch_oneconfig_json_file(&cfg_path);
+    }
+
+    // Also patch OneConfig backup & profile-specific configs so pauseMenuButton never resurfaces
+    let backup_cfg = game_dir.join("oneconfig").join("backup").join("oneconfig.json");
+    if backup_cfg.is_file() {
+        any_changed |= patch_oneconfig_json_file(&backup_cfg);
+    }
+    let oc_profiles_dir = game_dir.join("oneconfig").join("profiles");
+    if let Ok(entries) = fs::read_dir(&oc_profiles_dir) {
+        for entry in entries.flatten() {
+            let p_cfg = entry.path().join("oneconfig.json");
+            if p_cfg.is_file() {
+                any_changed |= patch_oneconfig_json_file(&p_cfg);
+            }
+        }
+    }
+
+    any_changed
 }
 
 fn is_path_inside_default_game_dir(dir: &Path) -> bool {
