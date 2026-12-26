@@ -341,7 +341,19 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "rrls", slug: "rrls", name: "Remove Reloading Screen", file_prefix: "rrls" },
     OptimizationModDef { id: "ixeris", slug: "ixeris", name: "Ixeris", file_prefix: "ixeris" },
     OptimizationModDef { id: "asynclogger", slug: "asynclogger", name: "Async Logger", file_prefix: "asynclogger" },
+    OptimizationModDef { id: "gnetum", slug: "gnetum", name: "Gnetum", file_prefix: "gnetum" },
 ];
+
+pub fn is_optimization_mod_enabled(enabled_mods: &Value, mod_id: &str) -> bool {
+    if mod_id == "fabric-api" {
+        return true;
+    }
+    let default_enabled = mod_id != "iris";
+    enabled_mods
+        .get(mod_id)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(default_enabled)
+}
 
 pub fn mod_def_matches_filename(lower_filename: &str, def: &OptimizationModDef) -> bool {
     (lower_filename.ends_with(".jar") || lower_filename.ends_with(".jar.disabled"))
@@ -2794,15 +2806,7 @@ pub async fn install_optimization_pack_for_profile(
     let mut reg_changed = false;
 
     for (idx, def) in OPTIMIZATION_PACK_MODS.iter().enumerate() {
-        let is_enabled = if def.id == "fabric-api" {
-            true
-        } else {
-            enabled_mods
-                .get(def.id)
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        };
-        if !is_enabled {
+        if !is_optimization_mod_enabled(&enabled_mods, def.id) {
             continue;
         }
 
@@ -2932,15 +2936,7 @@ pub fn collect_missing_optimization_mods(
     OPTIMIZATION_PACK_MODS
         .iter()
         .filter(|def| {
-            let enabled = if def.id == "fabric-api" {
-                true
-            } else {
-                enabled_mods
-                    .get(def.id)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true)
-            };
-            if !enabled {
+            if !is_optimization_mod_enabled(enabled_mods, def.id) {
                 return false;
             }
             if existing_files.iter().any(|f| mod_def_matches_filename(f, def)) {
@@ -4430,6 +4426,7 @@ mod tests {
         assert!(pos("cloth-config") < pos("moreculling"));
         assert!(pos("fabric-api") < pos("modernfix-mvus"));
         assert!(pos("fabric-api") < pos("dynamic-fps"));
+        assert!(pos("fabric-api") < pos("gnetum"));
     }
 
     #[test]
@@ -4459,10 +4456,16 @@ mod tests {
         assert!(!missing_ids.contains(&"ixeris"), "installed jar must be skipped");
         assert!(!missing_ids.contains(&"indium"), "fresh unavailable cache entry must be skipped");
         assert!(!missing_ids.contains(&"dynamic-fps"), "config-disabled mod must be skipped");
+        assert!(!missing_ids.contains(&"iris"), "iris must default to disabled when omitted");
+        assert!(missing_ids.contains(&"gnetum"), "gnetum should be auto-synced when missing");
         assert!(missing_ids.contains(&"rrls"), "expired unavailable cache entry should retry");
         assert!(missing_ids.contains(&"asynclogger"), "missing mod should be queued");
         assert!(missing_ids.contains(&"oneconfig"), "missing required dep should be queued");
         assert!(missing_ids.contains(&"polycompose"), "missing required dep should be queued");
+
+        let enabled_iris = json!({ "iris": true });
+        let missing_iris = collect_missing_optimization_mods(&tmp, &enabled_iris, "26.3", &unavailable, now);
+        assert!(missing_iris.iter().any(|m| m.id == "iris"), "iris should sync when explicitly enabled");
 
         let _ = fs::remove_dir_all(&tmp);
     }

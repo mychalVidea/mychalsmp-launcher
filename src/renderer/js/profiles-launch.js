@@ -1805,7 +1805,12 @@
     window.api.onProgress((data) => {
         lastProgressData = data;
         const rawPercent = Math.min(Math.max(data.percent || 0, 0), 100);
-        if (rawPercent >= 100 || String(data.text || '').toLowerCase().includes('minecraft běží')) {
+        const lowerText = String(data.text || '').toLowerCase();
+        if (lowerText.includes('ukončuji') || lowerText.includes('ukládám aot')) {
+            updateLaunchProgressUI(100, data.text);
+            return;
+        }
+        if (rawPercent >= 100 || lowerText.includes('minecraft běží')) {
             markGameWindowReady();
             return;
         }
@@ -1815,6 +1820,13 @@
             totalBytes: data.totalBytes
         });
     });
+
+    if (window.api && typeof window.api.onGameStopping === 'function') {
+        window.api.onGameStopping((data) => {
+            const text = data && data.aotSaving ? 'Ukládám AOT cache...' : 'Ukončuji Minecraft...';
+            updateLaunchProgressUI(100, text);
+        });
+    }
 
     window.api.onLog((line) => {
         appendLog(line);

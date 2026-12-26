@@ -166,6 +166,7 @@
 
         // Okamžité přerušení nebo ukončení
         if (lower.includes('ruším') || lower.includes('zrušeno')) return 'Ruším stahování...';
+        if (lower.includes('ukládám aot') || lower.includes('aot cache')) return 'Ukládám AOT cache...';
         if (lower.includes('ukončuji') || lower.includes('ukončeno')) return 'Ukončuji Minecraft...';
         if (isGameWindowReady || lower.includes('minecraft běží') || lower.includes('hra běží') || percent >= 100) return 'Minecraft běží';
         if (lower.includes('spouštím minecraft') || lower.includes('hra spuštěna') || percent >= 98) return 'Spouštím Minecraft...';
@@ -1576,6 +1577,12 @@
 
             const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
             if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
+
+            const checkEnableAotCache = document.getElementById('checkEnableAotCache');
+            if (checkEnableAotCache) checkEnableAotCache.checked = currentConfig.enableAotCache === true;
+
+            const checkEnableIris = document.getElementById('checkEnableIris');
+            if (checkEnableIris) checkEnableIris.checked = currentConfig.mods?.iris === true;
 
             const checkUseSmpJre = document.getElementById('checkUseSmpJre');
             if (checkUseSmpJre) checkUseSmpJre.checked = currentConfig.useSmpJre === true;

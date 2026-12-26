@@ -90,6 +90,8 @@
         const checkCloseToTray = document.getElementById('checkCloseToTray');
         const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
         const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
+        const checkEnableAotCache = document.getElementById('checkEnableAotCache');
+        const checkEnableIris = document.getElementById('checkEnableIris');
         const checkUseSmpJre = document.getElementById('checkUseSmpJre');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
@@ -117,7 +119,12 @@
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             loadingTheme: loadingThemeSelected,
             deepOptimizations: checkDeepOptimizations ? checkDeepOptimizations.checked : false,
+            enableAotCache: checkEnableAotCache ? checkEnableAotCache.checked : false,
             useSmpJre: checkUseSmpJre ? checkUseSmpJre.checked : false,
+            mods: {
+                ...(currentConfig?.mods || {}),
+                iris: checkEnableIris ? checkEnableIris.checked : false
+            },
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
@@ -390,6 +397,16 @@
     const checkDeepOptimizationsEl = document.getElementById('checkDeepOptimizations');
     if (checkDeepOptimizationsEl) {
         checkDeepOptimizationsEl.addEventListener('change', () => autoSaveSettings(true));
+    }
+
+    const checkEnableAotCacheEl = document.getElementById('checkEnableAotCache');
+    if (checkEnableAotCacheEl) {
+        checkEnableAotCacheEl.addEventListener('change', () => autoSaveSettings(true));
+    }
+
+    const checkEnableIrisEl = document.getElementById('checkEnableIris');
+    if (checkEnableIrisEl) {
+        checkEnableIrisEl.addEventListener('change', () => autoSaveSettings(true));
     }
 
     const checkUseSmpJreEl = document.getElementById('checkUseSmpJre');

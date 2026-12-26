@@ -1560,7 +1560,23 @@
                                         <input type="checkbox" id="checkDeepOptimizations">
                                         <div class="perf-toggle-info">
                                             <span class="perf-toggle-title">Zapnout Beta engine optimalizace</span>
-                                            <span class="perf-toggle-desc">Java 25 Compact Headers, AOT cache, perzistentní shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
+                                            <span class="perf-toggle-desc">Java 25 Compact Headers, perzistentní shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
+                                        </div>
+                                    </label>
+
+                                    <label class="perf-toggle-card" for="checkEnableAotCache">
+                                        <input type="checkbox" id="checkEnableAotCache">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Project Leyden AOT cache <span class="settings-inline-tag">Beta</span></span>
+                                            <span class="perf-toggle-desc">Zrychlí další starty Javy 25. Při prvním zavření hry JVM skládá archiv na pozadí, takže může chvíli trvat, než se znovu zobrazí tlačítko Hrát.</span>
+                                        </div>
+                                    </label>
+
+                                    <label class="perf-toggle-card" for="checkEnableIris">
+                                        <input type="checkbox" id="checkEnableIris">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Iris Shaders v optimalizačním balíčku</span>
+                                            <span class="perf-toggle-desc">Vypnutím ušetříš mírnou režii renderingu a zabráníš automatickému stažení Irisu při spuštění Fabric profilů.</span>
                                         </div>
                                     </label>
 
@@ -3415,13 +3431,13 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.7"></script>
-    <script src="js/app.js?v=1.9.11"></script>
+    <script src="js/tauri-bridge.js?v=1.6.8"></script>
+    <script src="js/app.js?v=1.9.12"></script>
     <script src="js/servers-warden.js?v=1.0.5"></script>
-    <script src="js/profiles-launch.js?v=1.0.4"></script>
+    <script src="js/profiles-launch.js?v=1.0.5"></script>
     <script src="js/mods-catalog.js?v=1.0.7"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.10"></script>
+    <script src="js/settings-modals.js?v=1.0.11"></script>
     <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 

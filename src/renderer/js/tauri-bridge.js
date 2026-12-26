@@ -213,6 +213,7 @@
     onServersUpdated: (callback) => on('servers-updated', callback),
     onGameStarted: (callback) => on('game-started', callback),
     onGameWindowReady: (callback) => on('game-window-ready', callback),
+    onGameStopping: (callback) => on('game-stopping', callback),
     onGameStopped: (callback) => on('game-stopped', callback),
     onOpenModrinthFromGame: (callback) => on('open-modrinth-from-game', callback),
     onShadowHandoffProgress: (callback) => on('shadow-handoff-progress', callback),

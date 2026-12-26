@@ -98,6 +98,7 @@ pub fn default_config() -> Value {
         "enableSnapshots": false,
         "loadingTheme": "obsidian",
         "deepOptimizations": false,
+        "enableAotCache": false,
         "useSmpJre": false,
         "deletedDefaultProfiles": [],
         "gameDirectory": game_dir,

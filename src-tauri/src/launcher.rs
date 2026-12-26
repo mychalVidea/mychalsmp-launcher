@@ -1101,7 +1101,7 @@ pub fn prepare_profile_aot_cache(
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     if java_major < 25
         || !cfg_bool(config, "deepOptimizations", false)
-        || !cfg_bool(config, "enableAotCache", true)
+        || !cfg_bool(config, "enableAotCache", false)
     {
         return (None, None, None);
     }
@@ -6034,6 +6034,9 @@ async fn spawn_game_process_internal<R: Runtime>(
     let tray_hidden = std::sync::Arc::new(AtomicBool::new(is_shadow));
     let tray_hidden_out = tray_hidden.clone();
     let promoted_out = shadow_promoted.clone();
+    let stopping_flag = std::sync::Arc::new(AtomicBool::new(false));
+    let stopping_out = stopping_flag.clone();
+    let has_aot_output = spec.aot_output_tmp.is_some();
 
     if let Some(out) = stdout {
         tokio::spawn(async move {
@@ -6103,6 +6106,31 @@ async fn spawn_game_process_internal<R: Runtime>(
                         );
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
                     }
+                } else if (line.contains("Stopping!")
+                    || line.contains("[FastQuit] Exiting FastQuit")
+                    || line.contains("shutdown requested; saving all configs"))
+                    && !stopping_out.swap(true, Ordering::SeqCst)
+                {
+                    ff_out.store(true, Ordering::SeqCst);
+                    let status_text = if has_aot_output {
+                        "Ukládám AOT cache..."
+                    } else {
+                        "Ukončuji Minecraft..."
+                    };
+                    let _ = app_out.emit(
+                        "game-stopping",
+                        json!({
+                            "profileId": pid_out,
+                            "aotSaving": has_aot_output
+                        }),
+                    );
+                    let _ = app_out.emit(
+                        "launch-progress",
+                        json!({
+                            "percent": 100,
+                            "text": status_text
+                        }),
+                    );
                 }
             }
         });
@@ -6273,8 +6301,13 @@ async fn spawn_game_process_internal<R: Runtime>(
     finished_flag.store(true, Ordering::SeqCst);
     let exit_code = status.code().unwrap_or(0);
 
-    // Finalize or auto-heal Project Leyden AOT Cache
+    // Finalize or auto-heal Project Leyden AOT Cache (always remove sidecar .tmp.config)
     if let (Some(ref tmp_p), Some(ref final_p)) = (&spec.aot_output_tmp, &spec.aot_output_final) {
+        let tmp_cfg = tmp_p.with_file_name(format!(
+            "{}.config",
+            tmp_p.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+        ));
+        let _ = fs::remove_file(&tmp_cfg);
         if exit_code == 0 {
             if let Ok(meta) = fs::metadata(tmp_p) {
                 if meta.is_file() && meta.len() >= 512 * 1024 {
@@ -7403,14 +7436,18 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         let prof_dir = tmp.join("profiles").join("p1");
         let _ = fs::create_dir_all(prof_dir.join("mods"));
-        let cfg = serde_json::json!({ "deepOptimizations": true });
-        let cfg_off = serde_json::json!({ "deepOptimizations": false });
+        let cfg = serde_json::json!({ "deepOptimizations": true, "enableAotCache": true });
+        let cfg_no_aot = serde_json::json!({ "deepOptimizations": true });
+        let cfg_off = serde_json::json!({ "deepOptimizations": false, "enableAotCache": true });
         let java = PathBuf::from("/opt/jdk25/bin/java");
 
-        // 0. Beta OFF -> skipped
+        // 0. Beta OFF or enableAotCache omitted/false -> skipped (no exit hang by default)
         let mut jvm0 = vec!["-XX:+UseZGC".to_string()];
         let (in0, tmp0, _) = prepare_profile_aot_cache(&cfg_off, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm0);
         assert!(in0.is_none() && tmp0.is_none());
+        let mut jvm0b = vec!["-XX:+UseZGC".to_string()];
+        let (in0b, tmp0b, _) = prepare_profile_aot_cache(&cfg_no_aot, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm0b);
+        assert!(in0b.is_none() && tmp0b.is_none());
 
         // 1. First launch (Beta ON) -> emits -XX:AOTCacheOutput=...tmp
         let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
