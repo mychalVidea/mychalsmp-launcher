@@ -1684,18 +1684,73 @@
     }
 
     // ── Console Output ──────────────────────────────────────────────────────
+    const MAX_CONSOLE_LINES = 300;
+    const MAX_CONSOLE_LINE_CHARS = 1500;
+    let consoleLogLines = [];
+    let consoleFlushRaf = null;
+
+    function normalizeConsoleLine(line) {
+        const raw = String(line ?? '').replace(/\r+$/, '');
+        if (raw.length > MAX_CONSOLE_LINE_CHARS) {
+            return `${raw.slice(0, MAX_CONSOLE_LINE_CHARS)}… [oříznuto]`;
+        }
+        return raw;
+    }
+
+    function flushConsoleLog() {
+        consoleFlushRaf = null;
+        if (!consoleOutput) return;
+        consoleOutput.textContent = consoleLogLines.length > 0
+            ? `${consoleLogLines.join('\n')}\n`
+            : 'Čekám na spuštění hry...';
+        // Avoid forcing synchronous HarfBuzz layout when Settings tab is hidden
+        if (consoleOutput.offsetParent !== null) {
+            consoleOutput.scrollTop = consoleOutput.scrollHeight;
+        }
+    }
+
+    function scheduleConsoleFlush() {
+        if (consoleFlushRaf !== null || !consoleOutput) return;
+        consoleFlushRaf = requestAnimationFrame(flushConsoleLog);
+    }
+
     function appendLog(line) {
         if (!consoleOutput) return;
-        if (consoleOutput.textContent === 'Čekám na spuštění hry...') {
+        consoleLogLines.push(normalizeConsoleLine(line));
+        if (consoleLogLines.length > MAX_CONSOLE_LINES) {
+            consoleLogLines = consoleLogLines.slice(-MAX_CONSOLE_LINES);
+        }
+        scheduleConsoleFlush();
+    }
+
+    function appendLogsBatch(lines) {
+        if (!consoleOutput || !Array.isArray(lines) || lines.length === 0) return;
+        const tail = lines.slice(-MAX_CONSOLE_LINES);
+        for (let i = 0; i < tail.length; i++) {
+            consoleLogLines.push(normalizeConsoleLine(tail[i]));
+        }
+        if (consoleLogLines.length > MAX_CONSOLE_LINES) {
+            consoleLogLines = consoleLogLines.slice(-MAX_CONSOLE_LINES);
+        }
+        scheduleConsoleFlush();
+    }
+
+    function clearConsoleLog() {
+        consoleLogLines = [];
+        if (consoleFlushRaf !== null) {
+            cancelAnimationFrame(consoleFlushRaf);
+            consoleFlushRaf = null;
+        }
+        if (consoleOutput) {
             consoleOutput.textContent = '';
         }
-        consoleOutput.textContent += `${line}\n`;
-        consoleOutput.scrollTop = consoleOutput.scrollHeight;
     }
 
     async function getFullLogContent() {
         let content = '';
-        if (consoleOutput && consoleOutput.textContent && consoleOutput.textContent !== 'Čekám na spuštění hry...') {
+        if (consoleLogLines.length > 0) {
+            content += '=== LAUNCHER CONSOLE LOG ===\n' + consoleLogLines.join('\n') + '\n\n';
+        } else if (consoleOutput && consoleOutput.textContent && consoleOutput.textContent !== 'Čekám na spuštění hry...') {
             content += '=== LAUNCHER CONSOLE LOG ===\n' + consoleOutput.textContent + '\n\n';
         }
         try {
@@ -1797,7 +1852,7 @@
 
     if (btnClearLog) {
         btnClearLog.addEventListener('click', () => {
-            if (consoleOutput) consoleOutput.textContent = '';
+            clearConsoleLog();
         });
     }
 
@@ -1994,19 +2049,15 @@
     }
 
     if (window.api && window.api.onGameStopped) {
-        window.api.onGameStopped(async () => {
+        window.api.onGameStopped(() => {
             document.body.classList.remove('launch-handoff');
-            appendLog('[VÝKON] Hra ukončena – okno launcheru obnoveno ze systémové lišty.');
-            resetPlayState();
-            resumeLauncherBackgroundActivity();
-            try {
-                const fresh = await window.api.getConfig();
-                if (fresh && Array.isArray(fresh.servers)) {
-                    currentConfig.servers = fresh.servers;
-                    if (typeof renderServerTracker === 'function') renderServerTracker();
-                    if (typeof renderServersFullTab === 'function') renderServersFullTab();
-                }
-            } catch (_) { }
+            if (isRunning || isLaunching) {
+                appendLog('[VÝKON] Hra ukončena – okno launcheru obnoveno ze systémové lišty.');
+                resetPlayState();
+            }
+            if (isLauncherSuspendedInTray) {
+                resumeLauncherBackgroundActivity();
+            }
         });
     }
 
@@ -2547,9 +2598,7 @@
             const pending = await window.api.consumePendingPostLaunchEvents();
             if (!pending) return;
             if (Array.isArray(pending.logs) && pending.logs.length > 0) {
-                for (const line of pending.logs) {
-                    appendLog(line);
-                }
+                appendLogsBatch(pending.logs);
             }
             if (pending.exit) {
                 handleLaunchExitEvent(pending.exit);

@@ -6172,6 +6172,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     color: #94a3b8;
     max-height: 140px;
     overflow-y: auto;
+    overflow-anchor: none;
+    contain: layout style;
     white-space: pre-wrap;
     line-height: 1.4;
 }

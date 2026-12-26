@@ -1797,10 +1797,32 @@ pub fn reset_termination_intent() {
 }
 
 pub fn is_process_alive(pid: u32) -> bool {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes();
-    let s_pid = sysinfo::Pid::from_u32(pid);
-    sys.process(s_pid).is_some()
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+        if !alive {
+            return false;
+        }
+        // Ignore zombie processes that haven't been reaped yet by child.wait()
+        if let Ok(stat) = fs::read_to_string(format!("/proc/{}/stat", pid)) {
+            if let Some(after_comm) = stat.rsplit(')').next() {
+                if after_comm.trim_start().starts_with('Z') {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes();
+        let s_pid = sysinfo::Pid::from_u32(pid);
+        sys.process(s_pid).is_some()
+    }
 }
 
 pub fn is_game_running() -> bool {
@@ -1859,13 +1881,28 @@ pub fn kill_game() -> bool {
         (pid, shadow_pid)
     };
 
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes();
-    for maybe_pid in [pid, shadow_pid] {
-        if let Some(p) = maybe_pid {
-            let s_pid = sysinfo::Pid::from_u32(p);
-            if let Some(proc) = sys.process(s_pid) {
-                proc.kill();
+    #[cfg(unix)]
+    {
+        for maybe_pid in [pid, shadow_pid] {
+            if let Some(p) = maybe_pid {
+                if is_process_alive(p) {
+                    unsafe {
+                        libc::kill(p as libc::pid_t, libc::SIGKILL);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes();
+        for maybe_pid in [pid, shadow_pid] {
+            if let Some(p) = maybe_pid {
+                let s_pid = sysinfo::Pid::from_u32(p);
+                if let Some(proc) = sys.process(s_pid) {
+                    proc.kill();
+                }
             }
         }
     }
@@ -6404,7 +6441,21 @@ async fn spawn_game_process_internal<R: Runtime>(
             let _ = app.emit("launch-crash", crash_payload);
         }
     } else {
-        let logs_snapshot = combined_logs.lock().unwrap().clone();
+        let logs_snapshot: Vec<String> = {
+            let l = combined_logs.lock().unwrap();
+            let start = l.len().saturating_sub(300);
+            l[start..]
+                .iter()
+                .map(|line| {
+                    if line.chars().count() > 1500 {
+                        let truncated: String = line.chars().take(1500).collect();
+                        format!("{}… [oříznuto]", truncated)
+                    } else {
+                        line.clone()
+                    }
+                })
+                .collect()
+        };
         crate::store_pending_post_launch_events(exit_payload, crash_analysis, logs_snapshot);
         crate::wake_main_window(&app);
     }
