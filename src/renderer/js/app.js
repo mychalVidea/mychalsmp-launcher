@@ -1566,11 +1566,16 @@
             const checkCloseToTray = document.getElementById('checkCloseToTray');
             if (checkCloseToTray) checkCloseToTray.checked = currentConfig.closeToTray !== false;
 
-            const loadingThemeVal = ['obsidian', 'warp', 'pulse', 'minimal'].includes(currentConfig.loadingTheme)
-                ? currentConfig.loadingTheme
+            const rawTheme = String(currentConfig.loadingTheme || 'obsidian');
+            const normalizedTheme = rawTheme === 'warp' ? 'terrain' : (rawTheme === 'pulse' ? 'lanterns' : rawTheme);
+            const loadingThemeVal = ['obsidian', 'terrain', 'lanterns', 'minimal'].includes(normalizedTheme)
+                ? normalizedTheme
                 : 'obsidian';
             const loadingThemeRadio = document.querySelector(`input[name="loadingTheme"][value="${loadingThemeVal}"]`);
             if (loadingThemeRadio) loadingThemeRadio.checked = true;
+
+            const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
+            if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
 
             const jvmArgsInput = document.getElementById('jvmArgsInput');
             if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();

@@ -352,6 +352,12 @@ pub struct LaunchSpec {
     pub wrapper: Option<PathBuf>,
     #[serde(default)]
     pub high_priority: bool,
+    #[serde(default)]
+    pub aot_cache_in: Option<PathBuf>,
+    #[serde(default)]
+    pub aot_output_tmp: Option<PathBuf>,
+    #[serde(default)]
+    pub aot_output_final: Option<PathBuf>,
 }
 
 fn cfg_bool(config: &serde_json::Value, key: &str, default: bool) -> bool {
@@ -611,6 +617,22 @@ pub fn apply_capability_launch_tuning(
             }
         }
 
+        // AMD & Intel Mesa multi-threaded OpenGL dispatch (RadeonSI / Iris / Arc — gated by Beta toggle)
+        let deep_opt_enabled = cfg_bool(config, "deepOptimizations", false);
+        let uses_mesa_opengl =
+            !is_vulkan_backend && !use_zink && !caps.has_nvidia_proprietary && (caps.has_amd_gpu || caps.has_intel_gpu);
+        if deep_opt_enabled && uses_mesa_opengl && caps.cpu_cores >= 4 && cfg_bool(config, "enableMesaGlthread", true) {
+            env_vars.insert("mesa_glthread".to_string(), "true".to_string());
+        }
+
+        // AMD RADV Vulkan Graphics Pipeline Library (eliminates Vulkan shader compilation stutter on AMD — gated by Beta toggle)
+        if deep_opt_enabled && caps.has_amd_gpu && (is_vulkan_backend || use_zink) && cfg_bool(config, "enableRadvGpl", true) {
+            env_vars.insert("RADV_PERFTEST".to_string(), "gpl".to_string());
+            if Path::new("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json").exists() {
+                env_vars.insert("AMD_VULKAN_ICD".to_string(), "RADV".to_string());
+            }
+        }
+
         // Mesa Zink overrides
         if use_zink {
             env_vars.insert("MESA_LOADER_DRIVER_OVERRIDE".to_string(), "zink".to_string());
@@ -683,6 +705,426 @@ pub fn apply_capability_launch_tuning(
     }
 
     (wrapper, high_priority)
+}
+
+/// Configures persistent 4 GB GPU shader disk caches for NVIDIA, AMD, and Intel on Windows & Linux
+/// so profile switches and driver cleanups never trigger mid-game shader recompilation stutters.
+pub fn apply_persistent_shader_cache_env(
+    config: &serde_json::Value,
+    target_os: TargetOs,
+    caps: &crate::services::SystemCapabilities,
+    base_dir: &Path,
+    env_vars: &mut HashMap<String, String>,
+) {
+    if !cfg_bool(config, "deepOptimizations", false)
+        || !cfg_bool(config, "enablePersistentShaderCache", true)
+    {
+        return;
+    }
+    let root = base_dir.join("cache").join("shaders");
+    if target_os == TargetOs::Linux {
+        if caps.has_nvidia_proprietary {
+            let nv_dir = root.join("nvidia");
+            let _ = fs::create_dir_all(&nv_dir);
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE".to_string())
+                .or_insert_with(|| "1".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_SIZE".to_string())
+                .or_insert_with(|| "4294967296".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP".to_string())
+                .or_insert_with(|| "1".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_PATH".to_string())
+                .or_insert_with(|| nv_dir.to_string_lossy().to_string());
+        }
+        if caps.has_amd_gpu || caps.has_intel_gpu || !caps.has_nvidia_proprietary {
+            let mesa_dir = root.join("mesa");
+            let _ = fs::create_dir_all(&mesa_dir);
+            env_vars
+                .entry("MESA_SHADER_CACHE_DISABLE".to_string())
+                .or_insert_with(|| "false".to_string());
+            env_vars
+                .entry("MESA_SHADER_CACHE_MAX_SIZE".to_string())
+                .or_insert_with(|| "4G".to_string());
+            env_vars
+                .entry("MESA_SHADER_CACHE_DIR".to_string())
+                .or_insert_with(|| mesa_dir.to_string_lossy().to_string());
+        }
+    } else if target_os == TargetOs::Windows {
+        if caps.has_nvidia_gpu {
+            let nv_dir = root.join("nvidia");
+            let _ = fs::create_dir_all(&nv_dir);
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE".to_string())
+                .or_insert_with(|| "1".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_SIZE".to_string())
+                .or_insert_with(|| "4294967296".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP".to_string())
+                .or_insert_with(|| "1".to_string());
+            env_vars
+                .entry("__GL_SHADER_DISK_CACHE_PATH".to_string())
+                .or_insert_with(|| nv_dir.to_string_lossy().to_string());
+        }
+        if caps.has_amd_gpu {
+            let amd_dir = root.join("amd");
+            let _ = fs::create_dir_all(&amd_dir);
+            env_vars
+                .entry("AMD_SHADER_DISK_CACHE_PATH".to_string())
+                .or_insert_with(|| amd_dir.to_string_lossy().to_string());
+        }
+        if caps.has_intel_gpu {
+            let intel_dir = root.join("intel");
+            let _ = fs::create_dir_all(&intel_dir);
+            env_vars
+                .entry("MESA_SHADER_CACHE_DIR".to_string())
+                .or_insert_with(|| intel_dir.to_string_lossy().to_string());
+        }
+    }
+}
+
+/// Computes an optimal CPU core affinity bitmask (bit i = logical CPU i) for hybrid / dual-CCD X3D CPUs.
+/// - Dual-CCD AMD 3D V-Cache (7900X3D/7950X3D/9900X3D/9950X3D or asymmetric L3 >= 64 MB): pins to V-Cache CCD
+///   so Minecraft's render thread stays inside 96 MB 3D V-Cache without 70ns cross-CCD latency.
+/// - Intel Hybrid P+E Core CPUs (12th–15th Gen): pins to P-Cores only if >= 8 P-Core logical threads exist
+///   so chunk-meshing workers never starve.
+/// - Single-CCD X3D (7800X3D/9800X3D/5800X3D) & uniform CPUs: returns None (uses all cores).
+pub fn compute_preferred_cpu_affinity_mask(
+    cpu_brand: &str,
+    total_logical_cores: usize,
+    per_core_l3_kb: Option<&[u64]>,
+    per_core_capacity: Option<&[u64]>,
+) -> Option<Vec<usize>> {
+    if total_logical_cores < 12 {
+        return None;
+    }
+
+    // 1. Hardware-verified asymmetric L3 cache (Linux sysfs: Dual-CCD 3D V-Cache has >= 64 MB on CCD0, 32 MB on CCD1)
+    if let Some(l3) = per_core_l3_kb {
+        if l3.len() == total_logical_cores {
+            let max_l3 = l3.iter().copied().max().unwrap_or(0);
+            let min_l3 = l3.iter().copied().filter(|&v| v > 0).min().unwrap_or(0);
+            if max_l3 >= 65536 && min_l3 > 0 && max_l3 >= min_l3 * 2 {
+                let vcache_cores: Vec<usize> = l3
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, &kb)| if kb == max_l3 { Some(idx) } else { None })
+                    .collect();
+                if vcache_cores.len() >= 8 && vcache_cores.len() < total_logical_cores {
+                    return Some(vcache_cores);
+                }
+            }
+        }
+    }
+
+    // 2. Brand-based Dual-CCD AMD Ryzen X3D fallback (Windows & VMs where L3 sysfs isn't exposed)
+    let brand_upper = cpu_brand.to_ascii_uppercase();
+    let is_dual_ccd_x3d = brand_upper.contains("7900X3D")
+        || brand_upper.contains("7950X3D")
+        || brand_upper.contains("9900X3D")
+        || brand_upper.contains("9950X3D");
+    if is_dual_ccd_x3d && total_logical_cores % 2 == 0 {
+        let half = total_logical_cores / 2;
+        if half >= 8 {
+            return Some((0..half).collect());
+        }
+    }
+
+    // 3. Intel Hybrid P-Core pinning (only when >= 8 P-Core threads exist)
+    if let Some(cap) = per_core_capacity {
+        if cap.len() == total_logical_cores {
+            let max_cap = cap.iter().copied().max().unwrap_or(0);
+            let min_cap = cap.iter().copied().filter(|&v| v > 0).min().unwrap_or(0);
+            if max_cap > 0 && min_cap > 0 && max_cap > min_cap {
+                let p_cores: Vec<usize> = cap
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, &c)| if c == max_cap { Some(idx) } else { None })
+                    .collect();
+                if p_cores.len() >= 8 && p_cores.len() < total_logical_cores {
+                    return Some(p_cores);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn parse_linux_cache_size_kb(raw: &str) -> u64 {
+    let trimmed = raw.trim().to_ascii_uppercase();
+    if let Some(k) = trimmed.strip_suffix('K') {
+        k.parse::<u64>().unwrap_or(0)
+    } else if let Some(m) = trimmed.strip_suffix('M') {
+        m.parse::<u64>().unwrap_or(0).saturating_mul(1024)
+    } else {
+        trimmed.parse::<u64>().unwrap_or(0) / 1024
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux_game_process_affinity(pid: u32) {
+    let sys = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new().with_cpu(sysinfo::CpuRefreshKind::everything()),
+    );
+    let cpus = sys.cpus();
+    let total = cpus.len();
+    let brand = cpus.first().map(|c| c.brand().to_string()).unwrap_or_default();
+    if total < 12 {
+        return;
+    }
+
+    let mut l3_kb = Vec::with_capacity(total);
+    let mut caps = Vec::with_capacity(total);
+    for i in 0..total {
+        let l3 = fs::read_to_string(format!("/sys/devices/system/cpu/cpu{}/cache/index3/size", i))
+            .map(|s| parse_linux_cache_size_kb(&s))
+            .unwrap_or(0);
+        l3_kb.push(l3);
+        let cap = fs::read_to_string(format!("/sys/devices/system/cpu/cpu{}/cpu_capacity", i))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        caps.push(cap);
+    }
+
+    let l3_opt = if l3_kb.iter().any(|&v| v > 0) { Some(l3_kb.as_slice()) } else { None };
+    let cap_opt = if caps.iter().any(|&v| v > 0) { Some(caps.as_slice()) } else { None };
+
+    let Some(preferred) = compute_preferred_cpu_affinity_mask(&brand, total, l3_opt, cap_opt) else {
+        return;
+    };
+
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_ZERO(&mut set);
+        for cpu_idx in &preferred {
+            if *cpu_idx < libc::CPU_SETSIZE as usize {
+                libc::CPU_SET(*cpu_idx, &mut set);
+            }
+        }
+        let rc = libc::sched_setaffinity(
+            pid as libc::pid_t,
+            std::mem::size_of::<libc::cpu_set_t>(),
+            &set,
+        );
+        if rc == 0 {
+            eprintln!(
+                "[LAUNCHER] CPU Affinity pinned PID {} to {} preferred cores (brand='{}')",
+                pid,
+                preferred.len(),
+                brand
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsTimerResolutionGuard {
+    active: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsTimerResolutionGuard {
+    fn acquire_1ms() -> Self {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeBeginPeriod(u_period: u32) -> u32;
+        }
+        let rc = unsafe { timeBeginPeriod(1) };
+        Self { active: rc == 0 }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WindowsTimerResolutionGuard {
+    fn drop(&mut self) {
+        if self.active {
+            #[link(name = "winmm")]
+            extern "system" {
+                fn timeEndPeriod(u_period: u32) -> u32;
+            }
+            unsafe {
+                let _ = timeEndPeriod(1);
+            }
+            self.active = false;
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_game_process_tuning(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, SetProcessAffinityMask, SetProcessInformation,
+        ProcessPowerThrottling, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    };
+
+    let handle = unsafe { OpenProcess(PROCESS_SET_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return;
+    }
+
+    // 1. Disable Windows 11 EcoQoS (Efficiency Mode) & Timer Resolution Throttling
+    let throttling = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0, // 0 = explicitly disable both EcoQoS and timer throttling
+    };
+    unsafe {
+        let _ = SetProcessInformation(
+            handle,
+            ProcessPowerThrottling,
+            (&throttling as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
+    }
+
+    // 2. Dual-CCD AMD 3D V-Cache CCD0 Affinity Pinning (7900X3D/7950X3D/9900X3D/9950X3D)
+    let sys = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new().with_cpu(sysinfo::CpuRefreshKind::everything()),
+    );
+    let cpus = sys.cpus();
+    let total = cpus.len();
+    let brand = cpus.first().map(|c| c.brand().to_string()).unwrap_or_default();
+    if let Some(preferred) = compute_preferred_cpu_affinity_mask(&brand, total, None, None) {
+        let mut mask: usize = 0;
+        for cpu_idx in preferred {
+            if cpu_idx < usize::BITS as usize {
+                mask |= 1usize << cpu_idx;
+            }
+        }
+        if mask != 0 {
+            unsafe {
+                let _ = SetProcessAffinityMask(handle, mask);
+            }
+        }
+    }
+
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+}
+
+/// Computes a deterministic per-profile Project Leyden AOT Cache path (Java 25 JEP 514/515)
+/// and either attaches `-XX:AOTCache=<file>` (warm launch) or `-XX:AOTCacheOutput=<file.tmp>` (first training run).
+pub fn prepare_profile_aot_cache(
+    config: &serde_json::Value,
+    java_major: u32,
+    base_dir: &Path,
+    profile_id: &str,
+    game_instance_dir: &Path,
+    java_path: &Path,
+    mc_version: &str,
+    loader: &str,
+    jvm_args: &mut Vec<String>,
+) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    if java_major < 25
+        || !cfg_bool(config, "deepOptimizations", false)
+        || !cfg_bool(config, "enableAotCache", true)
+    {
+        return (None, None, None);
+    }
+    let has_manual_aot = jvm_args.iter().any(|a| {
+        a.starts_with("-XX:AOTCache")
+            || a.starts_with("-XX:AOTMode")
+            || a.starts_with("-XX:SharedArchiveFile")
+            || a.starts_with("-XX:ArchiveClassesAtExit")
+    });
+    if has_manual_aot {
+        return (None, None, None);
+    }
+
+    // Build deterministic fingerprint from Java path + MC version + loader + mods/*.jar + GC flags
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(java_path.to_string_lossy().as_bytes());
+    hasher.update(b"|");
+    hasher.update(mc_version.as_bytes());
+    hasher.update(b"|");
+    hasher.update(loader.as_bytes());
+    hasher.update(b"|");
+    for arg in jvm_args.iter() {
+        if arg.starts_with("-XX:") && !arg.starts_with("-XX:AOT") {
+            hasher.update(arg.as_bytes());
+            hasher.update(b";");
+        }
+    }
+    let mods_dir = game_instance_dir.join("mods");
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        let mut mod_sigs: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                let name = p.file_name()?.to_string_lossy().to_string();
+                if !name.ends_with(".jar") {
+                    return None;
+                }
+                let meta = e.metadata().ok()?;
+                let len = meta.len();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Some(format!("{}:{}:{}", name, len, mtime))
+            })
+            .collect();
+        mod_sigs.sort();
+        for sig in mod_sigs {
+            hasher.update(sig.as_bytes());
+            hasher.update(b"|");
+        }
+    }
+    let hash_hex = hex::encode(hasher.finalize());
+    let short_hash = &hash_hex[..12];
+
+    let safe_pid: String = profile_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let aot_dir = base_dir.join("cache").join("aot");
+    if fs::create_dir_all(&aot_dir).is_err() {
+        return (None, None, None);
+    }
+
+    let final_path = aot_dir.join(format!("{}_{}.aot", safe_pid, short_hash));
+    let tmp_path = aot_dir.join(format!("{}_{}.aot.tmp", safe_pid, short_hash));
+    let prefix = format!("{}_", safe_pid);
+
+    // Prune stale AOT caches belonging to this profile so disk usage never grows unbounded
+    if let Ok(entries) = fs::read_dir(&aot_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                if name.starts_with(&prefix) && p != final_path {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+
+    // Warm start if valid AOT cache already exists (>= 512 KB)
+    if let Ok(meta) = fs::metadata(&final_path) {
+        if meta.is_file() && meta.len() >= 512 * 1024 {
+            jvm_args.push(format!("-XX:AOTCache={}", final_path.to_string_lossy()));
+            return (Some(final_path), None, None);
+        }
+        let _ = fs::remove_file(&final_path);
+    }
+
+    // Training run: record AOT cache to .tmp and promote atomically on clean game exit
+    jvm_args.push(format!("-XX:AOTCacheOutput={}", tmp_path.to_string_lossy()));
+    (None, Some(tmp_path), Some(final_path))
 }
 
 #[cfg(test)]
@@ -3941,8 +4383,17 @@ pub fn construct_launch_spec(
         .get("loadingTheme")
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| matches!(s.as_str(), "obsidian" | "warp" | "pulse" | "minimal"))
+        .filter(|s| matches!(s.as_str(), "obsidian" | "terrain" | "lanterns" | "minimal" | "warp" | "pulse"))
         .unwrap_or_else(|| "obsidian".to_string());
+
+    let deep_opt_enabled = cfg_bool(config, "deepOptimizations", false);
+    // Java 25 JEP 519 (Project Lilliput): 8-byte Compact Object Headers (Beta toggle)
+    let has_coh_flag = jvm_args
+        .iter()
+        .any(|a| a == "-XX:+UseCompactObjectHeaders" || a == "-XX:-UseCompactObjectHeaders");
+    if deep_opt_enabled && java_major >= 25 && !has_coh_flag {
+        jvm_args.push("-XX:+UseCompactObjectHeaders".to_string());
+    }
 
     let client_brand = format!("smpclient/{}-{}-{}", APP_VERSION, loader, version);
     jvm_args.push(format!("-Dsmpclient.brand={}", client_brand));
@@ -3950,6 +4401,7 @@ pub fn construct_launch_spec(
     jvm_args.push(format!("-Dsmpclient.version={}", APP_VERSION));
     jvm_args.push(format!("-Dsmpclient.loader={}", loader));
     jvm_args.push(format!("-Dsmpclient.gameversion={}", version));
+    jvm_args.push(format!("-Dsmpclient.deepOpt={}", if deep_opt_enabled { "true" } else { "false" }));
     jvm_args.push(format!("-Dsmpclient.loadingTheme={}", loading_theme));
     jvm_args.push("-Dminecraft.launcher.brand=mychalsmp".to_string());
     jvm_args.push(format!("-Dminecraft.launcher.version={}", APP_VERSION));
@@ -4235,6 +4687,19 @@ pub fn construct_launch_spec(
         &mut env_vars,
         host_ld_preload.as_deref(),
     );
+    apply_persistent_shader_cache_env(config, target_os, &caps, base_dir, &mut env_vars);
+
+    let (aot_cache_in, aot_output_tmp, aot_output_final) = prepare_profile_aot_cache(
+        config,
+        java_major,
+        base_dir,
+        profile_id,
+        &game_instance_dir,
+        java_path,
+        version,
+        loader,
+        &mut deduped_jvm,
+    );
 
     Ok(LaunchSpec {
         executable: java_path.to_path_buf(),
@@ -4247,6 +4712,9 @@ pub fn construct_launch_spec(
         working_dir: game_instance_dir,
         wrapper,
         high_priority,
+        aot_cache_in,
+        aot_output_tmp,
+        aot_output_final,
     })
 }
 
@@ -5077,6 +5545,13 @@ async fn spawn_game_process_internal<R: Runtime>(
         .unwrap_or("")
         .to_string();
 
+    // Shadow handoff launches run concurrently alongside the old JVM: never write AOT output concurrently
+    if is_shadow {
+        spec.jvm_args.retain(|a| !a.starts_with("-XX:AOTCacheOutput="));
+        spec.aot_output_tmp = None;
+        spec.aot_output_final = None;
+    }
+
     let full_args = spec.build_full_args();
     let mut cmd = if let Some(ref wrapper_path) = spec.wrapper {
         if is_executable_wrapper(wrapper_path) {
@@ -5184,6 +5659,24 @@ async fn spawn_game_process_internal<R: Runtime>(
         }
     };
     let pid = child.id();
+    let deep_opt_active = spec
+        .jvm_args
+        .iter()
+        .any(|a| a == "-Dsmpclient.deepOpt=true");
+    if deep_opt_active {
+        if let Some(game_pid) = pid {
+            #[cfg(target_os = "linux")]
+            apply_linux_game_process_affinity(game_pid);
+            #[cfg(target_os = "windows")]
+            apply_windows_game_process_tuning(game_pid);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let _win_timer_guard = if deep_opt_active {
+        Some(WindowsTimerResolutionGuard::acquire_1ms())
+    } else {
+        None
+    };
     if let Ok(mut slot) = shadow_pid_slot.lock() {
         *slot = pid;
     }
@@ -5535,6 +6028,26 @@ async fn spawn_game_process_internal<R: Runtime>(
     let status = wait_res?;
     finished_flag.store(true, Ordering::SeqCst);
     let exit_code = status.code().unwrap_or(0);
+
+    // Finalize or auto-heal Project Leyden AOT Cache
+    if let (Some(ref tmp_p), Some(ref final_p)) = (&spec.aot_output_tmp, &spec.aot_output_final) {
+        if exit_code == 0 {
+            if let Ok(meta) = fs::metadata(tmp_p) {
+                if meta.is_file() && meta.len() >= 512 * 1024 {
+                    let _ = fs::rename(tmp_p, final_p);
+                } else {
+                    let _ = fs::remove_file(tmp_p);
+                }
+            }
+        } else {
+            let _ = fs::remove_file(tmp_p);
+        }
+    } else if let Some(ref in_p) = spec.aot_cache_in {
+        // Fast startup crash with AOT cache -> automatically purge cache so next launch recovers cleanly
+        if exit_code != 0 && total_session_secs < 12 && !was_termination_intentional() {
+            let _ = fs::remove_file(in_p);
+        }
+    }
 
     // 1. Old instance killed cleanly during Shadow Handoff swap: leave the new active session untouched!
     if let Some(my_pid) = pid {
@@ -6482,6 +6995,142 @@ mod tests {
         assert!(!can_use_shadow_handoff(16000, 4096, true, true));
         // Linux unlinks open .jar inodes cleanly -> shadow handoff stays enabled
         assert!(can_use_shadow_handoff(16000, 4096, true, false));
+    }
+
+    #[test]
+    fn test_java25_compact_object_headers_beta_gating() {
+        let mut j25_off = vec!["-XX:+UseZGC".to_string()];
+        append_java_version_safe_flags(&mut j25_off, 25, TargetOs::Windows);
+        assert!(!j25_off.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+
+        // Explicitly opting out is preserved by build_jvm_gc_and_tuning_args
+        let mut j25_opt_out = vec!["-XX:-UseCompactObjectHeaders".to_string()];
+        append_java_version_safe_flags(&mut j25_opt_out, 25, TargetOs::Linux);
+        assert!(!j25_opt_out.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+    }
+
+    #[test]
+    fn test_cpu_affinity_mask_x3d_and_intel_hybrid() {
+        // AMD 7950X3D (32 threads, CCD0 = 96MB L3, CCD1 = 32MB L3) -> pins to CCD0 (0..16)
+        let mut l3_7950 = vec![98304u64; 16];
+        l3_7950.extend(vec![32768u64; 16]);
+        let mask = compute_preferred_cpu_affinity_mask("AMD Ryzen 9 7950X3D", 32, Some(&l3_7950), None);
+        assert_eq!(mask, Some((0..16).collect()));
+
+        // Windows fallback (no sysfs L3) for 9950X3D -> pins to CCD0 (0..16)
+        let mask_win = compute_preferred_cpu_affinity_mask("AMD Ryzen 9 9950X3D 16-Core Processor", 32, None, None);
+        assert_eq!(mask_win, Some((0..16).collect()));
+
+        // Single-CCD 7800X3D (16 threads, uniform 96MB L3) -> uses all cores (None)
+        let l3_7800 = vec![98304u64; 16];
+        assert_eq!(
+            compute_preferred_cpu_affinity_mask("AMD Ryzen 7 7800X3D", 16, Some(&l3_7800), None),
+            None
+        );
+
+        // Intel 14700K (8P = 16 threads @ cap 1024 + 12E @ cap 512) -> pins to P-cores (0..16)
+        let mut cap_14700k = vec![1024u64; 16];
+        cap_14700k.extend(vec![512u64; 12]);
+        assert_eq!(
+            compute_preferred_cpu_affinity_mask("Intel Core i7-14700K", 28, None, Some(&cap_14700k)),
+            Some((0..16).collect())
+        );
+
+        // Small hybrid laptop (2P = 4 threads + 8E) -> too few P-core threads for chunk builders -> None
+        let mut cap_laptop = vec![1024u64; 4];
+        cap_laptop.extend(vec![512u64; 8]);
+        assert_eq!(
+            compute_preferred_cpu_affinity_mask("Intel Core Ultra 5", 12, None, Some(&cap_laptop)),
+            None
+        );
+    }
+
+    #[test]
+    fn test_all_vendor_gpu_tuning_and_shader_cache() {
+        let tmp = std::env::temp_dir().join("smp_shader_cache_test");
+        let _ = fs::remove_dir_all(&tmp);
+
+        // Linux AMD OpenGL -> mesa_glthread + 4G Mesa cache
+        let mut amd_caps = capability_gating_tests::base_linux_nvidia_wayland_caps();
+        amd_caps.has_nvidia_gpu = false;
+        amd_caps.has_nvidia_proprietary = false;
+        amd_caps.has_amd_gpu = true;
+        amd_caps.gpu_vendor = "amd".to_string();
+        let cfg_off = serde_json::json!({ "graphicsBackend": "default" });
+        let mut jvm = Vec::new();
+        let mut game = vec!["--version".into(), "26.3".into()];
+        let mut env_off = HashMap::new();
+        apply_capability_launch_tuning(&cfg_off, TargetOs::Linux, &amd_caps, &[], &mut jvm, &mut game, &mut env_off, None);
+        apply_persistent_shader_cache_env(&cfg_off, TargetOs::Linux, &amd_caps, &tmp, &mut env_off);
+        assert!(!env_off.contains_key("mesa_glthread"));
+        assert!(!env_off.contains_key("MESA_SHADER_CACHE_MAX_SIZE"));
+
+        let cfg = serde_json::json!({ "graphicsBackend": "default", "deepOptimizations": true });
+        let mut env = HashMap::new();
+        apply_capability_launch_tuning(&cfg, TargetOs::Linux, &amd_caps, &[], &mut jvm, &mut game, &mut env, None);
+        apply_persistent_shader_cache_env(&cfg, TargetOs::Linux, &amd_caps, &tmp, &mut env);
+        assert_eq!(env.get("mesa_glthread").map(String::as_str), Some("true"));
+        assert_eq!(env.get("MESA_SHADER_CACHE_MAX_SIZE").map(String::as_str), Some("4G"));
+        assert!(!env.contains_key("__GL_SHADER_DISK_CACHE_SIZE"));
+
+        // Linux AMD Vulkan (Beta ON) -> RADV_PERFTEST=gpl, no mesa_glthread
+        let cfg_vk = serde_json::json!({ "graphicsBackend": "vulkan", "deepOptimizations": true });
+        let mut env_vk = HashMap::new();
+        apply_capability_launch_tuning(&cfg_vk, TargetOs::Linux, &amd_caps, &[], &mut jvm, &mut game, &mut env_vk, None);
+        assert_eq!(env_vk.get("RADV_PERFTEST").map(String::as_str), Some("gpl"));
+        assert!(!env_vk.contains_key("mesa_glthread"));
+
+        // Windows NVIDIA -> 4 GB persistent shader cache
+        let mut win_nv = capability_gating_tests::base_linux_nvidia_wayland_caps();
+        win_nv.platform = "windows".to_string();
+        let mut env_win = HashMap::new();
+        apply_persistent_shader_cache_env(&cfg, TargetOs::Windows, &win_nv, &tmp, &mut env_win);
+        assert_eq!(env_win.get("__GL_SHADER_DISK_CACHE_SIZE").map(String::as_str), Some("4294967296"));
+        assert_eq!(env_win.get("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP").map(String::as_str), Some("1"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_project_leyden_aot_cache_training_and_warm_reuse() {
+        let tmp = std::env::temp_dir().join("smp_aot_cache_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let prof_dir = tmp.join("profiles").join("p1");
+        let _ = fs::create_dir_all(prof_dir.join("mods"));
+        let cfg = serde_json::json!({ "deepOptimizations": true });
+        let cfg_off = serde_json::json!({ "deepOptimizations": false });
+        let java = PathBuf::from("/opt/jdk25/bin/java");
+
+        // 0. Beta OFF -> skipped
+        let mut jvm0 = vec!["-XX:+UseZGC".to_string()];
+        let (in0, tmp0, _) = prepare_profile_aot_cache(&cfg_off, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm0);
+        assert!(in0.is_none() && tmp0.is_none());
+
+        // 1. First launch (Beta ON) -> emits -XX:AOTCacheOutput=...tmp
+        let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
+        let (in1, tmp1, fin1) = prepare_profile_aot_cache(&cfg, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm1);
+        assert!(in1.is_none());
+        assert!(tmp1.is_some());
+        assert!(fin1.is_some());
+        assert!(jvm1.iter().any(|a| a.starts_with("-XX:AOTCacheOutput=")));
+
+        // Simulate successful training run (>= 512 KB cache written)
+        fs::write(fin1.as_ref().unwrap(), vec![0u8; 600 * 1024]).unwrap();
+
+        // 2. Second launch -> emits -XX:AOTCache=...
+        let mut jvm2 = vec!["-XX:+UseZGC".to_string()];
+        let (in2, tmp2, fin2) = prepare_profile_aot_cache(&cfg, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm2);
+        assert_eq!(in2, fin1);
+        assert!(tmp2.is_none());
+        assert!(fin2.is_none());
+        assert!(jvm2.iter().any(|a| a.starts_with("-XX:AOTCache=")));
+
+        // 3. Java 21 -> skipped safely
+        let mut jvm21 = vec!["-XX:+UseZGC".to_string()];
+        let (in21, tmp21, _) = prepare_profile_aot_cache(&cfg, 21, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm21);
+        assert!(in21.is_none() && tmp21.is_none());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
 

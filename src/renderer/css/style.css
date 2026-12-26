@@ -214,7 +214,6 @@ button:hover .ui-icon-svg:not(.ui-icon-spin) {
 .hero-stat-dot,
 .v-status-dot,
 .os-status-dot,
-.hot-restart-dot,
 .pedestal-shadow-soft,
 .pedestal-glass-disc,
 .pedestal-glass-glow,
@@ -13501,28 +13500,48 @@ body.is-launcher-updating .app-layout {
     color: #ffffff;
 }
 
-/* ── Inline Shadow Handoff / Hot Restart Bar (Matte Obsidian) ────────── */
+/* ── Inline Shadow Handoff / Hot Restart Bar (Matte Obsidian, aligned to 18px content rail) ── */
 .hot-restart-bar {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
+    gap: 16px;
     padding: 10px 14px;
-    margin-bottom: 12px;
-    background: var(--surface, #121215);
+    margin: 12px 18px 0 18px;
+    background: #141418;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
+    border-radius: var(--radius-control, 12px);
     corner-shape: squircle;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
-    animation: hotRestartSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 6px 20px -10px rgba(0, 0, 0, 0.55);
+    animation: hotRestartSlideIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    flex-shrink: 0;
 }
 
 .hot-restart-bar.is-loading {
-    border-color: rgba(10, 103, 229, 0.36);
+    border-color: rgba(255, 255, 255, 0.11);
+}
+
+.hot-restart-bar.is-loading::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: 36%;
+    background: linear-gradient(90deg, transparent 0%, #0a67e5 55%, #60a5fa 100%);
+    animation: hotRestartSweep 1.35s cubic-bezier(.05, 1, 1, .55) infinite;
+    pointer-events: none;
+}
+
+@keyframes hotRestartSweep {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(380%); }
 }
 
 .hot-restart-bar.is-error {
-    border-color: rgba(245, 21, 21, 0.38);
+    border-color: rgba(245, 21, 21, 0.42);
 }
 
 @keyframes hotRestartSlideIn {
@@ -13533,48 +13552,59 @@ body.is-launcher-updating .app-layout {
 .hot-restart-meta {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
-.hot-restart-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
+.hot-restart-icon {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    background: #21DE00;
+    color: #21DE00;
 }
 
-.hot-restart-bar.is-sequential .hot-restart-dot {
-    background: #94a3b8;
+.hot-restart-bar.is-sequential .hot-restart-icon {
+    color: #94a3b8;
 }
 
-.hot-restart-bar.is-loading .hot-restart-dot {
-    background: #0a67e5;
+.hot-restart-bar.is-loading .hot-restart-icon {
+    color: #0a67e5;
 }
 
-.hot-restart-bar.is-error .hot-restart-dot {
-    background: #f51515;
+.hot-restart-bar.is-loading .hot-restart-icon svg {
+    animation: hotRestartSpin 1.1s linear infinite;
+}
+
+.hot-restart-bar.is-error .hot-restart-icon {
+    color: #f51515;
+}
+
+@keyframes hotRestartSpin {
+    to { transform: rotate(360deg); }
 }
 
 .hot-restart-copy {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
 }
 
 .hot-restart-title {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
     color: #f8fafc;
-    line-height: 1.25;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
 }
 
 .hot-restart-sub {
     font-size: 11.5px;
     color: #94a3b8;
-    line-height: 1.3;
+    line-height: 1.35;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -13587,15 +13617,60 @@ body.is-launcher-updating .app-layout {
     flex-shrink: 0;
 }
 
-.hot-restart-actions .mc-btn-primary {
-    background: #0a67e5;
-    border-color: rgba(255, 255, 255, 0.14);
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 14px rgba(10, 103, 229, 0.22);
+.hot-restart-btn {
+    height: 32px;
+    min-height: 32px;
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 9px;
+    corner-shape: squircle;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 150ms ease,
+        color 150ms ease,
+        box-shadow 150ms ease,
+        transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.hot-restart-actions .mc-btn:active {
+.hot-restart-actions .mc-btn-secondary {
+    background: #1c1c22;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.hot-restart-actions .mc-btn-secondary:hover {
+    background: #24242c;
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.hot-restart-actions .mc-btn-primary {
+    background: #0a67e5;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(10, 103, 229, 0.22);
+}
+
+.hot-restart-actions .mc-btn-primary:hover:not(:disabled) {
+    background: #1677f5;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.32), 0 4px 14px rgba(10, 103, 229, 0.3);
+}
+
+.hot-restart-actions .mc-btn-primary:disabled {
+    background: #1c1c22;
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #94a3b8;
+    box-shadow: none;
+    cursor: default;
+}
+
+.hot-restart-actions .mc-btn:active:not(:disabled) {
     transform: scale(0.975);
-    transition: transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ── Dashboard Quick Profiles Deck (Matte Obsidian Flush Shared-Hairline) ── */
@@ -14368,6 +14443,17 @@ summary:focus-visible,
     font-size: 11.5px;
     color: #94a3b8;
     line-height: 1.35;
+}
+
+/* Quiet unboxed inline Beta label (zero pill badge per AGENTS.md) */
+.settings-inline-tag {
+    margin-left: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #0a67e5;
+    vertical-align: middle;
 }
 
 @media (prefers-reduced-motion: reduce) {

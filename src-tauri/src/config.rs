@@ -97,6 +97,7 @@ pub fn default_config() -> Value {
         "downloadAudioDlc": true,
         "enableSnapshots": false,
         "loadingTheme": "obsidian",
+        "deepOptimizations": false,
         "deletedDefaultProfiles": [],
         "gameDirectory": game_dir,
         "javaPath": "auto",

@@ -89,6 +89,7 @@
         const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
         const checkCloseToTray = document.getElementById('checkCloseToTray');
         const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
+        const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
 
@@ -114,6 +115,7 @@
             screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             loadingTheme: loadingThemeSelected,
+            deepOptimizations: checkDeepOptimizations ? checkDeepOptimizations.checked : false,
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
@@ -382,6 +384,11 @@
             autoSaveSettings(true);
         });
     });
+
+    const checkDeepOptimizationsEl = document.getElementById('checkDeepOptimizations');
+    if (checkDeepOptimizationsEl) {
+        checkDeepOptimizationsEl.addEventListener('change', () => autoSaveSettings(true));
+    }
 
     document.querySelectorAll('input[name="res"]').forEach(radio => {
         radio.addEventListener('change', () => {

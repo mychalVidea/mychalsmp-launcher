@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.19">
+    <link rel="stylesheet" href="css/style.css?v=1.9.21">
 </head>
 
 <body>
@@ -506,19 +506,24 @@
                     </div>
                 </div>
 
-                <!-- Inline Shadow Handoff / Hot Restart Bar (Anti-AI Slop Matte Obsidian) -->
+                <!-- Inline Shadow Handoff / Hot Restart Bar (Matte Obsidian, flush-aligned with tab content) -->
                 <div class="hot-restart-bar" id="hotRestartBar" style="display: none;">
                     <div class="hot-restart-meta">
-                        <span class="hot-restart-dot" id="hotRestartDot"></span>
+                        <span class="hot-restart-icon" id="hotRestartIcon" aria-hidden="true">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                            </svg>
+                        </span>
                         <div class="hot-restart-copy">
                             <span class="hot-restart-title" id="hotRestartTitle">Změny připraveny pro běžící hru</span>
                             <span class="hot-restart-sub" id="hotRestartSub">Tichý swap v RAM · automatický návrat na server</span>
                         </div>
                     </div>
                     <div class="hot-restart-actions">
-                        <button type="button" class="mc-btn mc-btn-secondary btn-sm" id="btnHotRestartDismiss">Později</button>
-                        <button type="button" class="mc-btn mc-btn-primary btn-sm" id="btnHotRestartApply">
-                            <span>Použít a vrátit se na server</span>
+                        <button type="button" class="mc-btn mc-btn-secondary hot-restart-btn" id="btnHotRestartDismiss">Později</button>
+                        <button type="button" class="mc-btn mc-btn-primary hot-restart-btn" id="btnHotRestartApply">
+                            <span>Použít a vrátit</span>
                         </button>
                     </div>
                 </div>
@@ -1316,61 +1321,70 @@
                                             <div class="loading-theme-preview" aria-hidden="true">
                                                 <svg viewBox="0 0 120 56" fill="none">
                                                     <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
-                                                    <rect x="48" y="13" width="6" height="6" rx="1.2" fill="#0a67e5"/>
-                                                    <rect x="57" y="13" width="6" height="6" rx="1.2" fill="#0a67e5" opacity="0.65"/>
-                                                    <rect x="66" y="13" width="6" height="6" rx="1.2" fill="#18181c"/>
-                                                    <rect x="48" y="22" width="6" height="6" rx="1.2" fill="#0a67e5" opacity="0.45"/>
-                                                    <rect x="57" y="22" width="6" height="6" rx="1.2" fill="#ffffff"/>
-                                                    <rect x="66" y="22" width="6" height="6" rx="1.2" fill="#18181c"/>
-                                                    <rect x="34" y="38" width="52" height="2" rx="1" fill="#1c1c22"/>
-                                                    <rect x="34" y="38" width="32" height="2" rx="1" fill="#0a67e5"/>
+                                                    <ellipse cx="60" cy="36" rx="12" ry="2" fill="rgba(0,0,0,0.55)"/>
+                                                    <polygon points="60,11 72,17 60,23 48,17" fill="#2a2a33"/>
+                                                    <polygon points="48,17 60,23 60,34 48,28" fill="#1a1a21"/>
+                                                    <polygon points="72,17 60,23 60,34 72,28" fill="#121216"/>
+                                                    <polyline points="48,17 60,23 72,17" stroke="#0a67e5" stroke-width="1" stroke-linecap="round"/>
+                                                    <rect x="38" y="42" width="44" height="2" rx="1" fill="#1a1a20"/>
+                                                    <rect x="38" y="42" width="26" height="2" rx="1" fill="#0a67e5"/>
                                                 </svg>
                                             </div>
                                             <div class="loading-theme-meta">
                                                 <span class="loading-theme-name">Obsidian</span>
-                                                <span class="loading-theme-sub">Matná mřížka a voxelový rozpad</span>
+                                                <span class="loading-theme-sub">Čistá bloková kostka se stínem</span>
                                             </div>
                                         </div>
                                     </label>
 
                                     <label class="loading-theme-card">
-                                        <input type="radio" name="loadingTheme" value="warp">
+                                        <input type="radio" name="loadingTheme" value="terrain">
                                         <div class="loading-theme-card-inner">
                                             <div class="loading-theme-preview" aria-hidden="true">
                                                 <svg viewBox="0 0 120 56" fill="none">
-                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
-                                                    <rect x="14" y="8" width="92" height="40" rx="2" stroke="rgba(255,255,255,0.10)"/>
-                                                    <rect x="30" y="15" width="60" height="26" rx="2" stroke="rgba(10,103,229,0.45)"/>
-                                                    <rect x="45" y="21" width="30" height="14" rx="1.5" stroke="rgba(33,222,0,0.6)"/>
-                                                    <line x1="16" y1="10" x2="36" y2="18" stroke="#0a67e5" stroke-width="1.2" opacity="0.7"/>
-                                                    <line x1="104" y1="10" x2="84" y2="18" stroke="#0a67e5" stroke-width="1.2" opacity="0.7"/>
-                                                    <line x1="16" y1="46" x2="36" y2="38" stroke="#21de00" stroke-width="1.2" opacity="0.6"/>
-                                                    <line x1="104" y1="46" x2="84" y2="38" stroke="#21de00" stroke-width="1.2" opacity="0.6"/>
+                                                    <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0c0d12" stroke="rgba(255,255,255,0.06)"/>
+                                                    <rect x="86" y="10" width="9" height="9" fill="#e2e8f0" opacity="0.72"/>
+                                                    <rect x="20" y="14" width="20" height="3" fill="rgba(226,232,240,0.12)"/>
+                                                    <rect x="52" y="18" width="16" height="3" fill="rgba(226,232,240,0.1)"/>
+                                                    <path d="M0 44H12V38H24V34H36V40H48V36H60V30H72V36H84V42H96V38H108V34H120V56H0Z" fill="#121217"/>
+                                                    <path d="M0 48H18V44H36V46H54V42H78V46H96V43H120V56H0Z" fill="#070709"/>
+                                                    <polygon points="60,17 67,20.5 60,24 53,20.5" fill="#2a2a33"/>
+                                                    <polygon points="53,20.5 60,24 60,31 53,27.5" fill="#1a1a21"/>
+                                                    <polygon points="67,20.5 60,24 60,31 67,27.5" fill="#121216"/>
+                                                    <rect x="38" y="39" width="44" height="2" rx="1" fill="#1a1a20"/>
+                                                    <rect x="38" y="39" width="24" height="2" rx="1" fill="#e2e8f0"/>
                                                 </svg>
                                             </div>
                                             <div class="loading-theme-meta">
-                                                <span class="loading-theme-name">Warp tunel</span>
-                                                <span class="loading-theme-sub">3D perspektiva a hloubkové rámy</span>
+                                                <span class="loading-theme-name">Terén</span>
+                                                <span class="loading-theme-sub">Noční silueta blokových hor a mraků</span>
                                             </div>
                                         </div>
                                     </label>
 
                                     <label class="loading-theme-card">
-                                        <input type="radio" name="loadingTheme" value="pulse">
+                                        <input type="radio" name="loadingTheme" value="lanterns">
                                         <div class="loading-theme-card-inner">
                                             <div class="loading-theme-preview" aria-hidden="true">
                                                 <svg viewBox="0 0 120 56" fill="none">
                                                     <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
-                                                    <circle cx="60" cy="28" r="22" stroke="rgba(255,255,255,0.08)"/>
-                                                    <circle cx="60" cy="28" r="14" stroke="rgba(10,103,229,0.42)"/>
-                                                    <circle cx="60" cy="28" r="6" stroke="rgba(33,222,0,0.75)"/>
-                                                    <line x1="60" y1="28" x2="76" y2="14" stroke="#0a67e5" stroke-width="1.5" stroke-linecap="round"/>
-                                                    <circle cx="60" cy="28" r="2" fill="#ffffff"/>
+                                                    <rect x="0" y="48" width="120" height="8" fill="#070709"/>
+                                                    <line x1="0" y1="48" x2="120" y2="48" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+                                                    <rect x="22" y="20" width="2" height="2" fill="#fde68a" opacity="0.6"/>
+                                                    <rect x="35" y="36" width="2" height="2" fill="#cbd5e1" opacity="0.45"/>
+                                                    <rect x="86" y="16" width="3" height="3" fill="#fde68a" opacity="0.55"/>
+                                                    <rect x="96" y="32" width="2" height="2" fill="#fde68a" opacity="0.4"/>
+                                                    <rect x="18" y="40" width="2" height="2" fill="#cbd5e1" opacity="0.35"/>
+                                                    <polygon points="60,12 70,17 60,22 50,17" fill="#2a2a33"/>
+                                                    <polygon points="50,17 60,22 60,32 50,27" fill="#1a1a21"/>
+                                                    <polygon points="70,17 60,22 60,32 70,27" fill="#121216"/>
+                                                    <rect x="38" y="39" width="44" height="2" rx="1" fill="#1a1a20"/>
+                                                    <rect x="38" y="39" width="28" height="2" rx="1" fill="#0a67e5"/>
                                                 </svg>
                                             </div>
                                             <div class="loading-theme-meta">
-                                                <span class="loading-theme-name">Radar</span>
-                                                <span class="loading-theme-sub">Soustředný pulz a sken signálu</span>
+                                                <span class="loading-theme-name">Lucerny</span>
+                                                <span class="loading-theme-sub">Tichá tma a jemné stoupající uhlíky</span>
                                             </div>
                                         </div>
                                     </label>
@@ -1381,14 +1395,14 @@
                                             <div class="loading-theme-preview" aria-hidden="true">
                                                 <svg viewBox="0 0 120 56" fill="none">
                                                     <rect x="0.5" y="0.5" width="119" height="55" rx="8" fill="#0a0a0c" stroke="rgba(255,255,255,0.06)"/>
-                                                    <rect x="44" y="21" width="32" height="3" rx="1.5" fill="rgba(255,255,255,0.78)"/>
-                                                    <rect x="28" y="31" width="64" height="2" rx="1" fill="#1c1c22"/>
-                                                    <rect x="28" y="31" width="42" height="2" rx="1" fill="#0a67e5"/>
+                                                    <rect x="46" y="21" width="28" height="2.5" rx="1.2" fill="rgba(248,250,252,0.78)"/>
+                                                    <rect x="30" y="31" width="60" height="2" rx="1" fill="#1a1a20"/>
+                                                    <rect x="30" y="31" width="38" height="2" rx="1" fill="#e2e8f0"/>
                                                 </svg>
                                             </div>
                                             <div class="loading-theme-meta">
-                                                <span class="loading-theme-name">Minimal</span>
-                                                <span class="loading-theme-sub">Klidná plocha bez vedlejších efektů</span>
+                                                <span class="loading-theme-name">Klasik</span>
+                                                <span class="loading-theme-sub">Čistá plocha a tenká lišta bez efektů</span>
                                             </div>
                                         </div>
                                     </label>
@@ -1525,6 +1539,30 @@
                                             </label>
                                         </div>
                                     </div>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-card">
+                                <div class="settings-group-header">
+                                    <span class="group-icon-wrap">
+                                        <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
+                                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h3 class="settings-group-title">Experimentální optimalizace jádra <span class="settings-inline-tag">Beta</span></h3>
+                                        <p class="settings-group-desc">Volitelné nízkoúrovňové ladění bez změny vanilla chování a bez zásahu do paketů.</p>
+                                    </div>
+                                </div>
+
+                                <div class="perf-settings-grid">
+                                    <label class="perf-toggle-card" for="checkDeepOptimizations">
+                                        <input type="checkbox" id="checkDeepOptimizations">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Zapnout Beta engine optimalizace</span>
+                                            <span class="perf-toggle-desc">Java 25 Compact Headers, AOT cache, 4 GB shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
+                                        </div>
+                                    </label>
                                 </div>
                             </div>
                         </div>
@@ -3370,12 +3408,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.7"></script>
-    <script src="js/app.js?v=1.9.8"></script>
+    <script src="js/app.js?v=1.9.10"></script>
     <script src="js/servers-warden.js?v=1.0.5"></script>
     <script src="js/profiles-launch.js?v=1.0.4"></script>
-    <script src="js/mods-catalog.js?v=1.0.6"></script>
+    <script src="js/mods-catalog.js?v=1.0.7"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.7"></script>
+    <script src="js/settings-modals.js?v=1.0.8"></script>
     <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 

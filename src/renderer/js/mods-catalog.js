@@ -3176,7 +3176,7 @@
         }
         if (btnHotRestartApply) {
             btnHotRestartApply.disabled = false;
-            btnHotRestartApply.innerHTML = '<span>Použít a vrátit se na server</span>';
+            btnHotRestartApply.innerHTML = '<span>Použít a vrátit</span>';
         }
     }
 
@@ -3200,32 +3200,32 @@
 
             const srvLabel = cap.currentServer || hotRestartState.targetServer;
             const returnText = srvLabel
-                ? `automatický návrat na ${srvLabel}`
-                : 'návrat do hlavního menu';
+                ? `návrat na ${srvLabel}`
+                : 'návrat do menu';
 
             hotRestartBarEl.classList.remove('is-sequential', 'is-loading', 'is-error');
             if (cap.shadowInProgress || hotRestartState.inProgress) {
                 hotRestartBarEl.classList.add('is-loading');
                 if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Načítám novou instanci na pozadí';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `Až bude připravená, stará hra se vypne · ${returnText}`;
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Stará hra běží dál · poté ${returnText}`;
                 if (btnHotRestartApply) btnHotRestartApply.disabled = true;
             } else if (cap.canShadow) {
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nové módy připraveny pro běžící hru';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `Tichý swap v RAM (${formatGb(cap.availableRamMb)} volno) · ${returnText}`;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny připraveny pro běžící hru';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Tichý swap v RAM · ${formatGb(cap.availableRamMb)} volno · ${returnText}`;
                 if (btnHotRestartApply) {
                     btnHotRestartApply.disabled = false;
-                    btnHotRestartApply.innerHTML = '<span>Použít a vrátit se na server</span>';
+                    btnHotRestartApply.innerHTML = '<span>Použít a vrátit</span>';
                 }
             } else {
                 hotRestartBarEl.classList.add('is-sequential');
                 const reason = (cap.hasPendingDeletes && cap.isWindows)
-                    ? 'Windows zamyká odstraňovaný mód'
-                    : `málo volné RAM (${formatGb(cap.availableRamMb)} / ${formatGb(cap.requiredRamMb)})`;
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nové módy vyžadují rychlý restart';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `Rychlý restart (${reason}) · ${returnText}`;
+                    ? 'odstraňovaný mód je uzamčený'
+                    : `volno ${formatGb(cap.availableRamMb)} z ${formatGb(cap.requiredRamMb)}`;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny vyžadují rychlý restart';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `${reason} · ${returnText}`;
                 if (btnHotRestartApply) {
                     btnHotRestartApply.disabled = false;
-                    btnHotRestartApply.innerHTML = '<span>Restartovat a vrátit se</span>';
+                    btnHotRestartApply.innerHTML = '<span>Restartovat</span>';
                 }
             }
             hotRestartBarEl.style.display = 'flex';
