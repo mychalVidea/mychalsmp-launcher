@@ -342,6 +342,7 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "ixeris", slug: "ixeris", name: "Ixeris", file_prefix: "ixeris" },
     OptimizationModDef { id: "asynclogger", slug: "asynclogger", name: "Async Logger", file_prefix: "asynclogger" },
     OptimizationModDef { id: "gnetum", slug: "gnetum", name: "Gnetum", file_prefix: "gnetum" },
+    OptimizationModDef { id: "quick-pack", slug: "quick-pack", name: "Quick Pack", file_prefix: "quick-pack" },
 ];
 
 pub fn is_optimization_mod_enabled(enabled_mods: &Value, mod_id: &str) -> bool {
@@ -4652,6 +4653,7 @@ mod tests {
         assert!(!missing_ids.contains(&"dynamic-fps"), "config-disabled mod must be skipped");
         assert!(!missing_ids.contains(&"iris"), "iris must default to disabled when omitted");
         assert!(missing_ids.contains(&"gnetum"), "gnetum should be auto-synced when missing");
+        assert!(missing_ids.contains(&"quick-pack"), "quick-pack should be auto-synced when missing");
         assert!(missing_ids.contains(&"rrls"), "expired unavailable cache entry should retry");
         assert!(missing_ids.contains(&"asynclogger"), "missing mod should be queued");
         assert!(missing_ids.contains(&"oneconfig"), "missing required dep should be queued");
