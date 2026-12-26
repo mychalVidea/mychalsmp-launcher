@@ -90,6 +90,7 @@
         const checkCloseToTray = document.getElementById('checkCloseToTray');
         const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
         const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
+        const checkUseSmpJre = document.getElementById('checkUseSmpJre');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
 
@@ -116,6 +117,7 @@
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             loadingTheme: loadingThemeSelected,
             deepOptimizations: checkDeepOptimizations ? checkDeepOptimizations.checked : false,
+            useSmpJre: checkUseSmpJre ? checkUseSmpJre.checked : false,
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
@@ -390,6 +392,11 @@
         checkDeepOptimizationsEl.addEventListener('change', () => autoSaveSettings(true));
     }
 
+    const checkUseSmpJreEl = document.getElementById('checkUseSmpJre');
+    if (checkUseSmpJreEl) {
+        checkUseSmpJreEl.addEventListener('change', () => autoSaveSettings(true));
+    }
+
     document.querySelectorAll('input[name="res"]').forEach(radio => {
         radio.addEventListener('change', () => {
             autoSaveSettings(true);
@@ -652,9 +659,14 @@
                 const res = await window.api.scanLauncherCache();
                 setCacheBusy(true, '', 1);
                 if (cacheCleanerSummary) {
-                    const logsSize = res.breakdown?.logs?.formatted || '0 B';
-                    const tempsSize = res.breakdown?.temps?.formatted || '0 B';
-                    cacheCleanerSummary.textContent = `${res.fileCount} souborů · ${res.formattedSize} · logy ${logsSize} · dočasné ${tempsSize}`;
+                    const parts = [`${res.fileCount} souborů`, res.formattedSize];
+                    if (res.breakdown?.aot?.count > 0) parts.push(`AOT ${res.breakdown.aot.formatted}`);
+                    if (res.breakdown?.shaders?.count > 0) parts.push(`shadery ${res.breakdown.shaders.formatted}`);
+                    if (res.breakdown?.logs?.count > 0) parts.push(`logy ${res.breakdown.logs.formatted}`);
+                    if (res.breakdown?.crashes?.count > 0) parts.push(`crashe ${res.breakdown.crashes.formatted}`);
+                    if (res.breakdown?.temps?.count > 0) parts.push(`dočasné ${res.breakdown.temps.formatted}`);
+                    if (res.breakdown?.oldJars?.count > 0) parts.push(`staré verze ${res.breakdown.oldJars.formatted}`);
+                    cacheCleanerSummary.textContent = parts.join(' · ');
                 }
                 setTimeout(() => setCacheBusy(false, '', 0), 380);
             } catch (err) {

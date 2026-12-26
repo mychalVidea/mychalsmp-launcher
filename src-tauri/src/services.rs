@@ -132,7 +132,15 @@ pub fn scan_launcher_cache() -> Value {
         }
     }
 
-    // 3. Temps and caches in base_dir (natives jsou vynechány, aby se nesmazaly systémové knihovny Minecraftu liblwjgl.so apod.)
+    // 3. Temps, AOT cache, GPU shader cache (recursive — GLCache nests 5–6+ dirs deep), and webcache
+    // (natives/, runtime/ live JREs, saves/, and config/ are NEVER touched)
+    let mut aot_count = 0;
+    let mut aot_bytes = 0u64;
+    let mut shaders_count = 0;
+    let mut shaders_bytes = 0u64;
+
+    let aot_dir = base_dir.join("cache").join("aot");
+    let shaders_dir = base_dir.join("cache").join("shaders");
     let temp_dirs = [
         base_dir.join("temp"),
         base_dir.join("cache"),
@@ -142,11 +150,55 @@ pub fn scan_launcher_cache() -> Value {
     for tdir in &temp_dirs {
         if tdir.exists() {
             for entry in WalkDir::new(tdir)
-                .max_depth(3)
                 .into_iter()
                 .filter_map(|e| e.ok())
             {
                 if entry.file_type().is_file() {
+                    let p = entry.path();
+                    if let Ok(meta) = entry.metadata() {
+                        let size = meta.len();
+                        let mtime_ms = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        let cat = if p.starts_with(&aot_dir) {
+                            aot_count += 1;
+                            aot_bytes += size;
+                            "aot"
+                        } else if p.starts_with(&shaders_dir) {
+                            shaders_count += 1;
+                            shaders_bytes += size;
+                            "shaders"
+                        } else {
+                            temps_count += 1;
+                            temps_bytes += size;
+                            "temps"
+                        };
+                        items.push(json!({
+                            "path": p.to_string_lossy(),
+                            "size": size,
+                            "mtime": mtime_ms,
+                            "category": cat
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3b. Stale partial runtime downloads (*.part) only — never live JRE binaries
+    let runtime_dir = base_dir.join("runtime");
+    if runtime_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&runtime_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let lower = fname.to_lowercase();
+                if entry.file_type().map(|t| t.is_file()).unwrap_or(false)
+                    && lower.ends_with(".part")
+                {
                     if let Ok(meta) = entry.metadata() {
                         let size = meta.len();
                         let mtime_ms = meta
@@ -158,7 +210,7 @@ pub fn scan_launcher_cache() -> Value {
                         temps_count += 1;
                         temps_bytes += size;
                         items.push(json!({
-                            "path": entry.path().to_string_lossy(),
+                            "path": p.to_string_lossy(),
                             "size": size,
                             "mtime": mtime_ms,
                             "category": "temps"
@@ -225,7 +277,7 @@ pub fn scan_launcher_cache() -> Value {
         }
     }
 
-    let total_bytes = logs_bytes + crashes_bytes + temps_bytes + old_jars_bytes;
+    let total_bytes = logs_bytes + crashes_bytes + temps_bytes + aot_bytes + shaders_bytes + old_jars_bytes;
     let file_count = items.len();
 
     json!({
@@ -233,10 +285,12 @@ pub fn scan_launcher_cache() -> Value {
         "totalBytes": total_bytes,
         "formattedSize": format_bytes(total_bytes),
         "breakdown": {
-            "logs": { "count": logs_count, "formatted": format_bytes(logs_bytes) },
-            "crashes": { "count": crashes_count, "formatted": format_bytes(crashes_bytes) },
-            "temps": { "count": temps_count, "formatted": format_bytes(temps_bytes) },
-            "oldJars": { "count": old_jars_count, "formatted": format_bytes(old_jars_bytes) }
+            "logs": { "count": logs_count, "bytes": logs_bytes, "formatted": format_bytes(logs_bytes) },
+            "crashes": { "count": crashes_count, "bytes": crashes_bytes, "formatted": format_bytes(crashes_bytes) },
+            "aot": { "count": aot_count, "bytes": aot_bytes, "formatted": format_bytes(aot_bytes) },
+            "shaders": { "count": shaders_count, "bytes": shaders_bytes, "formatted": format_bytes(shaders_bytes) },
+            "temps": { "count": temps_count, "bytes": temps_bytes, "formatted": format_bytes(temps_bytes) },
+            "oldJars": { "count": old_jars_count, "bytes": old_jars_bytes, "formatted": format_bytes(old_jars_bytes) }
         },
         "items": items
     })
@@ -271,9 +325,14 @@ pub fn clean_launcher_cache() -> Value {
 
     for d in &cleanup_dirs {
         if d.exists() {
-            if let Ok(entries) = fs::read_dir(d) {
-                if entries.count() == 0 {
-                    let _ = fs::remove_dir(d);
+            // Remove empty nested directories bottom-up (e.g. cache/shaders/nvidia/GLCache/<hash>/...)
+            for entry in WalkDir::new(d)
+                .contents_first(true)
+                .into_iter()
+                .filter_map(|e| e.ok())
+            {
+                if entry.file_type().is_dir() {
+                    let _ = fs::remove_dir(entry.path());
                 }
             }
         }
@@ -3123,6 +3182,39 @@ mod tests {
             ext_assets.get("small_image").and_then(|v| v.as_str()),
             Some(DISCORD_SMPCLIENT_LOGO_URL)
         );
+    }
+
+    #[test]
+    fn test_scan_cache_finds_nested_shader_and_aot_files() {
+        let tmp = std::env::temp_dir().join("smp_deep_cache_scan_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let nested_gl = tmp
+            .join("cache")
+            .join("shaders")
+            .join("nvidia")
+            .join("GLCache")
+            .join("abc123")
+            .join("def456");
+        let aot_dir = tmp.join("cache").join("aot");
+        fs::create_dir_all(&nested_gl).unwrap();
+        fs::create_dir_all(&aot_dir).unwrap();
+        fs::write(nested_gl.join("shader.bin"), vec![1u8; 4096]).unwrap();
+        fs::write(aot_dir.join("profile.aot.tmp"), vec![2u8; 2048]).unwrap();
+
+        let mut shaders = 0usize;
+        let mut aot = 0usize;
+        for entry in WalkDir::new(tmp.join("cache")).into_iter().filter_map(|e| e.ok()) {
+            if entry.file_type().is_file() {
+                if entry.path().starts_with(&nested_gl) {
+                    shaders += 1;
+                } else if entry.path().starts_with(&aot_dir) {
+                    aot += 1;
+                }
+            }
+        }
+        assert_eq!(shaders, 1);
+        assert_eq!(aot, 1);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
 

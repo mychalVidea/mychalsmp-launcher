@@ -625,8 +625,14 @@ pub fn apply_capability_launch_tuning(
             env_vars.insert("mesa_glthread".to_string(), "true".to_string());
         }
 
-        // AMD RADV Vulkan Graphics Pipeline Library (eliminates Vulkan shader compilation stutter on AMD — gated by Beta toggle)
-        if deep_opt_enabled && caps.has_amd_gpu && (is_vulkan_backend || use_zink) && cfg_bool(config, "enableRadvGpl", true) {
+        // AMD RADV Vulkan Graphics Pipeline Library (eliminates Vulkan shader compilation stutter on AMD — gated by Beta toggle & VRAM >= 2 GB)
+        let is_low_vram = is_low_vram_gpu(&caps.gpu_name, detect_gpu_vram_mb(target_os));
+        if deep_opt_enabled
+            && !is_low_vram
+            && caps.has_amd_gpu
+            && (is_vulkan_backend || use_zink)
+            && cfg_bool(config, "enableRadvGpl", true)
+        {
             env_vars.insert("RADV_PERFTEST".to_string(), "gpl".to_string());
             if Path::new("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json").exists() {
                 env_vars.insert("AMD_VULKAN_ICD".to_string(), "RADV".to_string());
@@ -707,8 +713,71 @@ pub fn apply_capability_launch_tuning(
     (wrapper, high_priority)
 }
 
-/// Configures persistent 4 GB GPU shader disk caches for NVIDIA, AMD, and Intel on Windows & Linux
-/// so profile switches and driver cleanups never trigger mid-game shader recompilation stutters.
+/// Detects dedicated GPU VRAM in MB when exposed without blocking (Linux sysfs / nvidia-smi).
+pub fn detect_gpu_vram_mb(target_os: TargetOs) -> Option<u64> {
+    if target_os != TargetOs::Linux {
+        return None;
+    }
+    let mut best_mb: u64 = 0;
+    if let Ok(entries) = fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let p = entry.path().join("device").join("mem_info_vram_total");
+            if let Ok(raw) = fs::read_to_string(p) {
+                if let Ok(bytes) = raw.trim().parse::<u64>() {
+                    let mb = bytes / (1024 * 1024);
+                    if mb > best_mb {
+                        best_mb = mb;
+                    }
+                }
+            }
+        }
+    }
+    if best_mb > 0 {
+        return Some(best_mb);
+    }
+    if let Ok(out) = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if let Ok(mb) = line.trim().parse::<u64>() {
+                    if mb > best_mb {
+                        best_mb = mb;
+                    }
+                }
+            }
+        }
+    }
+    if best_mb > 0 { Some(best_mb) } else { None }
+}
+
+/// Returns true for <= 1.5 GB VRAM GPUs and known legacy 1 GB / low-VRAM chips.
+pub fn is_low_vram_gpu(gpu_name: &str, vram_mb: Option<u64>) -> bool {
+    if let Some(mb) = vram_mb {
+        return mb <= 1536;
+    }
+    let lower = gpu_name.to_ascii_lowercase();
+    lower.contains("gt 710")
+        || lower.contains("gt 720")
+        || lower.contains("gt 730")
+        || lower.contains("gt 610")
+        || lower.contains("gt 520")
+        || lower.contains("geforce 210")
+        || lower.contains("geforce 920m")
+        || lower.contains("hd graphics 2")
+        || lower.contains("hd graphics 3")
+        || lower.contains("hd graphics 4")
+        || lower.contains("hd graphics 510")
+        || lower.contains("hd graphics 515")
+        || lower.contains("radeon hd ")
+        || lower.contains("r5 m")
+        || lower.contains("r7 m")
+}
+
+/// Configures persistent GPU shader disk caches (4 GB standard, 512 MB on <= 1.5 GB VRAM systems)
+/// for NVIDIA, AMD, and Intel on Windows & Linux. Lives on disk, never consumes VRAM.
 pub fn apply_persistent_shader_cache_env(
     config: &serde_json::Value,
     target_os: TargetOs,
@@ -721,6 +790,9 @@ pub fn apply_persistent_shader_cache_env(
     {
         return;
     }
+    let low_vram = is_low_vram_gpu(&caps.gpu_name, detect_gpu_vram_mb(target_os));
+    let nv_cache_bytes = if low_vram { "536870912" } else { "4294967296" };
+    let mesa_cache_size = if low_vram { "512M" } else { "4G" };
     let root = base_dir.join("cache").join("shaders");
     if target_os == TargetOs::Linux {
         if caps.has_nvidia_proprietary {
@@ -731,7 +803,7 @@ pub fn apply_persistent_shader_cache_env(
                 .or_insert_with(|| "1".to_string());
             env_vars
                 .entry("__GL_SHADER_DISK_CACHE_SIZE".to_string())
-                .or_insert_with(|| "4294967296".to_string());
+                .or_insert_with(|| nv_cache_bytes.to_string());
             env_vars
                 .entry("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP".to_string())
                 .or_insert_with(|| "1".to_string());
@@ -747,7 +819,7 @@ pub fn apply_persistent_shader_cache_env(
                 .or_insert_with(|| "false".to_string());
             env_vars
                 .entry("MESA_SHADER_CACHE_MAX_SIZE".to_string())
-                .or_insert_with(|| "4G".to_string());
+                .or_insert_with(|| mesa_cache_size.to_string());
             env_vars
                 .entry("MESA_SHADER_CACHE_DIR".to_string())
                 .or_insert_with(|| mesa_dir.to_string_lossy().to_string());
@@ -761,7 +833,7 @@ pub fn apply_persistent_shader_cache_env(
                 .or_insert_with(|| "1".to_string());
             env_vars
                 .entry("__GL_SHADER_DISK_CACHE_SIZE".to_string())
-                .or_insert_with(|| "4294967296".to_string());
+                .or_insert_with(|| nv_cache_bytes.to_string());
             env_vars
                 .entry("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP".to_string())
                 .or_insert_with(|| "1".to_string());
@@ -2153,6 +2225,141 @@ async fn resolve_github_temurin_jre_url(
     })
 }
 
+/// Selects the matching GraalVM Community Edition 25 archive from a GitHub Release JSON object.
+pub fn select_github_graalvm_asset_url(
+    release_json: &Value,
+    os_type: &str,
+    arch: &str,
+    is_win: bool,
+) -> Option<String> {
+    let ext = if is_win { ".zip" } else { ".tar.gz" };
+    let needle = format!("_{}-{}_bin", os_type, arch);
+    let assets = release_json.get("assets")?.as_array()?;
+    for asset in assets {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let lower = name.to_lowercase();
+        if lower.contains("graalvm-community-jdk-25")
+            && lower.contains(&needle)
+            && lower.ends_with(ext)
+            && !lower.contains("sha256")
+            && !lower.contains("debug")
+            && !lower.contains("musl")
+        {
+            if let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                return Some(url.to_string());
+            }
+        }
+    }
+    None
+}
+
+async fn resolve_github_graalvm_ce25_url(
+    client: &reqwest::Client,
+    os_type: &str,
+    arch: &str,
+    is_win: bool,
+) -> Result<String, LaunchError> {
+    let api_url = "https://api.github.com/repos/graalvm/graalvm-ce-builds/releases?per_page=8";
+    let res = client
+        .get(api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    if !res.status().is_success() {
+        return Err(LaunchError::Custom(format!(
+            "GraalVM GitHub Releases API returned HTTP {}",
+            res.status()
+        )));
+    }
+    let releases: Value = res.json().await?;
+    if let Some(arr) = releases.as_array() {
+        for rel in arr {
+            if let Some(url) = select_github_graalvm_asset_url(rel, os_type, arch, is_win) {
+                return Ok(url);
+            }
+        }
+    }
+    Err(LaunchError::Custom(format!(
+        "No GraalVM CE 25 archive found for {}/{}",
+        os_type, arch
+    )))
+}
+
+pub fn is_smp_jre_binary(java_path: &Path) -> bool {
+    let lower = java_path.to_string_lossy().to_ascii_lowercase();
+    lower.contains("smp-jre-25") || lower.contains("graalvm")
+}
+
+/// Appends GraalVM JVMCI JIT flags strictly when executing SMP-JRE (GraalVM CE 25).
+pub fn append_smp_jre_graal_flags(jvm_args: &mut Vec<String>, java_path: &Path, java_major: u32) {
+    if java_major < 25 || !is_smp_jre_binary(java_path) {
+        return;
+    }
+    if jvm_args.iter().any(|a| a == "-XX:-UseJVMCICompiler" || a == "-XX:-EnableJVMCI") {
+        return;
+    }
+    for flag in [
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:+EnableJVMCI",
+        "-XX:+UseJVMCICompiler",
+    ] {
+        if !jvm_args.iter().any(|a| a == flag) {
+            jvm_args.push(flag.to_string());
+        }
+    }
+}
+
+async fn download_and_install_smp_jre_25<F>(
+    base_dir: &Path,
+    on_progress: &F,
+) -> Result<PathBuf, LaunchError>
+where
+    F: Fn(u32, &str) + Send + Sync,
+{
+    let is_win = cfg!(target_os = "windows");
+    let os_type = if is_win {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else {
+        "x64"
+    };
+
+    let runtime_base = base_dir.join("runtime");
+    let smp_jre_dir = runtime_base.join("smp-jre-25");
+
+    // Reuse existing verified SMP-JRE 25 install instantly
+    if let Ok(existing) = resolve_and_verify_java_binary(&smp_jre_dir, 25, is_win) {
+        return Ok(existing);
+    }
+
+    fs::create_dir_all(&runtime_base)?;
+    on_progress(5, "Hledám nejnovější SMP-JRE (GraalVM CE 25)...");
+    let client = reqwest::Client::builder()
+        .user_agent("SMPClient-Launcher/1.12.3")
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(600))
+        .build()?;
+
+    let url = resolve_github_graalvm_ce25_url(&client, os_type, arch, is_win).await?;
+    download_and_extract_java_archive(
+        &client,
+        &url,
+        "SMP-JRE (GraalVM CE 25)",
+        25,
+        &runtime_base,
+        &smp_jre_dir,
+        is_win,
+        on_progress,
+    )
+    .await
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -2756,12 +2963,28 @@ where
     let target_version = get_required_java_version(mc_version);
 
     // 1. Check custom path in config (exact major match for legacy MC < 26.x to avoid Mixin/ASM breakage on Java 25)
+    let mut has_custom_java = false;
     if let Some(custom_path_str) = config.get("javaPath").and_then(|v| v.as_str()) {
-        let custom_path = PathBuf::from(custom_path_str);
-        if custom_path.exists() {
-            let major = get_java_major_version(&custom_path);
-            if (target_version >= 25 && major >= target_version) || major == target_version {
-                return Ok(custom_path);
+        let trimmed = custom_path_str.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+            let custom_path = PathBuf::from(trimmed);
+            if custom_path.exists() {
+                has_custom_java = true;
+                let major = get_java_major_version(&custom_path);
+                if (target_version >= 25 && major >= target_version) || major == target_version {
+                    return Ok(custom_path);
+                }
+            }
+        }
+    }
+
+    // 1b. Optional Beta SMP-JRE (GraalVM CE 25) for Java 25 games with automatic fallback to standard Java 25
+    if !has_custom_java && target_version == 25 && cfg_bool(config, "useSmpJre", false) {
+        match download_and_install_smp_jre_25(base_dir, &on_progress).await {
+            Ok(graal_java) => return Ok(graal_java),
+            Err(e) => {
+                eprintln!("[SMP-JRE] Fallback na výchozí Java 25 (chyba SMP-JRE: {})", e);
+                on_progress(6, "SMP-JRE nedostupné — přepínám na výchozí Java 25...");
             }
         }
     }
@@ -4394,6 +4617,8 @@ pub fn construct_launch_spec(
     if deep_opt_enabled && java_major >= 25 && !has_coh_flag {
         jvm_args.push("-XX:+UseCompactObjectHeaders".to_string());
     }
+    // SMP-JRE (GraalVM CE 25): enable Graal JVMCI JIT only when running from smp-jre-25 / graalvm runtime
+    append_smp_jre_graal_flags(&mut jvm_args, java_path, java_major);
 
     let client_brand = format!("smpclient/{}-{}-{}", APP_VERSION, loader, version);
     jvm_args.push(format!("-Dsmpclient.brand={}", client_brand));
@@ -4676,6 +4901,10 @@ pub fn construct_launch_spec(
     }
 
     let caps = crate::services::detect_system_capabilities();
+    let low_vram_gpu = is_low_vram_gpu(&caps.gpu_name, detect_gpu_vram_mb(target_os));
+    if cfg_bool(config, "deepOptimizations", false) && low_vram_gpu {
+        deduped_jvm.push("-Dsmpclient.lowVram=true".to_string());
+    }
     let host_ld_preload = std::env::var("LD_PRELOAD").ok();
     let (wrapper, high_priority) = apply_capability_launch_tuning(
         config,
@@ -5504,6 +5733,21 @@ async fn spawn_game_process_internal<R: Runtime>(
 
     // Ensure options.txt (VSync off, GUI scale 3, maxFps 260) and default servers.dat exist for every profile
     crate::mods::ensure_default_options_and_servers(&game_instance_dir);
+
+    // Auto-sync missing optimization pack mods for Fabric profiles (honors .jar.disabled & 24h unavailable cache)
+    if !is_shadow && loader_type.eq_ignore_ascii_case("fabric") {
+        let added = crate::mods::ensure_missing_optimization_mods_for_launch(
+            app,
+            &profile_id,
+            &game_instance_dir,
+            &mc_version,
+            &IS_CANCELLED,
+        )
+        .await;
+        if added > 0 {
+            eprintln!("[OPT-SYNC] Automaticky doplněno {} optimalizačních módů pro MC {}", added, mc_version);
+        }
+    }
 
     // Runtime core JAR injection via -Dfabric.addMods (keeps smpclient.jar out of profile mods/)
     let mut transient_core_jar: Option<PathBuf> = None;
@@ -6984,6 +7228,57 @@ mod tests {
     }
 
     #[test]
+    fn test_select_github_graalvm_asset_url_filters_ce25() {
+        let release = json!({
+            "assets": [
+                {
+                    "name": "graalvm-community-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz.sha256",
+                    "browser_download_url": "https://example.invalid/graal.sha256"
+                },
+                {
+                    "name": "graalvm-community-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz",
+                    "browser_download_url": "https://example.invalid/graal-linux.tar.gz"
+                },
+                {
+                    "name": "graalvm-community-jdk-25i6-25.0.5.1_windows-x64_bin.zip",
+                    "browser_download_url": "https://example.invalid/graal-win.zip"
+                }
+            ]
+        });
+        assert_eq!(
+            select_github_graalvm_asset_url(&release, "linux", "x64", false).as_deref(),
+            Some("https://example.invalid/graal-linux.tar.gz")
+        );
+        assert_eq!(
+            select_github_graalvm_asset_url(&release, "windows", "x64", true).as_deref(),
+            Some("https://example.invalid/graal-win.zip")
+        );
+        assert_eq!(
+            select_github_graalvm_asset_url(&release, "linux", "aarch64", false),
+            None
+        );
+    }
+
+    #[test]
+    fn test_smp_jre_jvmci_flag_gating() {
+        let graal_path = Path::new("/home/u/.mychalsmp/runtime/smp-jre-25/bin/java");
+        let temurin_path = Path::new("/home/u/.mychalsmp/runtime/java-25/bin/java");
+
+        let mut g_args = vec!["-XX:+UseZGC".to_string()];
+        append_smp_jre_graal_flags(&mut g_args, graal_path, 25);
+        assert!(g_args.contains(&"-XX:+EnableJVMCI".to_string()));
+        assert!(g_args.contains(&"-XX:+UseJVMCICompiler".to_string()));
+
+        let mut t_args = vec!["-XX:+UseZGC".to_string()];
+        append_smp_jre_graal_flags(&mut t_args, temurin_path, 25);
+        assert!(!t_args.contains(&"-XX:+UseJVMCICompiler".to_string()));
+
+        let mut opt_out = vec!["-XX:-UseJVMCICompiler".to_string()];
+        append_smp_jre_graal_flags(&mut opt_out, graal_path, 25);
+        assert!(!opt_out.contains(&"-XX:+UseJVMCICompiler".to_string()));
+    }
+
+    #[test]
     fn test_can_use_shadow_handoff_ram_and_windows_delete_rules() {
         // Enough free RAM (4096 + 1536 = 5632 MB) on Linux/Windows without deletes
         assert!(can_use_shadow_handoff(6000, 4096, false, false));
@@ -7087,6 +7382,17 @@ mod tests {
         apply_persistent_shader_cache_env(&cfg, TargetOs::Windows, &win_nv, &tmp, &mut env_win);
         assert_eq!(env_win.get("__GL_SHADER_DISK_CACHE_SIZE").map(String::as_str), Some("4294967296"));
         assert_eq!(env_win.get("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP").map(String::as_str), Some("1"));
+
+        // 1 GB VRAM GPUs -> detected properly & capped to 512 MB disk cache + no RADV GPL overhead
+        assert!(is_low_vram_gpu("NVIDIA GeForce GT 710", None));
+        assert!(is_low_vram_gpu("Intel(R) HD Graphics 4000", None));
+        assert!(is_low_vram_gpu("Custom GPU", Some(1024)));
+        assert!(!is_low_vram_gpu("NVIDIA GeForce RTX 4070", Some(12288)));
+        let mut low_nv = win_nv.clone();
+        low_nv.gpu_name = "NVIDIA GeForce GT 710".to_string();
+        let mut env_low = HashMap::new();
+        apply_persistent_shader_cache_env(&cfg, TargetOs::Windows, &low_nv, &tmp, &mut env_low);
+        assert_eq!(env_low.get("__GL_SHADER_DISK_CACHE_SIZE").map(String::as_str), Some("536870912"));
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -327,7 +327,26 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "fzzy-config", slug: "fzzy-config", name: "Fzzy Config", file_prefix: "fzzy_config" },
     OptimizationModDef { id: "particle-core", slug: "particle-core", name: "Particle Core", file_prefix: "particle_core" },
     OptimizationModDef { id: "placeholder-api", slug: "placeholder-api", name: "Placeholder API", file_prefix: "placeholder-api" },
+    // Polyfrost rendering & config stack (strict dependency order: fabric-api + fabric-language-kotlin -> polycompose -> oneconfig -> polydium)
+    OptimizationModDef { id: "polycompose", slug: "polycompose", name: "PolyCompose", file_prefix: "polycompose" },
+    OptimizationModDef { id: "oneconfig", slug: "oneconfig", name: "OneConfig", file_prefix: "oneconfig" },
+    OptimizationModDef { id: "polydium", slug: "polydium", name: "Polydium", file_prefix: "polydium" },
+    // Extra client FPS, culling & reload stack (matlib -> ebe-reloaded; cloth-config -> moreculling)
+    OptimizationModDef { id: "matlib", slug: "matlib", name: "MatLib", file_prefix: "matlib" },
+    OptimizationModDef { id: "ebe-reloaded", slug: "ebe-reloaded", name: "Enhanced Block Entities Reloaded", file_prefix: "enhancedblockentities" },
+    OptimizationModDef { id: "moreculling", slug: "moreculling", name: "More Culling", file_prefix: "moreculling" },
+    OptimizationModDef { id: "modernfix-mvus", slug: "modernfix-mvus", name: "ModernFix-mVUS", file_prefix: "modernfix" },
+    OptimizationModDef { id: "scalablelux", slug: "scalablelux", name: "ScalableLux", file_prefix: "scalablelux" },
+    OptimizationModDef { id: "dynamic-fps", slug: "dynamic-fps", name: "Dynamic FPS", file_prefix: "dynamic-fps" },
+    OptimizationModDef { id: "rrls", slug: "rrls", name: "Remove Reloading Screen", file_prefix: "rrls" },
+    OptimizationModDef { id: "ixeris", slug: "ixeris", name: "Ixeris", file_prefix: "ixeris" },
+    OptimizationModDef { id: "asynclogger", slug: "asynclogger", name: "Async Logger", file_prefix: "asynclogger" },
 ];
+
+pub fn mod_def_matches_filename(lower_filename: &str, def: &OptimizationModDef) -> bool {
+    (lower_filename.ends_with(".jar") || lower_filename.ends_with(".jar.disabled"))
+        && (lower_filename.contains(def.file_prefix) || lower_filename.contains(def.slug))
+}
 
 pub fn get_version_candidates(mc_version: &str) -> Vec<String> {
     let trimmed = mc_version.trim();
@@ -2722,10 +2741,7 @@ pub fn check_is_profile_optimized(profile_id: Option<&str>) -> Value {
     let mut installed = 0usize;
     let mut missing = Vec::new();
     for def in OPTIMIZATION_PACK_MODS {
-        let found = existing_files.iter().any(|f| {
-            (f.ends_with(".jar") || f.ends_with(".jar.disabled"))
-                && (f.contains(def.file_prefix) || f.contains(def.slug))
-        });
+        let found = existing_files.iter().any(|f| mod_def_matches_filename(f, def));
         if found {
             installed += 1;
         } else {
@@ -2790,13 +2806,13 @@ pub async fn install_optimization_pack_for_profile(
             continue;
         }
 
-        // Check if already present in mods_dir
+        // Check if already present in mods_dir (honors manually disabled .jar.disabled files)
         let already_exists = fs::read_dir(&mods_dir)
             .ok()
             .map(|entries| {
                 entries.flatten().any(|e| {
                     let f = e.file_name().to_string_lossy().to_lowercase();
-                    f.ends_with(".jar") && (f.contains(def.file_prefix) || f.contains(def.slug))
+                    mod_def_matches_filename(&f, def)
                 })
             })
             .unwrap_or(false);
@@ -2868,6 +2884,187 @@ pub async fn install_optimization_pack_for_profile(
         "success": true,
         "installedCount": installed
     })
+}
+
+const OPT_UNAVAILABLE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
+
+fn opt_unavailable_cache_path() -> std::path::PathBuf {
+    crate::config::get_default_game_dir()
+        .join("cache")
+        .join("opt-unavailable.json")
+}
+
+fn read_opt_unavailable_cache() -> HashMap<String, u64> {
+    let path = opt_unavailable_cache_path();
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<HashMap<String, u64>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_opt_unavailable_cache(map: &HashMap<String, u64>) {
+    let path = opt_unavailable_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(raw) = serde_json::to_string(map) {
+        let _ = fs::write(&path, raw);
+    }
+}
+
+pub fn collect_missing_optimization_mods(
+    mods_dir: &Path,
+    enabled_mods: &Value,
+    mc_version: &str,
+    unavailable: &HashMap<String, u64>,
+    now_secs: u64,
+) -> Vec<&'static OptimizationModDef> {
+    let existing_files: Vec<String> = fs::read_dir(mods_dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    OPTIMIZATION_PACK_MODS
+        .iter()
+        .filter(|def| {
+            let enabled = if def.id == "fabric-api" {
+                true
+            } else {
+                enabled_mods
+                    .get(def.id)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true)
+            };
+            if !enabled {
+                return false;
+            }
+            if existing_files.iter().any(|f| mod_def_matches_filename(f, def)) {
+                return false;
+            }
+            let key = format!("{}|{}", mc_version, def.slug);
+            if let Some(&ts) = unavailable.get(&key) {
+                if now_secs.saturating_sub(ts) < OPT_UNAVAILABLE_CACHE_TTL_SECS {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+/// Automatically downloads any missing `OPTIMIZATION_PACK_MODS` for a Fabric profile on launch.
+/// Fast path performs zero network calls when all compatible mods (or `.jar.disabled` equivalents)
+/// are already present on disk. Never aborts launch on network errors or missing MC versions.
+pub async fn ensure_missing_optimization_mods_for_launch<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    profile_id: &str,
+    game_instance_dir: &Path,
+    mc_version: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> usize {
+    let mods_dir = game_instance_dir.join("mods");
+    let _ = fs::create_dir_all(&mods_dir);
+
+    let cfg = load_config();
+    let enabled_mods = cfg.get("mods").cloned().unwrap_or_else(|| json!({}));
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut unavailable = read_opt_unavailable_cache();
+    let missing = collect_missing_optimization_mods(
+        &mods_dir,
+        &enabled_mods,
+        mc_version,
+        &unavailable,
+        now_secs,
+    );
+    if missing.is_empty() {
+        return 0;
+    }
+
+    let total = missing.len();
+    let mut installed = 0usize;
+    let mut reg = read_dir_registry(&mods_dir);
+    let mut reg_changed = false;
+    let mut cache_changed = false;
+
+    for (idx, def) in missing.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        let _ = app.emit(
+            "launch-progress",
+            json!({
+                "percent": 58,
+                "text": format!("Doplňuji mody ({}/{}): {}...", idx + 1, total, def.name)
+            }),
+        );
+        match find_best_modrinth_version(def.slug, mc_version, "fabric", "mod").await {
+            Ok(ver_info) => {
+                if let Some(primary) = ver_info
+                    .get("files")
+                    .and_then(|v| v.as_array())
+                    .and_then(|files| {
+                        files
+                            .iter()
+                            .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+                            .or_else(|| files.first())
+                    })
+                {
+                    if let (Some(url), Some(fname)) = (
+                        primary.get("url").and_then(|v| v.as_str()),
+                        primary.get("filename").and_then(|v| v.as_str()),
+                    ) {
+                        let sha = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                        match download_file_with_progress(url, &mods_dir.join(fname), sha).await {
+                            Ok(()) => {
+                                installed += 1;
+                                reg[fname] = json!({
+                                    "projectId": ver_info.get("project_id").cloned().unwrap_or_else(|| json!(def.slug)),
+                                    "slug": def.slug,
+                                    "versionId": ver_info.get("id").cloned().unwrap_or(Value::Null),
+                                    "versionNumber": ver_info.get("version_number").cloned().unwrap_or(Value::Null),
+                                    "name": def.name,
+                                    "author": "Modrinth",
+                                    "projectType": "mod",
+                                    "installedAt": now_secs
+                                });
+                                reg_changed = true;
+                            }
+                            Err(e) => {
+                                eprintln!("[OPT-SYNC] Stažení {} selhalo: {}", def.name, e);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if e.contains("nemá vydanou kompatibilní verzi") || e.contains("404") {
+                    unavailable.insert(format!("{}|{}", mc_version, def.slug), now_secs);
+                    cache_changed = true;
+                } else {
+                    eprintln!("[OPT-SYNC] Nelze ověřit {}: {}", def.name, e);
+                }
+            }
+        }
+    }
+
+    if reg_changed {
+        write_dir_registry(&mods_dir, &reg);
+    }
+    if cache_changed {
+        write_opt_unavailable_cache(&unavailable);
+    }
+    if installed > 0 {
+        let _ = resolve_profile_mod_collisions(Some(profile_id));
+    }
+    installed
 }
 
 pub fn apply_default_video_options(raw: &str) -> (String, bool) {
@@ -4207,6 +4404,67 @@ mod tests {
         assert!(merged.contains("fov:0.5"), "shared fov synced");
         assert!(merged.contains("key_key.jump:key.keyboard.v"), "shared keybind synced");
         assert!(merged.contains("renderDistance:16"), "new shared option appended");
+    }
+
+    #[test]
+    fn test_optimization_pack_mods_unique_and_dep_order() {
+        let mut ids = std::collections::HashSet::new();
+        let mut slugs = std::collections::HashSet::new();
+        let mut prefixes = std::collections::HashSet::new();
+        for m in OPTIMIZATION_PACK_MODS {
+            assert!(ids.insert(m.id), "duplicate id: {}", m.id);
+            assert!(slugs.insert(m.slug), "duplicate slug: {}", m.slug);
+            assert!(prefixes.insert(m.file_prefix), "duplicate file_prefix: {}", m.file_prefix);
+        }
+        let pos = |id: &str| {
+            OPTIMIZATION_PACK_MODS
+                .iter()
+                .position(|m| m.id == id)
+                .unwrap_or_else(|| panic!("missing mod: {}", id))
+        };
+        assert!(pos("fabric-api") < pos("polycompose"));
+        assert!(pos("fabric-language-kotlin") < pos("polycompose"));
+        assert!(pos("polycompose") < pos("oneconfig"));
+        assert!(pos("oneconfig") < pos("polydium"));
+        assert!(pos("matlib") < pos("ebe-reloaded"));
+        assert!(pos("cloth-config") < pos("moreculling"));
+        assert!(pos("fabric-api") < pos("modernfix-mvus"));
+        assert!(pos("fabric-api") < pos("dynamic-fps"));
+    }
+
+    #[test]
+    fn test_collect_missing_optimization_mods_honors_disabled_and_cache() {
+        let tmp = std::env::temp_dir().join(format!(
+            "smpclient_opt_sync_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::create_dir_all(&tmp);
+        // Mark polydium as disabled and ixeris as installed
+        let _ = fs::write(tmp.join("polydium-1.5.1+26.3.jar.disabled"), b"");
+        let _ = fs::write(tmp.join("Ixeris-4.7.1+26.3-fabric.jar"), b"");
+
+        let mut unavailable = HashMap::new();
+        let now = 1_000_000u64;
+        unavailable.insert("26.3|indium".to_string(), now - 60);
+        unavailable.insert("26.3|rrls".to_string(), now - OPT_UNAVAILABLE_CACHE_TTL_SECS - 10);
+
+        let enabled = json!({ "dynamic-fps": false });
+        let missing = collect_missing_optimization_mods(&tmp, &enabled, "26.3", &unavailable, now);
+        let missing_ids: Vec<&str> = missing.iter().map(|m| m.id).collect();
+
+        assert!(!missing_ids.contains(&"polydium"), "disabled jar must not be re-downloaded");
+        assert!(!missing_ids.contains(&"ixeris"), "installed jar must be skipped");
+        assert!(!missing_ids.contains(&"indium"), "fresh unavailable cache entry must be skipped");
+        assert!(!missing_ids.contains(&"dynamic-fps"), "config-disabled mod must be skipped");
+        assert!(missing_ids.contains(&"rrls"), "expired unavailable cache entry should retry");
+        assert!(missing_ids.contains(&"asynclogger"), "missing mod should be queued");
+        assert!(missing_ids.contains(&"oneconfig"), "missing required dep should be queued");
+        assert!(missing_ids.contains(&"polycompose"), "missing required dep should be queued");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
 

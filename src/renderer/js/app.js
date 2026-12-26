@@ -1577,6 +1577,9 @@
             const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
             if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
 
+            const checkUseSmpJre = document.getElementById('checkUseSmpJre');
+            if (checkUseSmpJre) checkUseSmpJre.checked = currentConfig.useSmpJre === true;
+
             const jvmArgsInput = document.getElementById('jvmArgsInput');
             if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
 

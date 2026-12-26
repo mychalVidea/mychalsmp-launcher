@@ -1560,7 +1560,15 @@
                                         <input type="checkbox" id="checkDeepOptimizations">
                                         <div class="perf-toggle-info">
                                             <span class="perf-toggle-title">Zapnout Beta engine optimalizace</span>
-                                            <span class="perf-toggle-desc">Java 25 Compact Headers, AOT cache, 4 GB shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
+                                            <span class="perf-toggle-desc">Java 25 Compact Headers, AOT cache, perzistentní shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
+                                        </div>
+                                    </label>
+
+                                    <label class="perf-toggle-card" for="checkUseSmpJre">
+                                        <input type="checkbox" id="checkUseSmpJre">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">SMP-JRE · GraalVM CE 25 <span class="settings-inline-tag">Beta</span></span>
+                                            <span class="perf-toggle-desc">Graal JIT s lepší Partial Escape Analysis drží krátkodobé objekty na stacku místo v paměti — stabilnější 1 % low FPS ve velkých bázích a PvP. První stažení ~250 MB, doporučeno pro 8 GB+ RAM; při výpadku se automaticky použije výchozí Java 25.</span>
                                         </div>
                                     </label>
                                 </div>
@@ -1947,7 +1955,7 @@
                                             </span>
                                             <div class="tool-row-copy">
                                                 <strong class="tool-card-title">Údržba disku</strong>
-                                                <p class="tool-card-desc">Promaže staré logy a crash reporty.</p>
+                                                <p class="tool-card-desc">Promaže logy, crash reporty, AOT, shader cache a dočasné soubory.</p>
                                                 <span id="cacheCleanerSummary" class="tool-status-text">Připraveno.</span>
                                             </div>
                                         </div>
@@ -3408,12 +3416,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.7"></script>
-    <script src="js/app.js?v=1.9.10"></script>
+    <script src="js/app.js?v=1.9.11"></script>
     <script src="js/servers-warden.js?v=1.0.5"></script>
     <script src="js/profiles-launch.js?v=1.0.4"></script>
     <script src="js/mods-catalog.js?v=1.0.7"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.8"></script>
+    <script src="js/settings-modals.js?v=1.0.10"></script>
     <script src="js/plasma-updater.js?v=1.0.5"></script>
 </body>
 
