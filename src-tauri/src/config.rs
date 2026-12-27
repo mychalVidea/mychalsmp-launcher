@@ -81,7 +81,7 @@ pub fn default_config() -> Value {
         "selectedServer": "mychalsmp-main",
         "servers": default_servers(),
         "ram": {
-            "min": 2048,
+            "min": 1024,
             "max": 4096
         },
         "resolution": {

@@ -347,15 +347,16 @@ fn warm_files_into_os_page_cache(paths: &[PathBuf]) {
 
     #[cfg(target_os = "windows")]
     {
-        // Lehký 64 KB buffer (zahozen po dočtení = 0 trvalé RAM), naplní Windows Standby Page Cache
+        // Lehký 64 KB buffer (zahozen po dočtení = 0 trvalé RAM), naplní Windows Standby Page Cache.
+        // Na pomalejších discích nepřetěžujeme I/O frontu během právě běžícího spouštění hry.
         let mut buf = vec![0u8; 64 * 1024];
-        let mut remaining: u64 = 160 * 1024 * 1024;
+        let mut remaining: u64 = 64 * 1024 * 1024;
         for path in paths {
-            if remaining == 0 {
+            if remaining == 0 || IS_LAUNCHING.load(Ordering::Relaxed) {
                 break;
             }
             if let Ok(mut file) = File::open(path) {
-                while remaining > 0 {
+                while remaining > 0 && !IS_LAUNCHING.load(Ordering::Relaxed) {
                     match file.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
@@ -982,6 +983,50 @@ pub fn is_low_vram_gpu(gpu_name: &str, vram_mb: Option<u64>) -> bool {
         || lower.contains("radeon hd ")
         || lower.contains("r5 m")
         || lower.contains("r7 m")
+}
+
+/// Returns true for low-VRAM GPUs (<= 1.5 GB) and integrated-only GPUs (no dedicated/hybrid dGPU),
+/// where Minecraft's full-screen GUI blur pass (`menuBackgroundBlurriness:5`) causes severe FPS drops when opening chests/inventories.
+pub fn is_weak_gpu_for_menu_blur(caps: &crate::services::SystemCapabilities, vram_mb: Option<u64>) -> bool {
+    is_low_vram_gpu(&caps.gpu_name, vram_mb) || (!caps.is_dedicated_gpu && !caps.is_hybrid_gpu)
+}
+
+/// Sets `menuBackgroundBlurriness:0` in `options.txt` when running on a weak/integrated GPU.
+/// Returns `true` if `options.txt` was updated.
+pub fn ensure_menu_blur_for_weak_gpu(game_dir: &Path, is_weak_gpu: bool) -> bool {
+    if !is_weak_gpu {
+        return false;
+    }
+    let options_path = game_dir.join("options.txt");
+    let content = match fs::read_to_string(&options_path) {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let mut found = false;
+    let mut changed = false;
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        if line.starts_with("menuBackgroundBlurriness:") {
+            found = true;
+            if line.trim() != "menuBackgroundBlurriness:0" {
+                changed = true;
+                out_lines.push("menuBackgroundBlurriness:0".to_string());
+            } else {
+                out_lines.push(line.to_string());
+            }
+        } else {
+            out_lines.push(line.to_string());
+        }
+    }
+    if !found {
+        changed = true;
+        out_lines.push("menuBackgroundBlurriness:0".to_string());
+    }
+    if !changed {
+        return false;
+    }
+    let next = format!("{}\n", out_lines.join("\n"));
+    fs::write(&options_path, next).is_ok()
 }
 
 /// Configures persistent GPU shader disk caches (4 GB standard, 512 MB on <= 1.5 GB VRAM systems)
@@ -4250,12 +4295,20 @@ where
                         let rel_native = resolve_library_relative_path(&lib.name, Some(art));
                         let dest_native = lib_dir.join(&rel_native);
                         let expected_sha1 = art.sha1.as_deref();
+                        let expected_size = art.size;
                         let mut native_valid = false;
-                        if dest_native.exists() {
-                            native_valid = match expected_sha1 {
-                                Some(sha) => verify_file_sha1(&dest_native, sha),
-                                None => is_jar_file_valid(&dest_native),
-                            };
+                        if let Ok(meta) = fs::metadata(&dest_native) {
+                            if meta.is_file() && meta.len() > 0 {
+                                // Fast-path immutable native JARs when exact manifest byte size matches
+                                if expected_size.is_some_and(|s| s > 0 && meta.len() == s) {
+                                    native_valid = true;
+                                } else {
+                                    native_valid = match expected_sha1 {
+                                        Some(sha) => verify_file_sha1(&dest_native, sha),
+                                        None => is_jar_file_valid(&dest_native),
+                                    };
+                                }
+                            }
                         }
                         if !native_valid {
                             if let Some(ref dl_url) = art.url {
@@ -4623,14 +4676,50 @@ where
     let total_asset_bytes: u64 = tasks.iter().map(|(_, s)| *s).sum();
     set_download_progress_bytes(0, total_asset_bytes);
 
-    let done_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let done_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    // Batch-stat all asset files on a blocking thread so ~4,000 fs::metadata() calls never stall
+    // Tokio async worker threads (especially noticeable on HDDs / Windows Defender).
+    let objects_dir_check = objects_dir.clone();
+    let (missing_tasks, cached_files, cached_bytes) = tokio::task::spawn_blocking(move || {
+        let mut missing = Vec::new();
+        let mut cached_f: usize = 0;
+        let mut cached_b: u64 = 0;
+        for (hash, obj_size) in tasks {
+            let sub = &hash[0..2];
+            let obj_dest = objects_dir_check.join(sub).join(&hash);
+            let already_valid = fs::metadata(&obj_dest)
+                .map(|m| m.is_file() && ((obj_size > 0 && m.len() == obj_size) || (obj_size == 0 && m.len() > 0)))
+                .unwrap_or(false);
+            if already_valid {
+                cached_f += 1;
+                cached_b = cached_b.saturating_add(obj_size);
+            } else {
+                missing.push((hash, obj_size));
+            }
+        }
+        (missing, cached_f, cached_b)
+    })
+    .await
+    .map_err(|e| LaunchError::AssetError(format!("Chyba při kontrole assetů: {}", e)))?;
+
+    if total_files > 0 {
+        let pct = 48 + ((cached_files as f64 / total_files as f64) * 14.0) as u32;
+        set_download_progress_bytes(cached_bytes.min(total_asset_bytes), total_asset_bytes);
+        if missing_tasks.is_empty() {
+            on_progress(pct, "Herní assety ověřeny.");
+            set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
+            return Ok(());
+        }
+        on_progress(pct, "Stahování herních textur, zvuků a assetů...");
+    }
+
+    let done_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(cached_files));
+    let done_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(cached_bytes));
     let last_emit = std::sync::Arc::new(std::sync::Mutex::new(Instant::now()));
     let client_shared = std::sync::Arc::new(client);
     let objects_dir_shared = std::sync::Arc::new(objects_dir);
     let on_progress_shared = std::sync::Arc::new(on_progress);
 
-    let _results: Vec<()> = futures_util::stream::iter(tasks)
+    let _results: Vec<()> = futures_util::stream::iter(missing_tasks)
         .map(|(hash, obj_size)| {
             let client = std::sync::Arc::clone(&client_shared);
             let objects_dir = std::sync::Arc::clone(&objects_dir_shared);
@@ -4642,36 +4731,27 @@ where
             async move {
                 let sub = &hash[0..2];
                 let obj_dest = objects_dir.join(sub).join(&hash);
-                // Content-addressed asset objects are immutable: fast-path via stat() byte-size check
-                // instead of re-hashing ~4,000 files (~700 MB) on every launch; SHA-1 is still verified on download.
-                let already_valid = fs::metadata(&obj_dest)
-                    .map(|m| m.is_file() && ((obj_size > 0 && m.len() == obj_size) || (obj_size == 0 && m.len() > 0)))
-                    .unwrap_or(false);
-                let needs_dl = !already_valid;
-
-                if needs_dl {
-                    if let Some(parent) = obj_dest.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    let dl_url = format!("https://resources.download.minecraft.net/{}/{}", sub, hash);
-                    for attempt in 0..2 {
-                        if let Ok(res) = client.get(&dl_url).send().await {
-                            if res.status().is_success() {
-                                if let Ok(bytes) = res.bytes().await {
-                                    let tmp = obj_dest.with_extension("part");
-                                    if fs::write(&tmp, &bytes).is_ok() {
-                                        if verify_file_sha1(&tmp, &hash) {
-                                            let _ = fs::rename(&tmp, &obj_dest);
-                                            break;
-                                        }
-                                        let _ = fs::remove_file(&tmp);
+                if let Some(parent) = obj_dest.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let dl_url = format!("https://resources.download.minecraft.net/{}/{}", sub, hash);
+                for attempt in 0..2 {
+                    if let Ok(res) = client.get(&dl_url).send().await {
+                        if res.status().is_success() {
+                            if let Ok(bytes) = res.bytes().await {
+                                let tmp = obj_dest.with_extension("part");
+                                if fs::write(&tmp, &bytes).is_ok() {
+                                    if verify_file_sha1(&tmp, &hash) {
+                                        let _ = fs::rename(&tmp, &obj_dest);
+                                        break;
                                     }
+                                    let _ = fs::remove_file(&tmp);
                                 }
                             }
                         }
-                        if attempt == 0 {
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                        }
+                    }
+                    if attempt == 0 {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
                     }
                 }
 
@@ -6202,6 +6282,12 @@ async fn spawn_game_process_internal<R: Runtime>(
 
     // Ensure options.txt (VSync off, GUI scale 3, maxFps 260) and default servers.dat exist for every profile
     crate::mods::ensure_default_options_and_servers(&game_instance_dir);
+    let target_os_blur = TargetOs::current();
+    let blur_caps = crate::services::detect_system_capabilities();
+    let blur_vram = detect_gpu_vram_mb(target_os_blur);
+    if is_weak_gpu_for_menu_blur(&blur_caps, blur_vram) {
+        let _ = ensure_menu_blur_for_weak_gpu(&game_instance_dir, true);
+    }
 
     // Auto-sync missing optimization pack mods for Fabric profiles (honors .jar.disabled & 24h unavailable cache)
     if !is_shadow && loader_type.eq_ignore_ascii_case("fabric") {
@@ -8130,6 +8216,44 @@ mod tests {
         assert_eq!(soft_max_heap_gb_for_ram_max(6, 2), Some(4));
         assert_eq!(soft_max_heap_gb_for_ram_max(8, 2), Some(5));
         assert_eq!(soft_max_heap_gb_for_ram_max(16, 2), Some(10));
+    }
+
+    #[test]
+    fn test_menu_blur_disabled_only_on_weak_or_integrated_gpu() {
+        let mut strong = crate::launcher::capability_gating_tests::base_linux_nvidia_wayland_caps();
+        strong.is_dedicated_gpu = true;
+        strong.is_hybrid_gpu = false;
+        strong.gpu_name = "NVIDIA GeForce RTX 4070".to_string();
+        assert!(!is_weak_gpu_for_menu_blur(&strong, Some(12288)));
+
+        let mut igpu = crate::launcher::capability_gating_tests::base_linux_nvidia_wayland_caps();
+        igpu.is_dedicated_gpu = false;
+        igpu.is_hybrid_gpu = false;
+        igpu.gpu_name = "Intel(R) UHD Graphics 620".to_string();
+        assert!(is_weak_gpu_for_menu_blur(&igpu, None));
+
+        let mut legacy = strong.clone();
+        legacy.gpu_name = "NVIDIA GeForce GT 710".to_string();
+        assert!(is_weak_gpu_for_menu_blur(&legacy, Some(1024)));
+
+        let tmp = std::env::temp_dir().join("smp_menu_blur_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("options.txt"), "fov:0.5\nmenuBackgroundBlurriness:5\nguiScale:2\n").unwrap();
+
+        // Strong GPU -> untouched
+        assert!(!ensure_menu_blur_for_weak_gpu(&tmp, false));
+        assert!(fs::read_to_string(tmp.join("options.txt")).unwrap().contains("menuBackgroundBlurriness:5"));
+
+        // Weak/iGPU -> disabled to 0 (idempotent)
+        assert!(ensure_menu_blur_for_weak_gpu(&tmp, true));
+        let after = fs::read_to_string(tmp.join("options.txt")).unwrap();
+        assert!(after.contains("menuBackgroundBlurriness:0"));
+        assert!(after.contains("fov:0.5"));
+        assert!(after.contains("guiScale:2"));
+        assert!(!ensure_menu_blur_for_weak_gpu(&tmp, true));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
 

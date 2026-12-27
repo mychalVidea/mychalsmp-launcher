@@ -1,9 +1,19 @@
 use crate::config::{load_config, resolve_profile_dir};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 use zip::ZipArchive;
+
+type WardenScanCache = HashMap<String, (u64, u128, Option<Value>)>;
+
+fn warden_scan_cache() -> &'static Mutex<WardenScanCache> {
+    static CACHE: OnceLock<Mutex<WardenScanCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 struct ProhibitedRule {
     id: &'static str,
@@ -573,29 +583,62 @@ fn inspect_zip_archive<R: Read + Seek>(
 }
 
 fn inspect_mod_jar(path: &Path, filename: &str) -> Option<Value> {
+    let cache_sig = fs::metadata(path).ok().map(|m| {
+        let mtime_ns = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        (path.to_string_lossy().to_string(), m.len(), mtime_ns)
+    });
+    if let Some((ref key, len, mtime_ns)) = cache_sig {
+        if let Ok(cache) = warden_scan_cache().lock() {
+            if let Some((c_len, c_mtime, ref c_res)) = cache.get(key) {
+                if *c_len == len && *c_mtime == mtime_ns {
+                    return c_res.clone();
+                }
+            }
+        }
+    }
+
     let stem = Path::new(filename)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
+
+    let mut result = None;
 
     // Inspect archive structurally first (layers 1-3)
     if let Ok(file) = File::open(path) {
         if let Ok(mut archive) = ZipArchive::new(file) {
             let (violation, _has_meta) = inspect_zip_archive(&mut archive, filename, 0);
             if violation.is_some() {
-                return violation;
+                result = violation;
             }
         }
     }
 
     // Layer 4: Tokenized, negation-aware filename check (catches non-Fabric/obfuscated/raw cheat JARs)
-    for rule in PROHIBITED_RULES {
-        if matches_tokens_with_negation_guard(stem, rule.filename_tokens) {
-            return Some(build_violation(filename, rule, None, None));
+    if result.is_none() {
+        for rule in PROHIBITED_RULES {
+            if matches_tokens_with_negation_guard(stem, rule.filename_tokens) {
+                result = Some(build_violation(filename, rule, None, None));
+                break;
+            }
         }
     }
 
-    None
+    if let Some((key, len, mtime_ns)) = cache_sig {
+        if let Ok(mut cache) = warden_scan_cache().lock() {
+            if cache.len() > 2048 {
+                cache.clear();
+            }
+            cache.insert(key, (len, mtime_ns, result.clone()));
+        }
+    }
+
+    result
 }
 
 pub fn scan_profile_mods_warden(profile_id: Option<&str>) -> Value {

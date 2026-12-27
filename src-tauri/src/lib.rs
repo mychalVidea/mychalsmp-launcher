@@ -462,64 +462,22 @@ async fn execute_game_launch(
                 }
 
                 let app_lib = app_clone.clone();
-                crate::launcher::reset_download_progress_bytes();
-                let _ = app_clone.emit(
-                    "launch-progress",
-                    json!({ "percent": 35, "text": "Ověřování knihoven...", "downloadedBytes": 0, "totalBytes": 0 }),
-                );
-                if let Err(e) = crate::launcher::ensure_libraries(
-                    &base_dir,
-                    &manifest.libraries,
-                    target_os,
-                    move |pct, text| {
-                        let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
-                        let _ = app_lib.emit(
-                            "launch-progress",
-                            json!({
-                                "percent": pct,
-                                "text": text,
-                                "downloadedBytes": done_b,
-                                "totalBytes": total_b
-                            }),
-                        );
-                    },
-                )
-                .await
-                {
-                    let _ = app_clone.emit(
-                        "launch-crash",
-                        json!({
-                            "hasCrash": true,
-                            "title": "Chyba knihoven",
-                            "message": format!("Nepodařilo se stáhnout knihovny: {}", e)
-                        }),
-                    );
-                    return;
-                }
-
-                let app_nat = app_clone.clone();
-                let _ = app_nat.emit(
-                    "launch-progress",
-                    json!({ "percent": 45, "text": "Příprava nativních knihoven (LWJGL)..." }),
-                );
-                if let Err(e) = crate::launcher::extract_natives(&base_dir, &manifest.id, &manifest.libraries, target_os) {
-                    eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", manifest.id, e);
-                }
-
                 let app_ast = app_clone.clone();
                 crate::launcher::reset_download_progress_bytes();
                 let _ = app_clone.emit(
                     "launch-progress",
-                    json!({ "percent": 50, "text": "Ověřování herních assetů...", "downloadedBytes": 0, "totalBytes": 0 }),
+                    json!({ "percent": 35, "text": "Ověřování knihoven a herních assetů...", "downloadedBytes": 0, "totalBytes": 0 }),
                 );
-                if let Some(ref asset_ref) = manifest.asset_index {
-                    if let Err(e) = crate::launcher::ensure_assets(
-                        &base_dir,
-                        asset_ref,
-                        true,
+                let libs_base = base_dir.clone();
+                let libs_manifest = manifest.clone();
+                let libs_fut = async move {
+                    crate::launcher::ensure_libraries(
+                        &libs_base,
+                        &libs_manifest.libraries,
+                        target_os,
                         move |pct, text| {
                             let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
-                            let _ = app_ast.emit(
+                            let _ = app_lib.emit(
                                 "launch-progress",
                                 json!({
                                     "percent": pct,
@@ -531,17 +489,56 @@ async fn execute_game_launch(
                         },
                     )
                     .await
-                    {
-                        let _ = app_clone.emit(
-                            "launch-crash",
-                            json!({
-                                "hasCrash": true,
-                                "title": "Chyba herních assetů",
-                                "message": format!("Nepodařilo se stáhnout assety: {}", e)
-                            }),
-                        );
-                        return;
+                    .map_err(|e| ("Chyba knihoven", format!("Nepodařilo se stáhnout knihovny: {}", e)))?;
+
+                    if let Err(e) = crate::launcher::extract_natives(
+                        &libs_base,
+                        &libs_manifest.id,
+                        &libs_manifest.libraries,
+                        target_os,
+                    ) {
+                        eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", libs_manifest.id, e);
                     }
+                    Ok::<(), (&'static str, String)>(())
+                };
+
+                let assets_base = base_dir.clone();
+                let assets_ref = manifest.asset_index.clone();
+                let assets_fut = async move {
+                    if let Some(ref asset_ref) = assets_ref {
+                        crate::launcher::ensure_assets(
+                            &assets_base,
+                            asset_ref,
+                            true,
+                            move |pct, text| {
+                                let (done_b, total_b) = crate::launcher::get_download_progress_bytes();
+                                let _ = app_ast.emit(
+                                    "launch-progress",
+                                    json!({
+                                        "percent": pct,
+                                        "text": text,
+                                        "downloadedBytes": done_b,
+                                        "totalBytes": total_b
+                                    }),
+                                );
+                            },
+                        )
+                        .await
+                        .map_err(|e| ("Chyba herních assetů", format!("Nepodařilo se stáhnout assety: {}", e)))?;
+                    }
+                    Ok::<(), (&'static str, String)>(())
+                };
+
+                if let Err((title, message)) = tokio::try_join!(libs_fut, assets_fut) {
+                    let _ = app_clone.emit(
+                        "launch-crash",
+                        json!({
+                            "hasCrash": true,
+                            "title": title,
+                            "message": message
+                        }),
+                    );
+                    return;
                 }
 
                 crate::launcher::store_prewarmed_launch_entry(
@@ -575,7 +572,12 @@ async fn execute_game_launch(
                 "launch-progress",
                 json!({ "percent": 65, "text": "Warden kontrola modifikací..." }),
             );
-            let warden_scan = crate::warden::scan_profile_mods_warden(Some(&pid_clone));
+            let pid_warden = pid_clone.clone();
+            let warden_scan = tokio::task::spawn_blocking(move || {
+                crate::warden::scan_profile_mods_warden(Some(&pid_warden))
+            })
+            .await
+            .unwrap_or_else(|_| json!({ "violations": [] }));
             if let Some(violations) = warden_scan.get("violations").and_then(|v| v.as_array()) {
                 if !violations.is_empty() {
                     let _ = crate::warden::disable_all_illegal_mods(Some(&pid_clone));
@@ -598,8 +600,13 @@ async fn execute_game_launch(
                     eprintln!("[MODS] Varování při instalaci smpclient.jar do {}: {}", prof_dir.display(), e);
                 }
             }
-            let _ = crate::mods::resolve_profile_mod_collisions(Some(&pid_clone));
-            let _ = crate::launcher::resolve_mod_compatibility(&prof_dir.join("mods"));
+            let pid_col = pid_clone.clone();
+            let prof_compat = prof_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::mods::resolve_profile_mod_collisions(Some(&pid_col));
+                let _ = crate::launcher::resolve_mod_compatibility(&prof_compat.join("mods"));
+            })
+            .await;
         }
         crate::mods::ensure_default_options_and_servers(&prof_dir);
 

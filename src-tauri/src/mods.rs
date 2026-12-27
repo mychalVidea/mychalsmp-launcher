@@ -2433,40 +2433,79 @@ pub fn delete_profile_mod_file(profile_id: Option<&str>, filename: &str) -> Valu
     json!({ "success": true })
 }
 
+fn parse_jar_mod_id(path: &Path, filename: &str) -> String {
+    let clean_base = filename
+        .trim_end_matches(".disabled")
+        .trim_end_matches(".jar")
+        .to_lowercase();
+    let mut mod_id = clean_base;
+
+    if let Ok(file) = File::open(path) {
+        if let Ok(mut archive) = ZipArchive::new(file) {
+            if let Ok(mut f) = archive.by_name("fabric.mod.json") {
+                let mut content = String::new();
+                if f.by_ref().take(512_000).read_to_string(&mut content).is_ok() {
+                    if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                        if let Some(id) = val.get("id").and_then(|v| v.as_str()) {
+                            return id.to_lowercase();
+                        }
+                    }
+                }
+            }
+            if let Ok(mut f) = archive.by_name("quilt.mod.json") {
+                let mut content = String::new();
+                if f.by_ref().take(512_000).read_to_string(&mut content).is_ok() {
+                    if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                        if let Some(id) = val.pointer("/quilt_loader/id").and_then(|v| v.as_str()) {
+                            mod_id = id.to_lowercase();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mod_id
+}
+
 pub fn resolve_profile_mod_collisions(profile_id: Option<&str>) -> Value {
     let cfg = load_config();
     let prof_dir = resolve_profile_dir(&cfg, profile_id);
     let mods_dir = prof_dir.join("mods");
-    let list = get_profile_mods_list(profile_id);
     let mut removed = Vec::new();
+    let mut id_map: HashMap<String, Vec<(String, SystemTime)>> = HashMap::new();
 
-    if let Some(collisions) = list.get("collisions").and_then(|v| v.as_array()) {
-        for col in collisions {
-            if let Some(files) = col.get("files").and_then(|v| v.as_array()) {
-                let mut file_infos: Vec<(String, SystemTime)> = files
-                    .iter()
-                    .filter_map(|f| f.as_str().map(|s| s.to_string()))
-                    .map(|fname| {
-                        let mtime = fs::metadata(mods_dir.join(&fname))
-                            .and_then(|m| m.modified())
-                            .unwrap_or(UNIX_EPOCH);
-                        (fname, mtime)
-                    })
-                    .collect();
-                // Keep core smpclient.jar first, otherwise sort newest first and delete older duplicates
-                file_infos.sort_by(|a, b| {
-                    let a_core = a.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
-                    let b_core = b.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
-                    b_core.cmp(&a_core).then_with(|| b.1.cmp(&a.1))
-                });
-                for (old_file, _) in file_infos.into_iter().skip(1) {
-                    if old_file.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME) {
-                        continue;
-                    }
-                    if fs::remove_file(mods_dir.join(&old_file)).is_ok() {
-                        removed.push(old_file);
-                    }
-                }
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !fname.to_lowercase().ends_with(".jar") {
+                continue;
+            }
+            let path = entry.path();
+            let mod_id = parse_jar_mod_id(&path, &fname);
+            let mtime = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            id_map.entry(mod_id).or_default().push((fname, mtime));
+        }
+    }
+
+    for (_mod_id, mut file_infos) in id_map {
+        if file_infos.len() <= 1 {
+            continue;
+        }
+        // Keep core smpclient.jar first, otherwise sort newest first and delete older duplicates
+        file_infos.sort_by(|a, b| {
+            let a_core = a.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
+            let b_core = b.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
+            b_core.cmp(&a_core).then_with(|| b.1.cmp(&a.1))
+        });
+        for (old_file, _) in file_infos.into_iter().skip(1) {
+            if old_file.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME) {
+                continue;
+            }
+            if fs::remove_file(mods_dir.join(&old_file)).is_ok() {
+                removed.push(old_file);
             }
         }
     }
