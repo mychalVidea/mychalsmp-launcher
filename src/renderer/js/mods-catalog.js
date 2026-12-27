@@ -530,11 +530,13 @@
                 summaryEl.innerHTML = `Profil: <strong>${escapeHtml(res.profileName || profId)}</strong> • Zavaděč: <strong style="color: ${ldrColor};">${ldr}</strong> • Aktivních: <strong>${activeCount}/${currentProfileModsList.length}</strong>`;
             }
 
-            // Detekce kolizí a duplicitních verzí módů
+            // Detekce kolizí (legacy banner skryjeme, pokud běží kompletní Zdraví profilu)
             const modCollisionBanner = document.getElementById('modCollisionBanner');
-            const modCollisionDescText = document.getElementById('modCollisionDescText');
-            const btnResolveModCollisions = document.getElementById('btnResolveModCollisions');
-            if (modCollisionBanner) {
+            if (modCollisionBanner && typeof window.api?.diagnoseProfileHealth === 'function') {
+                modCollisionBanner.style.display = 'none';
+            } else if (modCollisionBanner) {
+                const modCollisionDescText = document.getElementById('modCollisionDescText');
+                const btnResolveModCollisions = document.getElementById('btnResolveModCollisions');
                 if (res.collisions && res.collisions.length > 0) {
                     const extraDups = res.collisions.reduce((acc, c) => acc + (c.count - 1), 0);
                     modCollisionBanner.style.display = 'flex';
@@ -564,6 +566,9 @@
                 }
             }
 
+            // Pre-Launch Doctor — Zdraví profilu
+            refreshProfileHealth(profId);
+
             renderFilteredInstalledItems();
             // Katalog překreslíme jen při plné synchronizaci (nikoliv u dílčího stažení/smazání, kde se karta obnoví in-place)
             if (!skipCatalogRerender && lastLoadedCatalogMods && lastLoadedCatalogMods.length > 0) {
@@ -571,6 +576,156 @@
             }
         } catch (e) {
             listEl.innerHTML = `<div class="empty-mods-state"><p>Chyba při načítání módů: ${escapeHtml(e.message)}</p></div>`;
+        }
+    }
+
+    let profileHealthSeq = 0;
+
+    function renderProfileHealthBar(health, profId) {
+        const bar = document.getElementById('profileHealthBar');
+        if (!bar) return;
+        if (!health || !health.success) {
+            bar.style.display = 'none';
+            return;
+        }
+        const titleEl = document.getElementById('profileHealthTitle');
+        const metaEl = document.getElementById('profileHealthMeta');
+        const chevronEl = document.getElementById('profileHealthChevron');
+        const toggleBtn = document.getElementById('btnToggleProfileHealthDetails');
+        const recheckBtn = document.getElementById('btnRecheckProfileHealth');
+        const fixBtn = document.getElementById('btnRepairProfileHealth');
+        const fixLabel = document.getElementById('btnRepairProfileHealthLabel');
+        const issuesEl = document.getElementById('profileHealthIssues');
+
+        const issues = Array.isArray(health.issues) ? health.issues : [];
+        const status = health.status || (issues.length === 0 ? 'healthy' : 'error');
+        const fixableCount = Number(health.fixableCount || 0);
+        const scannedMods = Number(health.scannedMods || 0);
+
+        bar.style.display = 'block';
+        bar.dataset.status = status;
+        bar.dataset.hasIssues = issues.length > 0 ? 'true' : 'false';
+
+        if (issues.length === 0) {
+            bar.classList.remove('is-expanded');
+            if (titleEl) titleEl.textContent = 'Zdraví profilu: V pořádku';
+            if (metaEl) metaEl.textContent = `${scannedMods} aktivních JAR bez konfliktů a chybějících knihoven`;
+            if (chevronEl) chevronEl.style.display = 'none';
+            if (issuesEl) {
+                issuesEl.style.display = 'none';
+                issuesEl.innerHTML = '';
+            }
+            if (fixBtn) fixBtn.style.display = 'none';
+            if (toggleBtn) {
+                toggleBtn.setAttribute('aria-expanded', 'false');
+                toggleBtn.onclick = null;
+            }
+        } else {
+            const countWord = issues.length === 1 ? '1 problém' : (issues.length >= 2 && issues.length <= 4 ? `${issues.length} problémy` : `${issues.length} problémů`);
+            if (titleEl) titleEl.textContent = `Zdraví profilu: ${countWord}`;
+            if (metaEl) {
+                metaEl.textContent = fixableCount > 0
+                    ? `${fixableCount} lze opravit jedním kliknutím`
+                    : 'Vyžaduje ruční zásah v katalogu';
+            }
+            if (chevronEl) chevronEl.style.display = 'inline-block';
+
+            // Při chybách rozbalíme rovnou, aby uživatel ihned viděl, co je špatně
+            const expanded = status === 'error';
+            bar.classList.toggle('is-expanded', expanded);
+            if (toggleBtn) {
+                toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                toggleBtn.onclick = () => {
+                    const next = !bar.classList.contains('is-expanded');
+                    bar.classList.toggle('is-expanded', next);
+                    toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+                    if (issuesEl) issuesEl.style.display = next ? 'flex' : 'none';
+                };
+            }
+            if (issuesEl) {
+                issuesEl.style.display = expanded ? 'flex' : 'none';
+                issuesEl.innerHTML = issues.map((issue) => {
+                    const sev = issue.severity === 'warning' ? 'warning' : 'error';
+                    const tag = issue.autoFix
+                        ? '<span class="profile-health-issue-tag profile-health-issue-tag--auto">Auto-oprava</span>'
+                        : '<span class="profile-health-issue-tag">Ručně</span>';
+                    return `
+                        <div class="profile-health-issue-item" data-severity="${sev}">
+                            <div class="profile-health-issue-main">
+                                <span class="profile-health-issue-marker" aria-hidden="true"></span>
+                                <div>
+                                    <div class="profile-health-issue-title">${escapeHtml(issue.title || 'Problém profilu')}</div>
+                                    <div class="profile-health-issue-detail">${escapeHtml(issue.detail || '')}</div>
+                                </div>
+                            </div>
+                            ${tag}
+                        </div>
+                    `;
+                }).join('');
+            }
+            if (fixBtn) {
+                if (fixableCount > 0) {
+                    fixBtn.style.display = 'inline-flex';
+                    fixBtn.disabled = false;
+                    if (fixLabel) fixLabel.textContent = fixableCount > 1 ? `Opravit (${fixableCount})` : 'Opravit';
+                    fixBtn.onclick = async () => {
+                        fixBtn.disabled = true;
+                        if (recheckBtn) recheckBtn.disabled = true;
+                        if (fixLabel) fixLabel.textContent = 'Opravuji...';
+                        try {
+                            const rep = await window.api.repairProfileHealth(profId);
+                            if (rep && rep.fixedCount > 0) {
+                                showToast(`Zdraví profilu opraveno (${rep.fixedCount} akcí).`, 'success');
+                            } else if (rep && Array.isArray(rep.errors) && rep.errors.length > 0) {
+                                showToast(rep.errors[0], 'error');
+                            } else {
+                                showToast('Nebylo co automaticky opravit.', 'info');
+                            }
+                            if (rep && rep.health) {
+                                renderProfileHealthBar(rep.health, profId);
+                            }
+                            await loadProfileMods(profId, true);
+                        } catch (err) {
+                            showToast('Oprava profilu selhala: ' + err.message, 'error');
+                        } finally {
+                            fixBtn.disabled = false;
+                            if (recheckBtn) recheckBtn.disabled = false;
+                        }
+                    };
+                } else {
+                    fixBtn.style.display = 'none';
+                }
+            }
+        }
+
+        if (recheckBtn) {
+            recheckBtn.disabled = false;
+            recheckBtn.onclick = () => refreshProfileHealth(profId, true);
+        }
+    }
+
+    async function refreshProfileHealth(profId, showFeedback = false) {
+        if (typeof window.api?.diagnoseProfileHealth !== 'function') return;
+        const bar = document.getElementById('profileHealthBar');
+        const recheckBtn = document.getElementById('btnRecheckProfileHealth');
+        const mySeq = ++profileHealthSeq;
+        if (recheckBtn) recheckBtn.disabled = true;
+        try {
+            const health = await window.api.diagnoseProfileHealth(profId);
+            if (mySeq !== profileHealthSeq) return;
+            renderProfileHealthBar(health, profId);
+            if (showFeedback && health?.success) {
+                const cnt = (health.issues || []).length;
+                showToast(
+                    cnt === 0 ? 'Profil je v pořádku — žádné problémy nenalezeny.' : `Diagnostika dokončena: nalezeno ${cnt} problémů.`,
+                    cnt === 0 ? 'success' : 'info'
+                );
+            }
+        } catch (err) {
+            if (bar) bar.style.display = 'none';
+            if (showFeedback) showToast('Diagnostika profilu selhala: ' + err.message, 'error');
+        } finally {
+            if (recheckBtn) recheckBtn.disabled = false;
         }
     }
 

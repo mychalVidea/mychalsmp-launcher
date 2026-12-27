@@ -191,7 +191,9 @@
             text.startsWith('Hledání ') ||
             text.startsWith('Warden ') ||
             text.startsWith('Prostředí ') ||
-            text.startsWith('Kontroluji aktualizace')
+            text.startsWith('Kontroluji aktualizace') ||
+            lower.includes('smp-jre') ||
+            lower.includes('graalvm')
         ) {
             return text;
         }
@@ -652,6 +654,9 @@
         // 4. Zmrazit veškeré CSS keyframe animace na pozadí
         document.body.classList.add('app-in-tray-paused');
 
+        // 4b. Uvolnit 2D plasma canvas backing-store (zbytečné GPU/SHM buffery na pozadí)
+        releaseTransientWebViewMemory(false);
+
         // 5. Uvolnit V8 paměťovou haldu v rendereru pro sražení RAM na minimum
         try {
             if (typeof window.gc === 'function') {
@@ -723,6 +728,38 @@
 
         console.log('[VÝKON] Launcher obnoven z lišty – běh 3D modelu a rozhraní obnoven.');
     }
+
+    function releaseTransientWebViewMemory(hardDestroy = false) {
+        try {
+            // Uvolnit 2D backing store skrytých plasma canvasů
+            for (const id of ['bootPlasmaCanvas', 'updatePlasmaCanvas']) {
+                const c = document.getElementById(id);
+                if (c && (hardDestroy || !c.offsetParent)) {
+                    c.width = 0;
+                    c.height = 0;
+                }
+            }
+            // Pokud se okno chystá k hibernaci (destroy), uvolnit dekódované obrázky a DOM katalogu módů
+            if (hardDestroy) {
+                const modsGrid = document.getElementById('modsCatalogGrid');
+                if (modsGrid) modsGrid.innerHTML = '';
+                const screenshotsGrid = document.getElementById('screenshotsGrid');
+                if (screenshotsGrid) screenshotsGrid.innerHTML = '';
+                document.querySelectorAll('img[src^="http"], img[src^="data:"], img[src^="asset:"]').forEach((img) => {
+                    img.removeAttribute('src');
+                });
+            }
+        } catch (_) { }
+    }
+
+    window.__smpHibernateCleanup = (hardDestroy = true) => {
+        try {
+            disposeSkinViewerSafely('hero');
+            disposeSkinViewerSafely('character');
+            if (typeof stopNetworkStatusPolling === 'function') stopNetworkStatusPolling();
+            releaseTransientWebViewMemory(Boolean(hardDestroy));
+        } catch (_) { }
+    };
 
     // Posluchače událostí z Traye a viditelnosti okna
     if (window.api && window.api.onWindowHiddenToTray) {
@@ -1299,16 +1336,21 @@
     // ── Configuration Loader ────────────────────────────────────────────────
     async function loadConfiguration() {
         try {
-            currentConfig = await window.api.getConfig();
-            installedVersions = await window.api.getInstalledVersions();
-            try {
-                if (window.api && typeof window.api.getKeyarts === 'function') {
-                    const fetched = await window.api.getKeyarts();
-                    if (fetched && typeof fetched === 'object') {
-                        availableKeyartsMap = { ...BUNDLED_KEYARTS, ...fetched };
-                    }
-                }
-            } catch (_) { }
+            const [cfgRes, instVersRes, keyartsRes, sysInfoRes] = await Promise.all([
+                window.api.getConfig(),
+                window.api.getInstalledVersions().catch(() => []),
+                (window.api && typeof window.api.getKeyarts === 'function')
+                    ? window.api.getKeyarts().catch(() => null)
+                    : Promise.resolve(null),
+                (window.api && typeof window.api.getSystemInfo === 'function')
+                    ? window.api.getSystemInfo().catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+            currentConfig = cfgRes;
+            installedVersions = Array.isArray(instVersRes) ? instVersRes : [];
+            if (keyartsRes && typeof keyartsRes === 'object') {
+                availableKeyartsMap = { ...BUNDLED_KEYARTS, ...keyartsRes };
+            }
 
             // Pročištění neplatných typů po starších verzích a defaultního canvas pláště
             if (currentConfig && typeof currentConfig.customSkinPath !== 'string') {
@@ -1340,7 +1382,7 @@
 
             // System Hardware & RAM detection (up to 80% of system RAM)
             try {
-                const sysInfo = await window.api.getSystemInfo();
+                const sysInfo = sysInfoRes;
                 const maxRam = (sysInfo && sysInfo.maxAllowedRamGB) ? sysInfo.maxAllowedRamGB : 16;
                 if (ramSlider) ramSlider.max = maxRam;
                 if (profileRamSlider) profileRamSlider.max = maxRam;

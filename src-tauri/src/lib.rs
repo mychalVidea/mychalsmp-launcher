@@ -854,16 +854,70 @@ fn get_active_session() -> Value {
 }
 
 #[tauri::command]
-fn detect_java() -> Value {
-    if let Some(path) = crate::launcher::detect_java_path(21) {
+async fn detect_java() -> Value {
+    let base_dir = crate::config::get_default_game_dir();
+    let bin_name = if cfg!(target_os = "windows") { "javaw.exe" } else { "java" };
+
+    // 1. Prefer installed SMP-JRE 25 (GraalVM CE 25)
+    let smp_jre_bin = base_dir.join("runtime").join("smp-jre-25").join("bin").join(bin_name);
+    if smp_jre_bin.exists() {
+        let ver = crate::launcher::get_java_major_version(&smp_jre_bin);
+        if ver >= 25 {
+            return json!({
+                "path": smp_jre_bin.to_string_lossy(),
+                "version": ver,
+                "compatible": true,
+                "isSmpJre": true,
+                "installed": false
+            });
+        }
+    }
+
+    // 2. Otherwise prefer any existing Java 25+
+    if let Some(path) = crate::launcher::detect_java_path(25) {
         let ver = crate::launcher::get_java_major_version(&path);
-        json!({
+        let is_smp_jre = crate::launcher::is_smp_jre_binary(&path);
+        return json!({
             "path": path.to_string_lossy(),
             "version": ver,
-            "compatible": ver >= 21
-        })
-    } else {
-        Value::Null
+            "compatible": ver >= 25,
+            "isSmpJre": is_smp_jre,
+            "installed": false
+        });
+    }
+
+    // 3. No Java 25 found -> automatically install Java 25 (or SMP-JRE 25 if enabled in config)
+    let cfg = crate::config::load_config();
+    let mut install_cfg = cfg.clone();
+    if let Some(obj) = install_cfg.as_object_mut() {
+        obj.insert("javaPath".to_string(), json!(""));
+    }
+    match crate::launcher::ensure_java_for_version(&install_cfg, &base_dir, "26.3", |_, _| {}).await {
+        Ok(path) => {
+            let ver = crate::launcher::get_java_major_version(&path);
+            let is_smp_jre = crate::launcher::is_smp_jre_binary(&path);
+            json!({
+                "path": path.to_string_lossy(),
+                "version": ver,
+                "compatible": ver >= 21,
+                "isSmpJre": is_smp_jre,
+                "installed": true
+            })
+        }
+        Err(_) => {
+            if let Some(path) = crate::launcher::detect_java_path(21) {
+                let ver = crate::launcher::get_java_major_version(&path);
+                json!({
+                    "path": path.to_string_lossy(),
+                    "version": ver,
+                    "compatible": ver >= 21,
+                    "isSmpJre": crate::launcher::is_smp_jre_binary(&path),
+                    "installed": false
+                })
+            } else {
+                Value::Null
+            }
+        }
     }
 }
 
@@ -1274,6 +1328,7 @@ static HIBERNATED_RESTORE: AtomicBool = AtomicBool::new(false);
 static WAKE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static MINIMIZE_HIBERNATE_PENDING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+static HIBERNATE_GENERATION: AtomicUsize = AtomicUsize::new(0);
 
 struct BusyDownloadGuard;
 
@@ -1320,15 +1375,61 @@ pub fn is_tray_available() -> bool {
     TRAY_AVAILABLE.load(Ordering::SeqCst)
 }
 
-fn trim_memory_internal() {
+fn trim_memory_internal(clear_caches: bool) {
+    if clear_caches {
+        crate::mods::clear_ephemeral_caches();
+        crate::ping::clear_ephemeral_caches();
+    }
+
     #[cfg(target_os = "linux")]
     unsafe {
         libc::malloc_trim(0);
     }
     #[cfg(target_os = "windows")]
     unsafe {
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, OpenProcess, SetProcessWorkingSetSize, PROCESS_SET_QUOTA,
+        };
         SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+
+        // Na Windows drží 85–90 % RAM podřízené msedgewebview2.exe procesy — uvolníme i jejich working set.
+        let my_pid = std::process::id();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes();
+        let mut child_pids = std::collections::HashSet::new();
+        child_pids.insert(my_pid);
+        for _ in 0..3 {
+            let mut added = false;
+            for (pid, proc_) in sys.processes() {
+                let p_u32 = pid.as_u32();
+                if child_pids.contains(&p_u32) {
+                    continue;
+                }
+                if let Some(parent) = proc_.parent() {
+                    if child_pids.contains(&parent.as_u32()) {
+                        let name = proc_.name().to_lowercase();
+                        if name.contains("webview") || name.contains("edge") {
+                            child_pids.insert(p_u32);
+                            added = true;
+                        }
+                    }
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        for cpid in child_pids {
+            if cpid == my_pid {
+                continue;
+            }
+            let h = OpenProcess(PROCESS_SET_QUOTA, 0, cpid);
+            if !h.is_null() {
+                SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                CloseHandle(h);
+            }
+        }
     }
 }
 
@@ -1341,6 +1442,7 @@ fn can_hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 pub fn hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
     let Some(win) = app.get_webview_window("main") else {
+        trim_memory_internal(true);
         return true;
     };
 
@@ -1348,27 +1450,47 @@ pub fn hibernate_main_window<R: Runtime>(app: &AppHandle<R>) -> bool {
     let _ = app.emit("window-hidden-to-tray", ());
 
     if !can_hibernate_main_window(app) {
-        trim_memory_internal();
+        let _ = win.eval("try{window.__smpHibernateCleanup&&window.__smpHibernateCleanup(false);}catch(_){}");
+        trim_memory_internal(true);
         return false;
     }
 
+    let gen = HIBERNATE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     HIBERNATED_RESTORE.store(true, Ordering::SeqCst);
-    if !crate::launcher::is_game_running() {
-        crate::launcher::invalidate_prewarmed_launch_cache();
-    }
 
-    let app_destroy = app.clone();
+    // 1. Nejdřív uvolnit JS heap, WebGL kontexty, canvasy a navigovat WebView na about:blank
+    //    (na WebKit2GTK a WebView2 to okamžitě uvolní stovky MB VRAM/SHM/JS heapu ještě před destroy).
+    let app_prep = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(w) = app_destroy.get_webview_window("main") {
-            let _ = w.destroy();
+        if let Some(w) = app_prep.get_webview_window("main") {
+            let _ = w.eval("try{window.__smpHibernateCleanup&&window.__smpHibernateCleanup(true);}catch(_){}");
+            if let Ok(blank_url) = tauri::Url::parse("about:blank") {
+                let _ = w.navigate(blank_url);
+            }
         }
     });
 
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_millis(350));
-        trim_memory_internal();
-        std::thread::sleep(std::time::Duration::from_millis(650));
-        trim_memory_internal();
+    // 2. Po krátké pauze (120 ms) okno úplně zničíme, jen pokud ho uživatel mezitím neprobudil.
+    let app_destroy = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if HIBERNATE_GENERATION.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let app_inner = app_destroy.clone();
+        let _ = app_destroy.run_on_main_thread(move || {
+            if HIBERNATE_GENERATION.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Some(w) = app_inner.get_webview_window("main") {
+                let _ = w.destroy();
+            }
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(280));
+        trim_memory_internal(true);
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        trim_memory_internal(true);
     });
 
     true
@@ -1393,14 +1515,24 @@ pub fn request_open_modrinth_ui<R: Runtime>(
 }
 
 pub fn wake_main_window<R: Runtime>(app: &AppHandle<R>) {
+    // Zruší případný rozběhnutý 120ms destroy z hibernace
+    HIBERNATE_GENERATION.fetch_add(1, Ordering::SeqCst);
     let app_h = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(win) = app_h.get_webview_window("main") {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
-            let _ = app_h.emit("window-restored-from-tray", ());
-            return;
+            // Pokud už proběhla navigace na about:blank těsně před destroy, okno raději znovu načteme.
+            let is_blank = win
+                .url()
+                .map(|u| u.as_str().starts_with("about:blank"))
+                .unwrap_or(false);
+            if !is_blank {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+                let _ = app_h.emit("window-restored-from-tray", ());
+                return;
+            }
+            let _ = win.destroy();
         }
 
         if WAKE_IN_PROGRESS.swap(true, Ordering::SeqCst) {
@@ -1495,7 +1627,7 @@ fn window_is_maximized(window: Window) -> bool {
 
 #[tauri::command]
 fn trim_memory() {
-    trim_memory_internal();
+    trim_memory_internal(false);
 }
 
 #[tauri::command]
@@ -2171,6 +2303,18 @@ fn delete_profile_pack(
     crate::mods::delete_profile_pack_file(profile_id.as_deref(), &pack_type, &filename)
 }
 
+#[tauri::command]
+async fn diagnose_profile_health(profile_id: Option<String>) -> Value {
+    tokio::task::spawn_blocking(move || crate::mods::diagnose_profile_health(profile_id.as_deref()))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "error": format!("Chyba diagnostiky profilu: {}", e) }))
+}
+
+#[tauri::command]
+async fn repair_profile_health(profile_id: Option<String>) -> Value {
+    crate::mods::repair_profile_health(profile_id.as_deref()).await
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 14. Tauri v2 Application Runner
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2303,6 +2447,8 @@ pub fn run() {
             get_profile_packs,
             toggle_profile_pack,
             delete_profile_pack,
+            diagnose_profile_health,
+            repair_profile_health,
             trim_memory,
             is_tray_available_cmd,
             set_active_tab,
@@ -2317,6 +2463,54 @@ pub fn run() {
                 crate::services::repair_linux_launcher_wrapper();
                 crate::mods::sync_core_smpclient_mods_all_profiles(Some(&app_sync));
                 crate::profiles::sync_shared_saves_all_profiles();
+            });
+
+            // Automatický tichý Prewarm aktivního profilu po naběhnutí UI (700 ms):
+            // zahřeje manifest, knihovny, assety i OS page-cache ještě než uživatel klikne Hrát.
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                if crate::launcher::is_game_running() {
+                    return;
+                }
+                let boot_cfg = crate::config::load_config();
+                if !crate::config::has_profiles(&boot_cfg) {
+                    return;
+                }
+                let Some(pid) = crate::config::resolve_target_profile_id(&boot_cfg, None) else {
+                    return;
+                };
+                let Some(prof) = boot_cfg
+                    .get("profiles")
+                    .and_then(|p| p.as_array())
+                    .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(&pid)))
+                    .cloned()
+                else {
+                    return;
+                };
+                let mc_ver = prof
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| boot_cfg.get("version").and_then(|v| v.as_str()))
+                    .unwrap_or("26.3");
+                if crate::config::is_coming_soon_profile(&prof) || crate::config::is_coming_soon_version(mc_ver) {
+                    return;
+                }
+                let loader = prof.get("loader").and_then(|v| v.as_str()).unwrap_or("fabric");
+                let custom_java = boot_cfg
+                    .get("javaPath")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let base_dir = crate::config::get_default_game_dir();
+                let _ = crate::launcher::prewarm_launch_environment_full(
+                    &boot_cfg,
+                    &pid,
+                    mc_ver,
+                    loader,
+                    custom_java,
+                    &base_dir,
+                )
+                .await;
             });
 
             // Setup Native System Tray (SMPClient)

@@ -58,7 +58,9 @@ pub fn reset_download_progress_bytes() {
     set_download_progress_bytes(0, 0);
 }
 
-const PREWARM_CACHE_TTL_SECS: u64 = 300;
+const PREWARM_CACHE_TTL_SECS: u64 = 900;
+const PAGE_CACHE_MIN_FREE_RAM_MB: u64 = 2048;
+const PAGE_CACHE_MAX_MODS_BYTES: u64 = 192 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct PrewarmedLaunchEntry {
@@ -162,17 +164,32 @@ pub async fn prewarm_launch_environment_full(
     ensure_vanilla_client_jar(base_dir, mc_version, &manifest).await?;
 
     let target_os = TargetOs::current();
-    ensure_libraries(base_dir, &manifest.libraries, target_os, |_, _| {}).await?;
-    if let Err(e) = extract_natives(base_dir, &manifest.id, &manifest.libraries, target_os) {
-        eprintln!(
-            "[PREWARM] Varování při extrakci nativních knihoven pro {}: {}",
-            manifest.id, e
-        );
-    }
+    let libs_and_natives_fut = async {
+        ensure_libraries(base_dir, &manifest.libraries, target_os, |_, _| {}).await?;
+        if let Err(e) = extract_natives(base_dir, &manifest.id, &manifest.libraries, target_os) {
+            eprintln!(
+                "[PREWARM] Varování při extrakci nativních knihoven pro {}: {}",
+                manifest.id, e
+            );
+        }
+        Ok::<(), LaunchError>(())
+    };
+    let assets_fut = async {
+        if let Some(ref asset_ref) = manifest.asset_index {
+            ensure_assets(base_dir, asset_ref, true, |_, _| {}).await?;
+        }
+        Ok::<(), LaunchError>(())
+    };
+    tokio::try_join!(libs_and_natives_fut, assets_fut)?;
 
-    if let Some(ref asset_ref) = manifest.asset_index {
-        ensure_assets(base_dir, asset_ref, true, |_, _| {}).await?;
-    }
+    let prof_dir = crate::config::resolve_profile_dir(cfg, Some(profile_id));
+    spawn_os_page_cache_warmup(
+        base_dir.to_path_buf(),
+        prof_dir,
+        profile_id.to_string(),
+        mc_version.to_string(),
+        java_path.clone(),
+    );
 
     let entry = PrewarmedLaunchEntry {
         profile_id: profile_id.to_string(),
@@ -186,6 +203,174 @@ pub async fn prewarm_launch_environment_full(
     };
     store_prewarmed_launch_entry(entry.clone()).await;
     Ok((entry, false))
+}
+
+/// Shromáždí nejžhavější binární a JAR soubory pro OS page-cache read-ahead (0 MB do RSS launcheru).
+pub fn collect_page_cache_warmup_targets(
+    base_dir: &Path,
+    prof_dir: &Path,
+    profile_id: &str,
+    mc_version: &str,
+    java_path: &Path,
+) -> Vec<PathBuf> {
+    let mut targets: Vec<PathBuf> = Vec::new();
+    let mut push_if_file = |p: PathBuf| {
+        if p.is_file() && !targets.iter().any(|x| x == &p) {
+            targets.push(p);
+        }
+    };
+
+    // 1. Java runtime: binárka + libjvm + lib/modules (jimage je hlavní bottleneck studeného startu JVM)
+    push_if_file(java_path.to_path_buf());
+    if let Some(java_home) = java_path.parent().and_then(|p| p.parent()) {
+        push_if_file(java_home.join("lib").join("modules"));
+        push_if_file(java_home.join("lib").join("server").join("libjvm.so"));
+        push_if_file(java_home.join("bin").join("server").join("jvm.dll"));
+        push_if_file(java_home.join("lib").join("server").join("libjvm.dylib"));
+    }
+
+    // 2. Vanilla client JAR
+    push_if_file(
+        base_dir
+            .join("versions")
+            .join(mc_version)
+            .join(format!("{}.jar", mc_version)),
+    );
+
+    // 3. Profilová AOT cache (Project Leyden), pokud existuje validní .aot soubor
+    let aot_dir = base_dir.join("cache").join("aot");
+    if aot_dir.is_dir() {
+        let safe_pid: String = profile_id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let prefix = format!("profile-{}_", safe_pid);
+        if let Ok(entries) = fs::read_dir(&aot_dir) {
+            let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with(&prefix) && fname.ends_with(".aot") {
+                    if let Ok(meta) = entry.metadata() {
+                        if meta.len() >= 512 * 1024 {
+                            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                            if newest.as_ref().map(|(t, _)| mtime > *t).unwrap_or(true) {
+                                newest = Some((mtime, entry.path()));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, aot_path)) = newest {
+                push_if_file(aot_path);
+            }
+        }
+    }
+
+    // 4. Aktivní mod JARy profilu (do bezpečného limitu PAGE_CACHE_MAX_MODS_BYTES)
+    let mods_dir = prof_dir.join("mods");
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        let mut mod_files: Vec<(u64, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.ends_with(".jar") {
+                    if let Ok(meta) = entry.metadata() {
+                        if meta.len() > 0 {
+                            mod_files.push((meta.len(), p));
+                        }
+                    }
+                }
+            }
+        }
+        // Největší JARy (Fabric API, Sodium, Iris, OneConfig...) přinášejí největší zrychlení
+        mod_files.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut budget = PAGE_CACHE_MAX_MODS_BYTES;
+        for (len, p) in mod_files.into_iter().take(48) {
+            if len > budget {
+                continue;
+            }
+            budget = budget.saturating_sub(len);
+            push_if_file(p);
+        }
+    }
+
+    targets
+}
+
+fn spawn_os_page_cache_warmup(
+    base_dir: PathBuf,
+    prof_dir: PathBuf,
+    profile_id: String,
+    mc_version: String,
+    java_path: PathBuf,
+) {
+    tokio::task::spawn_blocking(move || {
+        // Nikdy nevytlačujeme paměť jiných aplikací na systémech s málo volné RAM
+        if get_available_ram_mb() < PAGE_CACHE_MIN_FREE_RAM_MB {
+            return;
+        }
+        let targets = collect_page_cache_warmup_targets(
+            &base_dir,
+            &prof_dir,
+            &profile_id,
+            &mc_version,
+            &java_path,
+        );
+        warm_files_into_os_page_cache(&targets);
+    });
+}
+
+fn warm_files_into_os_page_cache(paths: &[PathBuf]) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::io::AsRawFd;
+        for path in paths {
+            if let Ok(file) = File::open(path) {
+                if let Ok(meta) = file.metadata() {
+                    let len = meta.len().min(256 * 1024 * 1024) as libc::off_t;
+                    if len > 0 {
+                        unsafe {
+                            // Neblokující kernel read-ahead: 0 bajtů do RSS procesu SMPClient!
+                            let _ = libc::posix_fadvise(
+                                file.as_raw_fd(),
+                                0,
+                                len,
+                                libc::POSIX_FADV_WILLNEED,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        // Lehký 64 KB buffer (zahozen po dočtení = 0 trvalé RAM), naplní Windows Standby Page Cache
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut remaining: u64 = 160 * 1024 * 1024;
+        for path in paths {
+            if remaining == 0 {
+                break;
+            }
+            if let Ok(mut file) = File::open(path) {
+                while remaining > 0 {
+                    match file.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            remaining = remaining.saturating_sub(n as u64);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = paths;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2069,16 +2254,20 @@ pub fn detect_java_path(min_major: u32) -> Option<PathBuf> {
     let base_dir = crate::config::get_default_game_dir();
     let mut candidates = Vec::new();
 
-    // 1. Local launcher runtime
-    let local_25 = base_dir.join("runtime").join("java-25").join("bin").join(
-        if cfg!(target_os = "windows") { "javaw.exe" } else { "java" },
-    );
+    let bin_name = if cfg!(target_os = "windows") { "javaw.exe" } else { "java" };
+
+    // 0. Local SMP-JRE 25 (GraalVM CE 25) takes highest priority when installed
+    let local_smp_jre = base_dir.join("runtime").join("smp-jre-25").join("bin").join(bin_name);
+    if local_smp_jre.exists() {
+        candidates.push(local_smp_jre);
+    }
+
+    // 1. Local launcher runtimes
+    let local_25 = base_dir.join("runtime").join("java-25").join("bin").join(bin_name);
     if local_25.exists() {
         candidates.push(local_25);
     }
-    let local_21 = base_dir.join("runtime").join("java-21").join("bin").join(
-        if cfg!(target_os = "windows") { "javaw.exe" } else { "java" },
-    );
+    let local_21 = base_dir.join("runtime").join("java-21").join("bin").join(bin_name);
     if local_21.exists() {
         candidates.push(local_21);
     }
@@ -2599,7 +2788,7 @@ where
             downloaded += chunk.len() as u64;
 
             let pct = if total_bytes > 0 {
-                (5 + ((downloaded as f64 / total_bytes as f64) * 85.0) as u32).min(90)
+                (5 + ((downloaded as f64 / total_bytes as f64) * 9.0) as u32).min(14)
             } else {
                 last_pct
             };
@@ -2611,18 +2800,18 @@ where
                     on_progress(
                         pct,
                         &format!(
-                            "Stahování Java {} ({} MB / {} MB)...",
-                            target_version,
+                            "Stahování {} ({} MB / {} MB)...",
+                            source_label,
                             downloaded / 1024 / 1024,
                             total_bytes / 1024 / 1024
                         ),
                     );
                 } else {
                     on_progress(
-                        pct.max(10),
+                        pct.max(7),
                         &format!(
-                            "Stahování Java {} ({} MB)...",
-                            target_version,
+                            "Stahování {} ({} MB)...",
+                            source_label,
                             downloaded / 1024 / 1024
                         ),
                     );
@@ -2639,29 +2828,33 @@ where
         return Err(e);
     }
 
-    on_progress(92, &format!("Rozbalování běhového prostředí Java {}...", target_version));
+    on_progress(14, &format!("Rozbalování {}...", source_label));
 
-    let extract_res: Result<PathBuf, LaunchError> = (|| {
-        fs::create_dir_all(&temp_extract)?;
+    let archive_path_bg = archive_path.clone();
+    let temp_extract_bg = temp_extract.clone();
+    let java_dir_bg = java_dir.to_path_buf();
+    let extract_res: Result<PathBuf, LaunchError> = tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&temp_extract_bg)?;
 
         if is_win {
-            let zip_file = File::open(&archive_path)?;
-            let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| {
+            let zip_file = File::open(&archive_path_bg)?;
+            let mut archive = zip::ZipArchive::new(std::io::BufReader::with_capacity(512 * 1024, zip_file)).map_err(|e| {
                 LaunchError::Custom(format!("Failed to open downloaded Java zip archive: {}", e))
             })?;
-            archive.extract(&temp_extract).map_err(|e| {
+            archive.extract(&temp_extract_bg).map_err(|e| {
                 LaunchError::Custom(format!("Failed to extract Java zip archive: {}", e))
             })?;
         } else {
-            let tar_gz = File::open(&archive_path)?;
-            let tar = flate2::read::GzDecoder::new(tar_gz);
+            let tar_gz = File::open(&archive_path_bg)?;
+            let buf_reader = std::io::BufReader::with_capacity(512 * 1024, tar_gz);
+            let tar = flate2::read::GzDecoder::new(buf_reader);
             let mut archive = tar::Archive::new(tar);
-            archive.unpack(&temp_extract)?;
+            archive.unpack(&temp_extract_bg)?;
         }
 
         // Find the subdirectory that contains bin/java or bin/javaw.exe
-        let mut source_folder = temp_extract.clone();
-        if let Ok(entries) = fs::read_dir(&temp_extract) {
+        let mut source_folder = temp_extract_bg.clone();
+        if let Ok(entries) = fs::read_dir(&temp_extract_bg) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_dir()
@@ -2675,15 +2868,15 @@ where
             }
         }
 
-        if java_dir.exists() {
-            let _ = fs::remove_dir_all(java_dir);
+        if java_dir_bg.exists() {
+            let _ = fs::remove_dir_all(&java_dir_bg);
         }
-        fs::create_dir_all(java_dir)?;
+        fs::create_dir_all(&java_dir_bg)?;
 
         for entry in fs::read_dir(&source_folder)? {
             let entry = entry?;
             let src_path = entry.path();
-            let dest = java_dir.join(entry.file_name());
+            let dest = java_dir_bg.join(entry.file_name());
             if fs::rename(&src_path, &dest).is_err() {
                 if src_path.is_dir() {
                     copy_dir_recursive(&src_path, &dest)?;
@@ -2693,8 +2886,10 @@ where
             }
         }
 
-        resolve_and_verify_java_binary(java_dir, target_version, is_win)
-    })();
+        resolve_and_verify_java_binary(&java_dir_bg, target_version, is_win)
+    })
+    .await
+    .map_err(|e| LaunchError::Custom(format!("Java extraction task failed: {}", e)))?;
 
     let _ = fs::remove_dir_all(&temp_extract);
     let _ = fs::remove_file(&archive_path);
@@ -3987,13 +4182,25 @@ where
                 .as_ref()
                 .and_then(|d| d.artifact.as_ref())
                 .and_then(|a| a.sha1.as_deref());
+            let expected_size = lib
+                .downloads
+                .as_ref()
+                .and_then(|d| d.artifact.as_ref())
+                .and_then(|a| a.size);
 
             let mut valid = false;
-            if dest.exists() {
-                valid = match expected_sha1 {
-                    Some(sha) => verify_file_sha1(&dest, sha),
-                    None => is_jar_file_valid(&dest),
-                };
+            if let Ok(meta) = fs::metadata(&dest) {
+                if meta.is_file() && meta.len() > 0 {
+                    // Fast-path immutable library JARs when exact manifest byte size matches
+                    if expected_size.is_some_and(|s| s > 0 && meta.len() == s) {
+                        valid = true;
+                    } else {
+                        valid = match expected_sha1 {
+                            Some(sha) => verify_file_sha1(&dest, sha),
+                            None => is_jar_file_valid(&dest),
+                        };
+                    }
+                }
             }
 
             if !valid {
@@ -4435,7 +4642,12 @@ where
             async move {
                 let sub = &hash[0..2];
                 let obj_dest = objects_dir.join(sub).join(&hash);
-                let needs_dl = !obj_dest.exists() || !verify_file_sha1(&obj_dest, &hash);
+                // Content-addressed asset objects are immutable: fast-path via stat() byte-size check
+                // instead of re-hashing ~4,000 files (~700 MB) on every launch; SHA-1 is still verified on download.
+                let already_valid = fs::metadata(&obj_dest)
+                    .map(|m| m.is_file() && ((obj_size > 0 && m.len() == obj_size) || (obj_size == 0 && m.len() > 0)))
+                    .unwrap_or(false);
+                let needs_dl = !already_valid;
 
                 if needs_dl {
                     if let Some(parent) = obj_dest.parent() {
@@ -4497,8 +4709,68 @@ where
 // 7. Pure Launch Command Synthesizer (Acceptance Criterion 2)
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, java_major: u32) {
+pub fn recommended_ram_gb_for_total_gb(total_ram_gb: u32) -> u32 {
+    if total_ram_gb <= 4 {
+        2
+    } else if total_ram_gb <= 8 {
+        4
+    } else if total_ram_gb <= 16 {
+        6
+    } else if total_ram_gb <= 32 {
+        8
+    } else {
+        10
+    }
+}
+
+fn detect_recommended_ram_gb() -> u32 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total_gb = (sys.total_memory() / (1024 * 1024 * 1024)).max(1) as u32;
+    recommended_ram_gb_for_total_gb(total_gb)
+}
+
+fn is_stock_zgc_default(custom_jvm: &str) -> bool {
+    let tokens: Vec<&str> = custom_jvm.split_whitespace().collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let has_zgc = tokens.contains(&"-XX:+UseZGC");
+    if !has_zgc {
+        return false;
+    }
+    tokens.iter().all(|t| {
+        matches!(
+            *t,
+            "-XX:+UseZGC"
+                | "-XX:+ZGenerational"
+                | "-XX:+UnlockExperimentalVMOptions"
+                | "-XX:+DisableExplicitGC"
+                | "-XX:+AlwaysPreTouch"
+        )
+    })
+}
+
+fn build_jvm_gc_and_tuning_args_with_ram(
+    jvm_args: &mut Vec<String>,
+    custom_jvm: &str,
+    java_major: u32,
+    ram_max_g: u64,
+    recommended_ram_gb: u32,
+) {
     let needs_legacy_zgen = (21..=23).contains(&java_major);
+    let low_ram_avoid_zgc = recommended_ram_gb < 5 || ram_max_g < 5;
+
+    if low_ram_avoid_zgc && is_stock_zgc_default(custom_jvm) {
+        // On PCs with ideal RAM < 5 GB (<= 8 GB total RAM) or < 5 GB allocated heap,
+        // ZGC suffers allocation stalls -> use low-pause G1GC automatically.
+        jvm_args.push("-XX:+UseG1GC".to_string());
+        jvm_args.push("-XX:+ParallelRefProcEnabled".to_string());
+        jvm_args.push("-XX:MaxGCPauseMillis=50".to_string());
+        jvm_args.push("-XX:+UnlockExperimentalVMOptions".to_string());
+        jvm_args.push("-XX:+DisableExplicitGC".to_string());
+        return;
+    }
 
     if !custom_jvm.trim().is_empty() {
         for arg in custom_jvm.split_whitespace() {
@@ -4541,6 +4813,11 @@ fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, ja
     if needs_legacy_zgen && uses_zgc && !has_zgen_flag {
         jvm_args.push("-XX:+ZGenerational".to_string());
     }
+}
+
+#[cfg(test)]
+fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, java_major: u32) {
+    build_jvm_gc_and_tuning_args_with_ram(jvm_args, custom_jvm, java_major, 8, 8);
 }
 
 fn append_java_version_safe_flags(jvm_args: &mut Vec<String>, java_major: u32, target_os: TargetOs) {
@@ -4647,7 +4924,14 @@ pub fn construct_launch_spec(
         .unwrap_or("");
 
     let java_major = get_java_major_version(java_path);
-    build_jvm_gc_and_tuning_args(&mut jvm_args, custom_jvm, java_major);
+    let recommended_ram_gb = detect_recommended_ram_gb();
+    build_jvm_gc_and_tuning_args_with_ram(
+        &mut jvm_args,
+        custom_jvm,
+        java_major,
+        ram_max_g,
+        recommended_ram_gb,
+    );
     append_java_version_safe_flags(&mut jvm_args, java_major, target_os);
 
     // 4. Native Extract Directories & Shared Library Paths (strictly isolated per manifest.id)
@@ -5957,6 +6241,17 @@ async fn spawn_game_process_internal<R: Runtime>(
             CREATE_NO_WINDOW
         };
         cmd.creation_flags(flags);
+    }
+
+    // Odstraníme launcher-only allocator/WebKit proměnné před aplikováním spec.env_vars,
+    // aby glibc arena tuning SMPClientu nikdy neovlivnil Minecraft JVM/LWJGL.
+    for launcher_env in [
+        "MALLOC_ARENA_MAX",
+        "MALLOC_MMAP_THRESHOLD_",
+        "WEBKIT_FORCE_COMPOSITING_MODE",
+        "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+    ] {
+        cmd.env_remove(launcher_env);
     }
 
     for (k, v) in &spec.env_vars {
@@ -7275,6 +7570,52 @@ mod tests {
     }
 
     #[test]
+    fn test_low_ram_disables_zgc_and_uses_g1gc() {
+        // PC with 8 GB total RAM -> ideal RAM = 4 GB (< 5 GB) -> stock ZGC switches to low-pause G1GC
+        assert_eq!(recommended_ram_gb_for_total_gb(8), 4);
+        let mut low_pc = Vec::new();
+        build_jvm_gc_and_tuning_args_with_ram(
+            &mut low_pc,
+            "-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC",
+            25,
+            6,
+            4,
+        );
+        assert!(low_pc.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(!low_pc.contains(&"-XX:+UseZGC".to_string()));
+
+        // Allocated 4 GB heap (< 5 GB) with empty default -> G1GC
+        let mut low_heap = Vec::new();
+        build_jvm_gc_and_tuning_args_with_ram(&mut low_heap, "", 25, 4, 8);
+        assert!(low_heap.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(!low_heap.contains(&"-XX:+UseZGC".to_string()));
+
+        // PC with 16 GB total RAM (ideal 6 GB >= 5) and 6 GB heap -> keeps ZGC
+        assert_eq!(recommended_ram_gb_for_total_gb(16), 6);
+        let mut normal_pc = Vec::new();
+        build_jvm_gc_and_tuning_args_with_ram(
+            &mut normal_pc,
+            "-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC",
+            25,
+            6,
+            6,
+        );
+        assert!(normal_pc.contains(&"-XX:+UseZGC".to_string()));
+        assert!(!normal_pc.contains(&"-XX:+UseG1GC".to_string()));
+
+        // Explicit custom non-stock flags (e.g. ParallelGC) are always respected
+        let mut custom = Vec::new();
+        build_jvm_gc_and_tuning_args_with_ram(
+            &mut custom,
+            "-XX:+UseParallelGC -XX:+DisableExplicitGC",
+            25,
+            4,
+            4,
+        );
+        assert!(custom.contains(&"-XX:+UseParallelGC".to_string()));
+    }
+
+    #[test]
     fn test_linux_mimalloc_ld_preload_injects_and_merges_cleanly() {
         let mut caps = capability_gating_tests::base_linux_nvidia_wayland_caps();
         caps.has_mimalloc = true;
@@ -7649,6 +7990,43 @@ mod tests {
         let mut jvm21 = vec!["-XX:+UseZGC".to_string()];
         let (in21, tmp21, _) = prepare_profile_aot_cache(&cfg, 21, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm21);
         assert!(in21.is_none() && tmp21.is_none());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_collect_page_cache_warmup_targets_finds_jvm_client_aot_and_mods() {
+        let tmp = std::env::temp_dir().join("smp_page_cache_warmup_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let jhome = tmp.join("runtime").join("smp-jre-25");
+        let java_bin = jhome.join("bin").join("java");
+        let prof_dir = tmp.join("profiles").join("mc-26_3");
+        fs::create_dir_all(jhome.join("bin")).unwrap();
+        fs::create_dir_all(jhome.join("lib").join("server")).unwrap();
+        fs::create_dir_all(tmp.join("versions").join("26.3")).unwrap();
+        fs::create_dir_all(tmp.join("cache").join("aot")).unwrap();
+        fs::create_dir_all(prof_dir.join("mods")).unwrap();
+
+        fs::write(&java_bin, b"elf").unwrap();
+        fs::write(jhome.join("lib").join("modules"), b"jimage").unwrap();
+        fs::write(jhome.join("lib").join("server").join("libjvm.so"), b"so").unwrap();
+        fs::write(tmp.join("versions").join("26.3").join("26.3.jar"), b"jar").unwrap();
+        fs::write(
+            tmp.join("cache").join("aot").join("profile-mc-26_3_abc123.aot"),
+            vec![1u8; 600 * 1024],
+        )
+        .unwrap();
+        fs::write(prof_dir.join("mods").join("sodium.jar"), b"mod").unwrap();
+        fs::write(prof_dir.join("mods").join("disabled.jar.disabled"), b"off").unwrap();
+
+        let targets = collect_page_cache_warmup_targets(&tmp, &prof_dir, "mc-26_3", "26.3", &java_bin);
+        assert!(targets.contains(&java_bin));
+        assert!(targets.contains(&jhome.join("lib").join("modules")));
+        assert!(targets.contains(&jhome.join("lib").join("server").join("libjvm.so")));
+        assert!(targets.contains(&tmp.join("versions").join("26.3").join("26.3.jar")));
+        assert!(targets.contains(&tmp.join("cache").join("aot").join("profile-mc-26_3_abc123.aot")));
+        assert!(targets.contains(&prof_dir.join("mods").join("sodium.jar")));
+        assert!(!targets.contains(&prof_dir.join("mods").join("disabled.jar.disabled")));
 
         let _ = fs::remove_dir_all(&tmp);
     }

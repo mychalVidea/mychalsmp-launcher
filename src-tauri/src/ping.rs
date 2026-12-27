@@ -17,12 +17,21 @@ fn ping_http_client() -> &'static reqwest::Client {
     PING_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_millis(4000))
-            .pool_idle_timeout(Duration::from_secs(60))
-            .pool_max_idle_per_host(4)
+            .pool_idle_timeout(Duration::from_secs(25))
+            .pool_max_idle_per_host(2)
             .user_agent(format!("SMPClient/{}", crate::config::APP_VERSION))
             .build()
             .unwrap_or_default()
     })
+}
+
+pub fn clear_ephemeral_caches() {
+    if let Some(m) = PING_CACHE.get() {
+        if let Ok(mut g) = m.lock() {
+            g.clear();
+            g.shrink_to_fit();
+        }
+    }
 }
 
 fn ping_cache() -> &'static Mutex<HashMap<(String, u16), (Instant, Value)>> {

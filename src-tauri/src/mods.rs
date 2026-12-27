@@ -406,8 +406,8 @@ pub(crate) fn modrinth_client() -> reqwest::Client {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(20))
-                .pool_idle_timeout(Duration::from_secs(90))
-                .pool_max_idle_per_host(8)
+                .pool_idle_timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(2)
                 .user_agent(format!(
                     "SMPClient/{} (https://www.mychalsmp.net)",
                     crate::config::APP_VERSION
@@ -416,6 +416,21 @@ pub(crate) fn modrinth_client() -> reqwest::Client {
                 .unwrap_or_default()
         })
         .clone()
+}
+
+pub fn clear_ephemeral_caches() {
+    if let Some(m) = MODRINTH_SEARCH_CACHE.get() {
+        if let Ok(mut g) = m.lock() {
+            g.clear();
+            g.shrink_to_fit();
+        }
+    }
+    if let Some(m) = MODRINTH_PROJECT_CACHE.get() {
+        if let Ok(mut g) = m.lock() {
+            g.clear();
+            g.shrink_to_fit();
+        }
+    }
 }
 
 fn modrinth_search_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>> {
@@ -4283,6 +4298,622 @@ pub async fn check_profile_mod_updates(profile_id: Option<&str>) -> Value {
     check_profile_mod_updates_bulk(profile_id).await
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Pre-Launch Doctor — Zdraví profilu (diagnose & auto-repair)
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct FabricJarManifest {
+    mod_id: String,
+    provides: Vec<String>,
+    depends: Vec<String>,
+}
+
+fn known_modrinth_dep_slug(dep_id: &str) -> Option<&'static str> {
+    match dep_id.to_lowercase().as_str() {
+        "fabric-api" | "fabric" => Some("fabric-api"),
+        "cloth-config" | "cloth-config2" => Some("cloth-config"),
+        "fabric-language-kotlin" => Some("fabric-language-kotlin"),
+        "malilib" => Some("malilib"),
+        "fzzy_config" | "fzzy-config" => Some("fzzy-config"),
+        "placeholder-api" => Some("placeholder-api"),
+        "polycompose" => Some("polycompose"),
+        "oneconfig" => Some("oneconfig"),
+        "matlib" => Some("matlib"),
+        "yet_another_config_lib_v3" | "yacl" => Some("yacl"),
+        "architectury" => Some("architectury-api"),
+        "owo" => Some("owo-lib"),
+        "geckolib" => Some("geckolib"),
+        "balm" => Some("balm"),
+        "collective" => Some("collective"),
+        "puzzleslib" => Some("puzzles-lib"),
+        "forgeconfigapiport" => Some("forge-config-api-port"),
+        "cicada" => Some("cicada"),
+        "midnightlib" => Some("midnightlib"),
+        "cardinal-components" | "cardinal-components-base" => Some("cardinal-components-api"),
+        "trinkets" => Some("trinkets"),
+        "sodium" => Some("sodium"),
+        _ => None,
+    }
+}
+
+fn is_builtin_fabric_dep(dep_id: &str) -> bool {
+    matches!(
+        dep_id,
+        "minecraft"
+            | "java"
+            | "fabricloader"
+            | "quilt_loader"
+            | "mixinextras"
+            | "com_llamalad7_mixinextras"
+            | "org_jetbrains_annotations"
+    )
+}
+
+fn is_fabric_api_submodule(dep_id: &str) -> bool {
+    dep_id == "fabric"
+        || dep_id == "fabric-api"
+        || (dep_id.starts_with("fabric-") && !dep_id.starts_with("fabric-language-"))
+}
+
+fn extract_fabric_json_ids(val: &Value, out_provides: &mut Vec<String>, out_depends: Option<&mut Vec<String>>) -> Option<String> {
+    let id = val.get("id").and_then(|v| v.as_str()).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())?;
+    out_provides.push(id.clone());
+    if let Some(arr) = val.get("provides").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                let norm = s.trim().to_lowercase();
+                if !norm.is_empty() {
+                    out_provides.push(norm);
+                }
+            }
+        }
+    }
+    if let Some(deps_out) = out_depends {
+        if let Some(obj) = val.get("depends").and_then(|v| v.as_object()) {
+            for k in obj.keys() {
+                let norm = k.trim().to_lowercase();
+                if !norm.is_empty() {
+                    deps_out.push(norm);
+                }
+            }
+        }
+    }
+    Some(id)
+}
+
+fn inspect_jar_for_doctor(path: &Path) -> Result<Option<FabricJarManifest>, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("Nelze přečíst soubor: {}", e))?;
+    if meta.len() == 0 {
+        return Err("Soubor má 0 bajtů (přerušené stahování)".to_string());
+    }
+    let file = File::open(path).map_err(|e| format!("Nelze otevřít soubor: {}", e))?;
+    let mut archive = ZipArchive::new(file).map_err(|_| "Poškozený nebo neúplný ZIP/JAR archiv".to_string())?;
+
+    let mut provides: Vec<String> = Vec::new();
+    let mut depends: Vec<String> = Vec::new();
+    let mut primary_id: Option<String> = None;
+
+    if let Ok(mut fmj) = archive.by_name("fabric.mod.json") {
+        let mut s = String::new();
+        if fmj.read_to_string(&mut s).is_ok() {
+            if let Ok(val) = serde_json::from_str::<Value>(&s) {
+                primary_id = extract_fabric_json_ids(&val, &mut provides, Some(&mut depends));
+            }
+        }
+    }
+    if primary_id.is_none() {
+        if let Ok(mut qmj) = archive.by_name("quilt.mod.json") {
+            let mut s = String::new();
+            if qmj.read_to_string(&mut s).is_ok() {
+                if let Ok(val) = serde_json::from_str::<Value>(&s) {
+                    if let Some(ql) = val.get("quilt_loader") {
+                        primary_id = extract_fabric_json_ids(ql, &mut provides, None);
+                    }
+                }
+            }
+        }
+    }
+
+    // Zkontroluj vnořené Jar-in-Jar (META-INF/jars/*.jar), aby knihovny přibalené uvnitř JARu
+    // nevyvolávaly falešné hlášení o chybějících závislostech.
+    let mut nested_names = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name();
+            if name.starts_with("META-INF/jars/") && name.ends_with(".jar") && entry.size() <= 16 * 1024 * 1024 {
+                nested_names.push(name.to_string());
+            }
+        }
+    }
+    for nested in nested_names {
+        if let Ok(mut entry) = archive.by_name(&nested) {
+            let mut buf = Vec::with_capacity(entry.size().min(4 * 1024 * 1024) as usize);
+            if entry.read_to_end(&mut buf).is_ok() {
+                if let Ok(mut nested_zip) = ZipArchive::new(std::io::Cursor::new(buf)) {
+                    if let Ok(mut nfmj) = nested_zip.by_name("fabric.mod.json") {
+                        let mut ns = String::new();
+                        if nfmj.read_to_string(&mut ns).is_ok() {
+                            if let Ok(nval) = serde_json::from_str::<Value>(&ns) {
+                                let _ = extract_fabric_json_ids(&nval, &mut provides, None);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(primary_id.map(|mod_id| FabricJarManifest {
+        mod_id,
+        provides,
+        depends,
+    }))
+}
+
+fn is_stale_temp_filename(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.ends_with(".part")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".jar.tmp")
+        || lower.ends_with(".download")
+        || lower.ends_with(".aot.tmp")
+        || lower.ends_with(".aot.tmp.config")
+}
+
+pub fn diagnose_profile_health_in_dir(
+    prof_dir: &Path,
+    aot_cache_dir: Option<&Path>,
+    profile_id: &str,
+    profile_name: &str,
+    mc_version: &str,
+    loader: &str,
+    game_running: bool,
+) -> Value {
+    let mods_dir = prof_dir.join("mods");
+    let is_vanilla = loader.eq_ignore_ascii_case("vanilla");
+    let mut issues: Vec<Value> = Vec::new();
+    let mut scanned_mods: usize = 0;
+
+    let mut installed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut mod_id_files: HashMap<String, Vec<(String, SystemTime)>> = HashMap::new();
+    let mut dep_requesters: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stale_paths: Vec<String> = Vec::new();
+
+    // 1. Sken mods/ složky (poškozené JARy, duplicity, závislosti, .part/.tmp zbytky)
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let lower = fname.to_lowercase();
+
+            if is_stale_temp_filename(&fname) {
+                stale_paths.push(path.to_string_lossy().to_string());
+                continue;
+            }
+            if !lower.ends_with(".jar") {
+                continue;
+            }
+            scanned_mods += 1;
+
+            match inspect_jar_for_doctor(&path) {
+                Err(reason) => {
+                    issues.push(json!({
+                        "id": format!("corrupted:{}", fname),
+                        "kind": "corrupted_jar",
+                        "severity": "error",
+                        "title": format!("Poškozený JAR: {}", fname),
+                        "detail": format!("{} — oprava soubor bezpečně přesune do karantény (.broken).", reason),
+                        "autoFix": true,
+                        "files": [fname],
+                        "modId": Value::Null,
+                        "downloadSlug": Value::Null
+                    }));
+                }
+                Ok(Some(manifest)) => {
+                    if !is_vanilla {
+                        let mtime = entry
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(UNIX_EPOCH);
+                        for p in &manifest.provides {
+                            installed_ids.insert(p.clone());
+                        }
+                        mod_id_files
+                            .entry(manifest.mod_id.clone())
+                            .or_default()
+                            .push((fname.clone(), mtime));
+                        for dep in manifest.depends {
+                            if is_builtin_fabric_dep(&dep) || dep == manifest.mod_id {
+                                continue;
+                            }
+                            dep_requesters
+                                .entry(dep)
+                                .or_default()
+                                .push(manifest.mod_id.clone());
+                        }
+                    }
+                }
+                Ok(None) => {}
+            }
+        }
+    }
+
+    // 2. Zbytky .part/.tmp v kořeni profilu a AOT cache (jen pokud neběží hra)
+    if let Ok(entries) = fs::read_dir(prof_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if is_stale_temp_filename(&fname) {
+                    stale_paths.push(path.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    if !game_running {
+        if let Some(aot_dir) = aot_cache_dir {
+            if let Ok(entries) = fs::read_dir(aot_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        if is_stale_temp_filename(&fname) {
+                            stale_paths.push(path.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !stale_paths.is_empty() {
+        let count = stale_paths.len();
+        issues.push(json!({
+            "id": "stale_temp:all",
+            "kind": "stale_temp",
+            "severity": "warning",
+            "title": format!("Zbytky po stahování / cache ({})", count),
+            "detail": format!("Nalezeno {} nedokončených souborů (.tmp / .part / .aot.tmp.config), které lze bezpečně smazat.", count),
+            "autoFix": true,
+            "files": stale_paths,
+            "modId": Value::Null,
+            "downloadSlug": Value::Null
+        }));
+    }
+
+    if !is_vanilla {
+        // 3. Duplicitní aktivní módy (2+ .jar poskytující stejné modId)
+        let mut dup_keys: Vec<String> = mod_id_files
+            .iter()
+            .filter(|(_, files)| files.len() > 1)
+            .map(|(k, _)| k.clone())
+            .collect();
+        dup_keys.sort();
+        for mid in dup_keys {
+            if let Some(files) = mod_id_files.get(&mid) {
+                let mut sorted = files.clone();
+                sorted.sort_by(|a, b| {
+                    let a_core = a.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
+                    let b_core = b.0.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME);
+                    b_core.cmp(&a_core).then_with(|| b.1.cmp(&a.1)).then_with(|| b.0.cmp(&a.0))
+                });
+                let keep = sorted[0].0.clone();
+                let disable_files: Vec<String> = sorted.into_iter().skip(1).map(|(f, _)| f).collect();
+                issues.push(json!({
+                    "id": format!("duplicate:{}", mid),
+                    "kind": "duplicate_mod",
+                    "severity": "error",
+                    "title": format!("Duplicitní mód: {}", mid),
+                    "detail": format!("Ponechá {} a deaktivuje starší ({}).", keep, disable_files.join(", ")),
+                    "autoFix": true,
+                    "files": disable_files,
+                    "modId": mid,
+                    "downloadSlug": Value::Null
+                }));
+            }
+        }
+
+        // 4. Známé konflikty a zastaralé módy
+        if let (Some(cfl_files), Some(_)) = (mod_id_files.get("cull-fewer-leaves"), mod_id_files.get("moreculling")) {
+            let disable_files: Vec<String> = cfl_files.iter().map(|(f, _)| f.clone()).collect();
+            issues.push(json!({
+                "id": "conflict:cull-fewer-leaves+moreculling",
+                "kind": "mod_conflict",
+                "severity": "error",
+                "title": "Konflikt: Cull Fewer Leaves + More Culling",
+                "detail": "More Culling již obsahuje ořezávání listí a s Cull Fewer Leaves shazuje start hry. Oprava vypne Cull Fewer Leaves.",
+                "autoFix": true,
+                "files": disable_files,
+                "modId": "cull-fewer-leaves",
+                "downloadSlug": Value::Null
+            }));
+        }
+        if mc_version.starts_with("26.") {
+            if let Some(indium_files) = mod_id_files.get("indium") {
+                let disable_files: Vec<String> = indium_files.iter().map(|(f, _)| f.clone()).collect();
+                issues.push(json!({
+                    "id": "conflict:indium-mc26",
+                    "kind": "mod_conflict",
+                    "severity": "error",
+                    "title": "Zastaralý mód: Indium na MC 26.x",
+                    "detail": "Moderní Sodium má podporu Fabric Rendering API vestavěnou. Indium na MC 26.x způsobuje pád při spuštění.",
+                    "autoFix": true,
+                    "files": disable_files,
+                    "modId": "indium",
+                    "downloadSlug": Value::Null
+                }));
+            }
+        }
+
+        // 5. Chybějící povinné Fabric závislosti
+        let has_fabric_api = installed_ids.contains("fabric-api") || installed_ids.contains("fabric");
+        let mut missing_deps: Vec<(String, Vec<String>)> = Vec::new();
+        for (dep, mut reqs) in dep_requesters {
+            if installed_ids.contains(&dep) {
+                continue;
+            }
+            if has_fabric_api && is_fabric_api_submodule(&dep) {
+                continue;
+            }
+            reqs.sort();
+            reqs.dedup();
+            missing_deps.push((dep, reqs));
+        }
+        missing_deps.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Sloučíme chybějící fabric-* submoduly do jednoho jasného nálezu "fabric-api"
+        let mut fabric_api_requesters: Vec<String> = Vec::new();
+        let mut normalized_missing: Vec<(String, Vec<String>)> = Vec::new();
+        for (dep, reqs) in missing_deps {
+            if !has_fabric_api && is_fabric_api_submodule(&dep) {
+                fabric_api_requesters.extend(reqs);
+            } else {
+                normalized_missing.push((dep, reqs));
+            }
+        }
+        if !fabric_api_requesters.is_empty() {
+            fabric_api_requesters.sort();
+            fabric_api_requesters.dedup();
+            normalized_missing.insert(0, ("fabric-api".to_string(), fabric_api_requesters));
+        }
+
+        for (dep, reqs) in normalized_missing {
+            let slug = known_modrinth_dep_slug(&dep);
+            let req_preview = if reqs.len() <= 3 {
+                reqs.join(", ")
+            } else {
+                format!("{}, {} (+{} dalších)", reqs[0], reqs[1], reqs.len() - 2)
+            };
+            let detail = if let Some(s) = slug {
+                format!("Vyžadováno módy: {}. Oprava automaticky stáhne {} z Modrinthu.", req_preview, s)
+            } else {
+                format!("Vyžadováno módy: {}. Nainstaluj knihovnu ručně v katalogu.", req_preview)
+            };
+            issues.push(json!({
+                "id": format!("missing_dep:{}", dep),
+                "kind": "missing_dependency",
+                "severity": "error",
+                "title": format!("Chybí závislost: {}", dep),
+                "detail": detail,
+                "autoFix": slug.is_some(),
+                "files": [],
+                "modId": dep,
+                "downloadSlug": slug
+            }));
+        }
+    }
+
+    let has_error = issues.iter().any(|i| i.get("severity").and_then(|v| v.as_str()) == Some("error"));
+    let status = if issues.is_empty() {
+        "healthy"
+    } else if has_error {
+        "error"
+    } else {
+        "warning"
+    };
+    let fixable_count = issues
+        .iter()
+        .filter(|i| i.get("autoFix").and_then(|v| v.as_bool()) == Some(true))
+        .count();
+
+    json!({
+        "success": true,
+        "profileId": profile_id,
+        "profileName": profile_name,
+        "mcVersion": mc_version,
+        "loader": loader,
+        "status": status,
+        "scannedMods": scanned_mods,
+        "fixableCount": fixable_count,
+        "issues": issues
+    })
+}
+
+fn resolve_profile_meta_for_doctor(cfg: &Value, profile_id: Option<&str>) -> (String, String, String, String) {
+    let pid = profile_id
+        .or_else(|| cfg.get("activeProfileId").and_then(|v| v.as_str()))
+        .or_else(|| cfg.get("selectedProfile").and_then(|v| v.as_str()))
+        .unwrap_or("minecraft-26.3")
+        .to_string();
+    let prof = cfg
+        .get("profiles")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(pid.as_str())));
+    let name = prof
+        .and_then(|p| p.get("name").and_then(|v| v.as_str()))
+        .unwrap_or(&pid)
+        .to_string();
+    let mc_version = prof
+        .and_then(|p| p.get("version").and_then(|v| v.as_str()))
+        .unwrap_or("26.3")
+        .to_string();
+    let loader = prof
+        .and_then(|p| p.get("loader").and_then(|v| v.as_str()))
+        .unwrap_or("fabric")
+        .to_string();
+    (pid, name, mc_version, loader)
+}
+
+pub fn diagnose_profile_health(profile_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, profile_id);
+    let (pid, pname, mc_version, loader) = resolve_profile_meta_for_doctor(&cfg, profile_id);
+    let aot_dir = crate::config::get_default_game_dir().join("cache").join("aot");
+    let running = crate::launcher::is_game_running();
+    diagnose_profile_health_in_dir(
+        &prof_dir,
+        if aot_dir.is_dir() { Some(aot_dir.as_path()) } else { None },
+        &pid,
+        &pname,
+        &mc_version,
+        &loader,
+        running,
+    )
+}
+
+fn repair_profile_health_local(
+    prof_dir: &Path,
+    diagnosis: &Value,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mods_dir = prof_dir.join("mods");
+    let mut actions: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut download_slugs: Vec<String> = Vec::new();
+
+    if let Some(issues) = diagnosis.get("issues").and_then(|v| v.as_array()) {
+        for issue in issues {
+            if issue.get("autoFix").and_then(|v| v.as_bool()) != Some(true) {
+                continue;
+            }
+            let kind = issue.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            match kind {
+                "corrupted_jar" => {
+                    if let Some(files) = issue.get("files").and_then(|v| v.as_array()) {
+                        for f in files.iter().filter_map(|v| v.as_str()) {
+                            let src = mods_dir.join(f);
+                            if !src.exists() {
+                                continue;
+                            }
+                            let mut dst = mods_dir.join(format!("{}.broken", f));
+                            if dst.exists() {
+                                let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                                dst = mods_dir.join(format!("{}.{}.broken", f, ts));
+                            }
+                            match resilient_rename(&src, &dst) {
+                                Ok(_) => actions.push(format!("Přesunuto do karantény: {}", f)),
+                                Err(e) => errors.push(format!("{}: {}", f, e)),
+                            }
+                        }
+                    }
+                }
+                "stale_temp" => {
+                    if let Some(files) = issue.get("files").and_then(|v| v.as_array()) {
+                        let mut removed = 0usize;
+                        for f in files.iter().filter_map(|v| v.as_str()) {
+                            let p = Path::new(f);
+                            if p.is_file() {
+                                match resilient_remove_file(p) {
+                                    Ok(_) => removed += 1,
+                                    Err(e) => errors.push(format!("{}: {}", f, e)),
+                                }
+                            }
+                        }
+                        if removed > 0 {
+                            actions.push(format!("Smazáno {} nedokončených souborů", removed));
+                        }
+                    }
+                }
+                "duplicate_mod" | "mod_conflict" => {
+                    if let Some(files) = issue.get("files").and_then(|v| v.as_array()) {
+                        for f in files.iter().filter_map(|v| v.as_str()) {
+                            if f.eq_ignore_ascii_case(CORE_SELFNAMETAG_FILENAME) {
+                                continue;
+                            }
+                            let src = mods_dir.join(f);
+                            if !src.exists() {
+                                continue;
+                            }
+                            let mut dst = mods_dir.join(format!("{}.disabled", f));
+                            if dst.exists() {
+                                let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                                dst = mods_dir.join(format!("{}.{}.disabled", f, ts));
+                            }
+                            match resilient_rename(&src, &dst) {
+                                Ok(_) => actions.push(format!("Deaktivováno: {}", f)),
+                                Err(e) => errors.push(format!("{}: {}", f, e)),
+                            }
+                        }
+                    }
+                }
+                "missing_dependency" => {
+                    if let Some(slug) = issue.get("downloadSlug").and_then(|v| v.as_str()) {
+                        if !download_slugs.iter().any(|s| s == slug) {
+                            download_slugs.push(slug.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    (actions, errors, download_slugs)
+}
+
+pub async fn repair_profile_health(profile_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, profile_id);
+    let mods_dir = prof_dir.join("mods");
+    let (_, _, mc_version, loader) = resolve_profile_meta_for_doctor(&cfg, profile_id);
+
+    let initial = diagnose_profile_health(profile_id);
+    let (mut actions, mut errors, download_slugs) = repair_profile_health_local(&prof_dir, &initial);
+
+    for slug in download_slugs {
+        match find_best_modrinth_version(&slug, &mc_version, &loader, "mod").await {
+            Ok(ver) => {
+                let file_obj = ver
+                    .get("files")
+                    .and_then(|f| f.as_array())
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|x| x.get("primary").and_then(|p| p.as_bool()) == Some(true))
+                            .or_else(|| arr.first())
+                    });
+                if let Some(fobj) = file_obj {
+                    let url = fobj.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                    let fname = fobj.get("filename").and_then(|v| v.as_str()).unwrap_or("");
+                    let sha1 = fobj.pointer("/hashes/sha1").and_then(|v| v.as_str());
+                    if !url.is_empty() && !fname.is_empty() {
+                        let dest = mods_dir.join(fname);
+                        match download_file_with_progress(url, &dest, sha1).await {
+                            Ok(_) => actions.push(format!("Doinstalováno: {} ({})", slug, fname)),
+                            Err(e) => errors.push(format!("Stahování {} selhalo: {}", slug, e)),
+                        }
+                    }
+                } else {
+                    errors.push(format!("Pro {} nebyl na Modrinthu nalezen JAR soubor.", slug));
+                }
+            }
+            Err(e) => {
+                errors.push(format!("Nepodařilo se najít {} pro MC {}: {}", slug, mc_version, e));
+            }
+        }
+    }
+
+    let after = diagnose_profile_health(profile_id);
+    json!({
+        "success": errors.is_empty() || !actions.is_empty(),
+        "fixedCount": actions.len(),
+        "actions": actions,
+        "errors": errors,
+        "health": after
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4749,6 +5380,131 @@ mod tests {
         fs::create_dir_all(tmp_vanilla.join("mods")).unwrap();
         assert!(!ensure_oneconfig_yields_right_shift(&tmp_vanilla));
         assert!(!tmp_vanilla.join("config").join("oneconfig.json").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn write_test_jar(path: &Path, entries: &[(&str, &[u8])]) {
+        let f = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, content) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn test_profile_health_doctor_detects_and_repairs_issues() {
+        let tmp = std::env::temp_dir().join(format!(
+            "smpclient_doctor_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mods_dir = tmp.join("mods");
+        let aot_dir = tmp.join("aot");
+        fs::create_dir_all(&mods_dir).unwrap();
+        fs::create_dir_all(&aot_dir).unwrap();
+
+        // 1. Poškozený 0B JAR
+        fs::write(mods_dir.join("broken-download.jar"), b"").unwrap();
+        // 2. Stale .part a .aot.tmp.config
+        fs::write(mods_dir.join("iris.jar.part"), b"partial").unwrap();
+        fs::write(aot_dir.join("profile.aot.tmp.config"), b"").unwrap();
+        // 3. Duplicitní aktivní mód (2 verze moreculling)
+        let mc_json = br#"{"schemaVersion":1,"id":"moreculling","version":"1.9.2","depends":{"fabric-api":"*","cloth-config":"*"}}"#;
+        write_test_jar(&mods_dir.join("moreculling-1.8.0.jar"), &[("fabric.mod.json", mc_json)]);
+        write_test_jar(&mods_dir.join("moreculling-1.9.2.jar"), &[("fabric.mod.json", mc_json)]);
+        // 4. Konfliktní cull-fewer-leaves + zastaralé indium
+        write_test_jar(
+            &mods_dir.join("cull-fewer-leaves-1.1.3.jar"),
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"cull-fewer-leaves","version":"1.1.3"}"#)],
+        );
+        write_test_jar(
+            &mods_dir.join("indium-1.0.35.jar"),
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"indium","version":"1.0.35"}"#)],
+        );
+        // 5. Mód s vnořenou JiJ knihovnou (nesmí spustit falešný missing_dependency na embedded_lib!)
+        let mut inner_buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut nzip = zip::ZipWriter::new(&mut inner_buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            nzip.start_file("fabric.mod.json", opts).unwrap();
+            nzip.write_all(br#"{"schemaVersion":1,"id":"embedded_lib","version":"1.0"}"#).unwrap();
+            nzip.finish().unwrap();
+        }
+        write_test_jar(
+            &mods_dir.join("jij-host-1.0.jar"),
+            &[
+                ("fabric.mod.json", br#"{"schemaVersion":1,"id":"jij-host","version":"1.0","depends":{"embedded_lib":"*","minecraft":"26.3"}}"#),
+                ("META-INF/jars/embedded_lib.jar", inner_buf.get_ref()),
+            ],
+        );
+
+        let diag = diagnose_profile_health_in_dir(
+            &tmp,
+            Some(&aot_dir),
+            "test-26.3",
+            "Test 26.3",
+            "26.3",
+            "fabric",
+            false,
+        );
+        assert_eq!(diag["status"].as_str(), Some("error"));
+        let issues = diag["issues"].as_array().unwrap();
+        let has_kind = |k: &str| issues.iter().any(|i| i["kind"].as_str() == Some(k));
+        assert!(has_kind("corrupted_jar"), "should detect 0B jar");
+        assert!(has_kind("stale_temp"), "should detect .part and .aot.tmp.config");
+        assert!(has_kind("duplicate_mod"), "should detect duplicate moreculling");
+        assert!(has_kind("mod_conflict"), "should detect cull-fewer-leaves + indium conflicts");
+        assert!(
+            issues.iter().any(|i| i["kind"].as_str() == Some("missing_dependency") && i["modId"].as_str() == Some("fabric-api")),
+            "should detect missing fabric-api"
+        );
+        assert!(
+            issues.iter().any(|i| i["kind"].as_str() == Some("missing_dependency") && i["modId"].as_str() == Some("cloth-config")),
+            "should detect missing cloth-config"
+        );
+        assert!(
+            !issues.iter().any(|i| i["modId"].as_str() == Some("embedded_lib")),
+            "JiJ bundled library must not be flagged as missing"
+        );
+
+        // Oprava lokálních problémů
+        let (actions, errors, slugs) = repair_profile_health_local(&tmp, &diag);
+        assert!(errors.is_empty(), "local repair should have no errors: {:?}", errors);
+        assert!(actions.len() >= 4, "should repair corrupted, stale, duplicate, conflicts: {:?}", actions);
+        assert!(slugs.contains(&"fabric-api".to_string()));
+        assert!(slugs.contains(&"cloth-config".to_string()));
+        assert!(mods_dir.join("broken-download.jar.broken").exists());
+        assert!(!mods_dir.join("iris.jar.part").exists());
+        assert!(!aot_dir.join("profile.aot.tmp.config").exists());
+        assert!(mods_dir.join("cull-fewer-leaves-1.1.3.jar.disabled").exists());
+        assert!(mods_dir.join("indium-1.0.35.jar.disabled").exists());
+
+        // Přidáme fabric-api + cloth-config a ověříme, že profil je 100% healthy
+        write_test_jar(
+            &mods_dir.join("fabric-api-0.120.jar"),
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"fabric-api","version":"0.120"}"#)],
+        );
+        write_test_jar(
+            &mods_dir.join("cloth-config-17.0.jar"),
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"cloth-config","version":"17.0"}"#)],
+        );
+        let after = diagnose_profile_health_in_dir(
+            &tmp,
+            Some(&aot_dir),
+            "test-26.3",
+            "Test 26.3",
+            "26.3",
+            "fabric",
+            false,
+        );
+        assert_eq!(after["status"].as_str(), Some("healthy"), "expected healthy after repair, got: {}", after);
+        assert_eq!(after["issues"].as_array().unwrap().len(), 0);
 
         let _ = fs::remove_dir_all(&tmp);
     }

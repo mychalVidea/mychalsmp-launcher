@@ -184,6 +184,8 @@
     applyProfileOptimization: (profileId) => invoke('apply_profile_optimization', { profileId }),
     checkOptimizationStatus: (profileId) => invoke('check_optimization_status', { profileId }),
     onOptimizationProgress: (callback) => on('optimization-progress', callback),
+    diagnoseProfileHealth: (profileId) => invoke('diagnose_profile_health', { profileId: profileId ?? null }),
+    repairProfileHealth: (profileId) => invoke('repair_profile_health', { profileId: profileId ?? null }),
 
     // Keybinds Management
     getKeybinds: (profileId) => invoke('get_keybinds', { profileId: profileId ?? null }),

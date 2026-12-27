@@ -94,6 +94,10 @@
     // diffused smoothly on GPU via CSS filter: blur(15px) saturate(1.36) across WebKitGTK, WebView2, Firefox & Chrome at 60+ FPS.
     function renderPlasmaFrameOnCanvas(canvas, pctValue, nowMs, paletteMode = 'default') {
         if (!canvas) return;
+        if (canvas.width === 0 || canvas.height === 0) {
+            canvas.width = 300;
+            canvas.height = 300;
+        }
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
@@ -849,7 +853,7 @@
                 await new Promise((resolve) => setTimeout(resolve, delayMs));
             } else {
                 const elapsed = Date.now() - bootStartedAt;
-                const minVisualMs = 340;
+                const minVisualMs = 160;
                 if (elapsed < minVisualMs) {
                     await new Promise((resolve) => setTimeout(resolve, minVisualMs - elapsed));
                 }
@@ -861,12 +865,16 @@
                     cancelAnimationFrame(bootPlasmaRaf);
                     bootPlasmaRaf = null;
                 }
+                if (bootPlasmaCanvas) {
+                    bootPlasmaCanvas.width = 0;
+                    bootPlasmaCanvas.height = 0;
+                }
                 splash.style.display = 'none';
                 resumeLauncherBackgroundActivity();
                 if (typeof updateAllSegmentedIndicators === 'function') {
                     updateAllSegmentedIndicators();
                 }
-            }, 280);
+            }, 220);
         };
 
         const skipRevealTimer = setTimeout(() => {
@@ -923,10 +931,39 @@
         let update = null;
         if (window.api && window.api.checkForUpdates) {
             try {
-                update = await Promise.race([
-                    window.api.checkForUpdates().catch(() => null),
-                    new Promise((resolve) => setTimeout(() => resolve(null), 7500)),
+                // Rychlý boot: na GitHub API čekáme max 1.4 s; pokud odpoví pomaleji,
+                // UI se ihned otevře a kontrola aktualizace dojede tiše na pozadí.
+                const updatePromise = window.api.checkForUpdates().catch(() => null);
+                const TIMEOUT_SENTINEL = Symbol('boot-update-timeout');
+                const raced = await Promise.race([
+                    updatePromise,
+                    new Promise((resolve) => setTimeout(() => resolve(TIMEOUT_SENTINEL), 1400)),
                 ]);
+                if (raced === TIMEOUT_SENTINEL) {
+                    updatePromise.then((lateUpdate) => {
+                        if (!lateUpdate) return;
+                        const lateVer = normalizeLauncherVersion(lateUpdate.latestVersion);
+                        const curVer = normalizeLauncherVersion(lateUpdate.currentVersion || bootFlags?.version);
+                        const lateChip = document.getElementById('updateChip');
+                        const lateText = document.getElementById('updateText');
+                        const verStatus = document.getElementById('launcherVersionStatus');
+                        if (lateUpdate.hasUpdate) {
+                            pendingUpdateData = lateUpdate;
+                            if (lateChip) {
+                                lateChip.style.display = 'flex';
+                                if (lateText) lateText.textContent = `Nová verze v${lateVer}`;
+                            }
+                            if (verStatus && curVer) {
+                                verStatus.innerHTML = `Nainstalovaná verze: <strong>v${escapeHtml(curVer)}</strong> • <span style="color:#60a5fa;">Dostupná v${escapeHtml(lateVer)}</span>`;
+                            }
+                        } else if (verStatus && curVer) {
+                            verStatus.innerHTML = `Nainstalovaná verze: <strong>v${escapeHtml(curVer)}</strong> • <span style="color: #94a3b8;">Aktuální</span>`;
+                        }
+                    }).catch(() => { });
+                    update = null;
+                } else {
+                    update = raced;
+                }
             } catch (_) {
                 update = null;
             }

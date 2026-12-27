@@ -14,6 +14,16 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         drm_vblank::keep_symbols_alive();
+        // 🚀 0. GLIBC ALLOCATOR TUNING PRO WEBKITGTK & RUST (SNÍŽENÍ RSS O 80–180 MB)
+        // Zdědí ho WebKitWebProcess i WebKitNetworkProcess (při spouštění Minecraftu tyto
+        // proměnné z prostředí JVM explicitně odebíráme v launcher.rs).
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+            std::env::set_var("MALLOC_ARENA_MAX", "2");
+        }
+        if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+            std::env::set_var("MALLOC_MMAP_THRESHOLD_", "131072");
+        }
+
         // 🚀 1. DŮKLADNĚ ODSTRANIT VŠECHNY CPU/SOFTWARE FALLBACKY
         // Zabrání běhu WebKitGTK na CPU při zděděných proměnných z prostředí
         std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");

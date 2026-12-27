@@ -50,21 +50,41 @@
 
     if (btnDetectJava) {
         btnDetectJava.addEventListener('click', async () => {
-            const detected = await window.api.detectJava();
-            const detectedPath = typeof detected === 'string'
-                ? detected.trim()
-                : (detected && typeof detected.path === 'string' ? detected.path.trim() : '');
-            const detectedVer = detected && typeof detected === 'object' && detected.version
-                ? `Java ${detected.version}`
-                : 'Java';
-            if (javaPathInput) {
-                javaPathInput.value = detectedPath;
-                autoSaveSettings(true);
-                appendLog(`[JAVA] Detekováno: ${detectedPath ? `${detectedVer} (${detectedPath})` : 'žádná'}`);
-                showToast(
-                    detectedPath ? `Detekována ${detectedVer}: ${detectedPath}` : 'Java nebyla nalezena.',
-                    detectedPath ? 'success' : 'info'
-                );
+            const origText = btnDetectJava.textContent;
+            btnDetectJava.disabled = true;
+            btnDetectJava.textContent = 'Hledám…';
+            try {
+                const detected = await window.api.detectJava();
+                const detectedPath = typeof detected === 'string'
+                    ? detected.trim()
+                    : (detected && typeof detected.path === 'string' ? detected.path.trim() : '');
+                const isSmpJre = !!(detected && typeof detected === 'object' && (detected.isSmpJre || detectedPath.toLowerCase().includes('smp-jre-25') || detectedPath.toLowerCase().includes('graalvm')));
+                const wasInstalled = !!(detected && typeof detected === 'object' && detected.installed);
+                const detectedVer = isSmpJre
+                    ? 'SMP-JRE 25 (GraalVM CE)'
+                    : (detected && typeof detected === 'object' && detected.version
+                        ? `Java ${detected.version}`
+                        : 'Java 25');
+                if (javaPathInput) {
+                    javaPathInput.value = detectedPath;
+                    const chk = document.getElementById('checkUseSmpJre');
+                    if (chk && detectedPath) {
+                        chk.checked = isSmpJre;
+                        syncSmpJreRuntimeHint();
+                    }
+                    autoSaveSettings(true);
+                    detectAvailableJavas();
+                    appendLog(`[JAVA] ${wasInstalled ? 'Nainstalováno' : 'Detekováno'}: ${detectedPath ? `${detectedVer} (${detectedPath})` : 'žádná'}`);
+                    showToast(
+                        detectedPath
+                            ? `${wasInstalled ? 'Nainstalováno' : 'Vybráno'} ${detectedVer}`
+                            : 'Java 25 nebyla nalezena ani nainstalována.',
+                        detectedPath ? 'success' : 'info'
+                    );
+                }
+            } finally {
+                btnDetectJava.disabled = false;
+                btnDetectJava.textContent = origText;
             }
         });
     }

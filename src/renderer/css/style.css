@@ -11048,6 +11048,248 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     white-space: nowrap;
 }
 
+/* Pre-Launch Doctor — Zdraví profilu (Matte Obsidian Hairline Bar) */
+.profile-health-bar {
+    margin: 10px 16px 2px;
+    background: #121215;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    corner-shape: squircle;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+    transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    overflow: hidden;
+}
+
+.profile-health-bar[data-status="error"] {
+    border-color: rgba(245, 21, 21, 0.28);
+    background: linear-gradient(180deg, rgba(245, 21, 21, 0.05) 0%, #121215 100%);
+}
+
+.profile-health-bar[data-status="warning"] {
+    border-color: rgba(245, 158, 11, 0.24);
+    background: linear-gradient(180deg, rgba(245, 158, 11, 0.04) 0%, #121215 100%);
+}
+
+.profile-health-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    min-height: 38px;
+}
+
+.profile-health-summary-btn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: #e2e8f0;
+    text-align: left;
+    cursor: default;
+    font: inherit;
+}
+
+.profile-health-bar[data-has-issues="true"] .profile-health-summary-btn {
+    cursor: pointer;
+}
+
+.profile-health-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    flex-shrink: 0;
+    background: #94a3b8;
+    transition: background 180ms ease;
+}
+
+.profile-health-bar[data-status="healthy"] .profile-health-dot {
+    background: #21DE00;
+}
+
+.profile-health-bar[data-status="warning"] .profile-health-dot {
+    background: #f59e0b;
+}
+
+.profile-health-bar[data-status="error"] .profile-health-dot {
+    background: #f51515;
+}
+
+.profile-health-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f1f5f9;
+    white-space: nowrap;
+}
+
+.profile-health-sep {
+    width: 1px;
+    height: 11px;
+    background: rgba(255, 255, 255, 0.12);
+    flex-shrink: 0;
+}
+
+.profile-health-meta {
+    font-size: 12px;
+    color: #94a3b8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.profile-health-chevron {
+    color: #94a3b8;
+    flex-shrink: 0;
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profile-health-bar.is-expanded .profile-health-chevron {
+    transform: rotate(180deg);
+}
+
+.profile-health-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.profile-health-refresh-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    corner-shape: squircle;
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profile-health-refresh-btn:hover {
+    background: #202026;
+    border-color: rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+}
+
+.profile-health-refresh-btn:active {
+    transform: scale(0.975);
+}
+
+.profile-health-refresh-btn:hover svg {
+    transform: rotate(35deg);
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profile-health-fix-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 7px;
+    corner-shape: squircle;
+    background: #0a67e5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(10, 103, 229, 0.22);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profile-health-fix-btn:hover:not(:disabled) {
+    background: #1473f2;
+}
+
+.profile-health-fix-btn:active:not(:disabled) {
+    transform: scale(0.975);
+}
+
+.profile-health-fix-btn:disabled,
+.profile-health-refresh-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.profile-health-issues {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 6px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.profile-health-issue-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    corner-shape: squircle;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.profile-health-issue-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+}
+
+.profile-health-issue-marker {
+    width: 5px;
+    height: 5px;
+    margin-top: 6px;
+    border-radius: 1px;
+    flex-shrink: 0;
+    background: #f51515;
+}
+
+.profile-health-issue-item[data-severity="warning"] .profile-health-issue-marker {
+    background: #f59e0b;
+}
+
+.profile-health-issue-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f1f5f9;
+    line-height: 1.35;
+}
+
+.profile-health-issue-detail {
+    font-size: 11.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+    margin-top: 1px;
+}
+
+.profile-health-issue-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #94a3b8;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding-top: 2px;
+}
+
+.profile-health-issue-tag--auto {
+    color: #0a67e5;
+}
+
 .installed-mods-list {
     display: flex;
     flex-direction: column;
