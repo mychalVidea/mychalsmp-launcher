@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 
 pub use crate::config::APP_VERSION;
-pub const DEFAULT_MIN_RAM_MB: u64 = 2048;
+pub const DEFAULT_MIN_RAM_MB: u64 = 1024;
 pub const DEFAULT_MAX_RAM_MB: u64 = 4096;
 pub const MIN_CLIENT_JAR_SIZE: u64 = 1_000_000; // 1 MB minimum for a valid vanilla client jar
 pub const ADOPTIUM_API_BASE: &str = "https://api.adoptium.net/v3/binary/latest";
@@ -4820,6 +4820,67 @@ fn build_jvm_gc_and_tuning_args(jvm_args: &mut Vec<String>, custom_jvm: &str, ja
     build_jvm_gc_and_tuning_args_with_ram(jvm_args, custom_jvm, java_major, 8, 8);
 }
 
+fn soft_max_heap_gb_for_ram_max(ram_max_g: u64, ram_min_g: u64) -> Option<u64> {
+    if ram_max_g < 5 {
+        return None;
+    }
+    let target = (ram_max_g.saturating_mul(5) + 4) / 8; // ~62.5% of -Xmx
+    let clamped = target.max(ram_min_g).min(ram_max_g.saturating_sub(1));
+    if clamped < ram_max_g && clamped >= ram_min_g {
+        Some(clamped)
+    } else {
+        None
+    }
+}
+
+fn append_memory_reclaim_flags(
+    jvm_args: &mut Vec<String>,
+    java_major: u32,
+    ram_min_g: u64,
+    ram_max_g: u64,
+) {
+    let uses_zgc = jvm_args.iter().any(|a| a == "-XX:+UseZGC");
+    let uses_g1gc = jvm_args.iter().any(|a| a == "-XX:+UseG1GC");
+
+    if uses_zgc && java_major >= 17 {
+        let has_uncommit = jvm_args
+            .iter()
+            .any(|a| a == "-XX:+ZUncommit" || a == "-XX:-ZUncommit");
+        if !has_uncommit {
+            jvm_args.push("-XX:+ZUncommit".to_string());
+        }
+        let disabled_uncommit = jvm_args.iter().any(|a| a == "-XX:-ZUncommit");
+        if !disabled_uncommit
+            && !jvm_args.iter().any(|a| a.starts_with("-XX:ZUncommitDelay="))
+        {
+            // Return unused committed heap pages back to the OS within 60 s (instead of 300 s default)
+            jvm_args.push("-XX:ZUncommitDelay=60".to_string());
+        }
+        if !jvm_args.iter().any(|a| a.starts_with("-XX:SoftMaxHeapSize=")) {
+            if let Some(soft_g) = soft_max_heap_gb_for_ram_max(ram_max_g, ram_min_g) {
+                jvm_args.push(format!("-XX:SoftMaxHeapSize={}G", soft_g));
+            }
+        }
+    } else if uses_g1gc && java_major >= 12 {
+        // Concurrent idle shrinking so G1GC returns unused heap after chunk-load spikes without STW pauses
+        if !jvm_args.iter().any(|a| a.starts_with("-XX:MinHeapFreeRatio=")) {
+            jvm_args.push("-XX:MinHeapFreeRatio=20".to_string());
+        }
+        if !jvm_args.iter().any(|a| a.starts_with("-XX:MaxHeapFreeRatio=")) {
+            jvm_args.push("-XX:MaxHeapFreeRatio=40".to_string());
+        }
+        if !jvm_args.iter().any(|a| a.starts_with("-XX:G1PeriodicGCInterval=")) {
+            jvm_args.push("-XX:G1PeriodicGCInterval=60000".to_string());
+        }
+        if !jvm_args
+            .iter()
+            .any(|a| a == "-XX:+G1PeriodicGCInvokesConcurrent" || a == "-XX:-G1PeriodicGCInvokesConcurrent")
+        {
+            jvm_args.push("-XX:+G1PeriodicGCInvokesConcurrent".to_string());
+        }
+    }
+}
+
 fn append_java_version_safe_flags(jvm_args: &mut Vec<String>, java_major: u32, target_os: TargetOs) {
     let uses_zgc = jvm_args.iter().any(|a| a == "-XX:+UseZGC");
 
@@ -4834,9 +4895,6 @@ fn append_java_version_safe_flags(jvm_args: &mut Vec<String>, java_major: u32, t
         && !jvm_args.iter().any(|a| a.starts_with("-XX:+UseStringDeduplication"))
     {
         jvm_args.push("-XX:+UseStringDeduplication".to_string());
-    }
-    if !jvm_args.iter().any(|a| a.starts_with("-XX:+UseNUMA")) {
-        jvm_args.push("-XX:+UseNUMA".to_string());
     }
     if !jvm_args.iter().any(|a| a.starts_with("-Djava.net.preferIPv4Stack=")) {
         jvm_args.push("-Djava.net.preferIPv4Stack=true".to_string());
@@ -4932,6 +4990,7 @@ pub fn construct_launch_spec(
         ram_max_g,
         recommended_ram_gb,
     );
+    append_memory_reclaim_flags(&mut jvm_args, java_major, ram_min_g, ram_max_g);
     append_java_version_safe_flags(&mut jvm_args, java_major, target_os);
 
     // 4. Native Extract Directories & Shared Library Paths (strictly isolated per manifest.id)
@@ -8029,6 +8088,48 @@ mod tests {
         assert!(!targets.contains(&prof_dir.join("mods").join("disabled.jar.disabled")));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_memory_reclaim_flags_zgc_g1_and_opt_out() {
+        // ZGC on Java 25 with 2G..8G -> ZUncommit, ZUncommitDelay=60, SoftMaxHeapSize=5G
+        let mut zgc = vec!["-XX:+UseZGC".to_string()];
+        append_memory_reclaim_flags(&mut zgc, 25, 2, 8);
+        assert!(zgc.contains(&"-XX:+ZUncommit".to_string()));
+        assert!(zgc.contains(&"-XX:ZUncommitDelay=60".to_string()));
+        assert!(zgc.contains(&"-XX:SoftMaxHeapSize=5G".to_string()));
+
+        // ZGC opt-out honored
+        let mut zgc_off = vec![
+            "-XX:+UseZGC".to_string(),
+            "-XX:-ZUncommit".to_string(),
+            "-XX:SoftMaxHeapSize=7G".to_string(),
+        ];
+        append_memory_reclaim_flags(&mut zgc_off, 25, 2, 8);
+        assert!(!zgc_off.contains(&"-XX:+ZUncommit".to_string()));
+        assert!(!zgc_off.iter().any(|a| a.starts_with("-XX:ZUncommitDelay=")));
+        assert!(zgc_off.contains(&"-XX:SoftMaxHeapSize=7G".to_string()));
+        assert!(!zgc_off.contains(&"-XX:SoftMaxHeapSize=5G".to_string()));
+
+        // G1GC on low RAM -> concurrent periodic shrink enabled
+        let mut g1 = vec!["-XX:+UseG1GC".to_string()];
+        append_memory_reclaim_flags(&mut g1, 25, 1, 4);
+        assert!(g1.contains(&"-XX:MinHeapFreeRatio=20".to_string()));
+        assert!(g1.contains(&"-XX:MaxHeapFreeRatio=40".to_string()));
+        assert!(g1.contains(&"-XX:G1PeriodicGCInterval=60000".to_string()));
+        assert!(g1.contains(&"-XX:+G1PeriodicGCInvokesConcurrent".to_string()));
+
+        // Default -Xms lowered to 1G and no blind -XX:+UseNUMA
+        assert_eq!(DEFAULT_MIN_RAM_MB, 1024);
+        let mut safe_flags = vec!["-XX:+UseZGC".to_string()];
+        append_java_version_safe_flags(&mut safe_flags, 25, TargetOs::Linux);
+        assert!(!safe_flags.contains(&"-XX:+UseNUMA".to_string()));
+
+        // SoftMaxHeapSize math bounds
+        assert_eq!(soft_max_heap_gb_for_ram_max(4, 1), None);
+        assert_eq!(soft_max_heap_gb_for_ram_max(6, 2), Some(4));
+        assert_eq!(soft_max_heap_gb_for_ram_max(8, 2), Some(5));
+        assert_eq!(soft_max_heap_gb_for_ram_max(16, 2), Some(10));
     }
 }
 
