@@ -237,19 +237,23 @@ pub fn collect_page_cache_warmup_targets(
             .join(format!("{}.jar", mc_version)),
     );
 
-    // 3. Profilová AOT cache (Project Leyden), pokud existuje validní .aot soubor
+    // 3. Profilová AOT / AppCDS cache, pokud existuje validní .aot nebo .jsa soubor
     let aot_dir = base_dir.join("cache").join("aot");
     if aot_dir.is_dir() {
         let safe_pid: String = profile_id
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
             .collect();
-        let prefix = format!("profile-{}_", safe_pid);
+        let prefix = format!("{}_", safe_pid);
+        let legacy_prefix = format!("profile-{}_", safe_pid);
         if let Ok(entries) = fs::read_dir(&aot_dir) {
             let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
             for entry in entries.flatten() {
                 let fname = entry.file_name().to_string_lossy().to_string();
-                if fname.starts_with(&prefix) && fname.ends_with(".aot") {
+                let matches_prefix =
+                    fname.starts_with(&prefix) || fname.starts_with(&legacy_prefix);
+                let matches_ext = fname.ends_with(".aot") || fname.ends_with(".jsa");
+                if matches_prefix && matches_ext {
                     if let Ok(meta) = entry.metadata() {
                         if meta.len() >= 512 * 1024 {
                             let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
@@ -1339,8 +1343,23 @@ fn apply_windows_game_process_tuning(pid: u32) {
     }
 }
 
-/// Computes a deterministic per-profile Project Leyden AOT Cache path (Java 25 JEP 514/515)
-/// and either attaches `-XX:AOTCache=<file>` (warm launch) or `-XX:AOTCacheOutput=<file.tmp>` (first training run).
+/// Returns whether Automatic „Silent 2-Stage AOT“ is enabled by config.
+/// Accepts `"auto"`, `"on"`, `true`, or missing as enabled; only `"off"` or `false` disables it.
+pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
+    match config.get("enableAotCache") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => !s.trim().eq_ignore_ascii_case("off"),
+        _ => true,
+    }
+}
+
+/// Computes a deterministic per-profile cache path for Automatic „Silent 2-Stage AOT“:
+/// - Stage 1 (Java 25+, Project Leyden AOT JEP 514/515): `-XX:AOTCache=<file.aot>` (warm)
+///   or `-XX:AOTCacheOutput=<file.aot.tmp>` (training, promoted atomically on clean exit).
+/// - Stage 2 (Java 21–24 fallback, AppCDS dynamic archive): `-XX:SharedArchiveFile=<file.jsa>`
+///   (warm) or `-XX:ArchiveClassesAtExit=<file.jsa.tmp>` (training, promoted on clean exit).
+///   Note: JDK 24 only ships JEP 483 (no `-XX:AOTCacheOutput`, which landed in JDK 25 JEP 514),
+///   so Java 24 routes safely through AppCDS to avoid unrecognized VM option startup crashes.
 pub fn prepare_profile_aot_cache(
     config: &serde_json::Value,
     java_major: u32,
@@ -1352,10 +1371,7 @@ pub fn prepare_profile_aot_cache(
     loader: &str,
     jvm_args: &mut Vec<String>,
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
-    if java_major < 25
-        || !cfg_bool(config, "deepOptimizations", false)
-        || !cfg_bool(config, "enableAotCache", false)
-    {
+    if java_major < 21 || !is_aot_cache_enabled(config) {
         return (None, None, None);
     }
     let has_manual_aot = jvm_args.iter().any(|a| {
@@ -1367,6 +1383,9 @@ pub fn prepare_profile_aot_cache(
     if has_manual_aot {
         return (None, None, None);
     }
+
+    let use_leyden = java_major >= 25;
+    let ext = if use_leyden { "aot" } else { "jsa" };
 
     // Build deterministic fingerprint from Java path + MC version + loader + mods/*.jar + GC flags
     use sha2::{Digest as _, Sha256};
@@ -1422,11 +1441,11 @@ pub fn prepare_profile_aot_cache(
         return (None, None, None);
     }
 
-    let final_path = aot_dir.join(format!("{}_{}.aot", safe_pid, short_hash));
-    let tmp_path = aot_dir.join(format!("{}_{}.aot.tmp", safe_pid, short_hash));
+    let final_path = aot_dir.join(format!("{}_{}.{}", safe_pid, short_hash, ext));
+    let tmp_path = aot_dir.join(format!("{}_{}.{}.tmp", safe_pid, short_hash, ext));
     let prefix = format!("{}_", safe_pid);
 
-    // Prune stale AOT caches belonging to this profile so disk usage never grows unbounded
+    // Prune stale AOT/AppCDS caches belonging to this profile so disk usage never grows unbounded
     if let Ok(entries) = fs::read_dir(&aot_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -1438,17 +1457,27 @@ pub fn prepare_profile_aot_cache(
         }
     }
 
-    // Warm start if valid AOT cache already exists (>= 512 KB)
+    // Warm start if valid AOT/AppCDS cache already exists (>= 512 KB)
     if let Ok(meta) = fs::metadata(&final_path) {
         if meta.is_file() && meta.len() >= 512 * 1024 {
-            jvm_args.push(format!("-XX:AOTCache={}", final_path.to_string_lossy()));
+            let warm_flag = if use_leyden {
+                format!("-XX:AOTCache={}", final_path.to_string_lossy())
+            } else {
+                format!("-XX:SharedArchiveFile={}", final_path.to_string_lossy())
+            };
+            jvm_args.push(warm_flag);
             return (Some(final_path), None, None);
         }
         let _ = fs::remove_file(&final_path);
     }
 
-    // Training run: record AOT cache to .tmp and promote atomically on clean game exit
-    jvm_args.push(format!("-XX:AOTCacheOutput={}", tmp_path.to_string_lossy()));
+    // Training run: record cache to .tmp and promote atomically on clean game exit
+    let train_flag = if use_leyden {
+        format!("-XX:AOTCacheOutput={}", tmp_path.to_string_lossy())
+    } else {
+        format!("-XX:ArchiveClassesAtExit={}", tmp_path.to_string_lossy())
+    };
+    jvm_args.push(train_flag);
     (None, Some(tmp_path), Some(final_path))
 }
 
@@ -6346,9 +6375,12 @@ async fn spawn_game_process_internal<R: Runtime>(
         .unwrap_or("")
         .to_string();
 
-    // Shadow handoff launches run concurrently alongside the old JVM: never write AOT output concurrently
+    // Shadow handoff launches run concurrently alongside the old JVM: never write AOT/AppCDS output concurrently
     if is_shadow {
-        spec.jvm_args.retain(|a| !a.starts_with("-XX:AOTCacheOutput="));
+        spec.jvm_args.retain(|a| {
+            !a.starts_with("-XX:AOTCacheOutput=")
+                && !a.starts_with("-XX:ArchiveClassesAtExit=")
+        });
         spec.aot_output_tmp = None;
         spec.aot_output_final = None;
     }
@@ -6870,7 +6902,7 @@ async fn spawn_game_process_internal<R: Runtime>(
     finished_flag.store(true, Ordering::SeqCst);
     let exit_code = extract_exit_code(status);
 
-    // Finalize or auto-heal Project Leyden AOT Cache (always remove sidecar .tmp.config)
+    // Finalize or auto-heal AOT (.aot) / AppCDS (.jsa) Cache (always remove sidecar .tmp.config if present)
     if let (Some(ref tmp_p), Some(ref final_p)) = (&spec.aot_output_tmp, &spec.aot_output_final) {
         let tmp_cfg = tmp_p.with_file_name(format!(
             "{}.config",
@@ -6880,7 +6912,9 @@ async fn spawn_game_process_internal<R: Runtime>(
         if exit_code == 0 {
             if let Ok(meta) = fs::metadata(tmp_p) {
                 if meta.is_file() && meta.len() >= 512 * 1024 {
-                    let _ = fs::rename(tmp_p, final_p);
+                    if fs::rename(tmp_p, final_p).is_err() {
+                        let _ = fs::remove_file(tmp_p);
+                    }
                 } else {
                     let _ = fs::remove_file(tmp_p);
                 }
@@ -6889,7 +6923,7 @@ async fn spawn_game_process_internal<R: Runtime>(
             let _ = fs::remove_file(tmp_p);
         }
     } else if let Some(ref in_p) = spec.aot_cache_in {
-        // Fast startup crash with AOT cache -> automatically purge cache so next launch recovers cleanly
+        // Fast startup crash with AOT/AppCDS cache -> automatically purge cache so next launch recovers cleanly
         if exit_code != 0 && total_session_secs < 12 && !was_termination_intentional() {
             let _ = fs::remove_file(in_p);
         }
@@ -8099,42 +8133,112 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         let prof_dir = tmp.join("profiles").join("p1");
         let _ = fs::create_dir_all(prof_dir.join("mods"));
-        let cfg = serde_json::json!({ "deepOptimizations": true, "enableAotCache": true });
-        let cfg_no_aot = serde_json::json!({ "deepOptimizations": true });
-        let cfg_off = serde_json::json!({ "deepOptimizations": false, "enableAotCache": true });
-        let java = PathBuf::from("/opt/jdk25/bin/java");
+        let java25 = PathBuf::from("/opt/jdk25/bin/java");
+        let java21 = PathBuf::from("/opt/jdk21/bin/java");
 
-        // 0. Beta OFF or enableAotCache omitted/false -> skipped (no exit hang by default)
-        let mut jvm0 = vec!["-XX:+UseZGC".to_string()];
-        let (in0, tmp0, _) = prepare_profile_aot_cache(&cfg_off, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm0);
-        assert!(in0.is_none() && tmp0.is_none());
-        let mut jvm0b = vec!["-XX:+UseZGC".to_string()];
-        let (in0b, tmp0b, _) = prepare_profile_aot_cache(&cfg_no_aot, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm0b);
-        assert!(in0b.is_none() && tmp0b.is_none());
+        let cfg_empty = serde_json::json!({});
+        let cfg_auto = serde_json::json!({ "enableAotCache": "auto" });
+        let cfg_on = serde_json::json!({ "enableAotCache": "on" });
+        let cfg_true = serde_json::json!({ "enableAotCache": true });
+        let cfg_off_str = serde_json::json!({ "enableAotCache": "off" });
+        let cfg_off_upper = serde_json::json!({ "enableAotCache": "OFF" });
+        let cfg_off_bool = serde_json::json!({ "enableAotCache": false });
 
-        // 1. First launch (Beta ON) -> emits -XX:AOTCacheOutput=...tmp
+        // 0. Explicit "off" / false disables AOT cache; Java < 21 is also disabled
+        for disabled_cfg in [&cfg_off_str, &cfg_off_upper, &cfg_off_bool] {
+            let mut jvm = vec!["-XX:+UseZGC".to_string()];
+            let (in0, tmp0, fin0) = prepare_profile_aot_cache(
+                disabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            );
+            assert!(in0.is_none() && tmp0.is_none() && fin0.is_none());
+            assert_eq!(jvm.len(), 1);
+        }
+        let mut jvm17 = vec!["-XX:+UseZGC".to_string()];
+        let (in17, tmp17, fin17) = prepare_profile_aot_cache(
+            &cfg_auto, 17, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm17,
+        );
+        assert!(in17.is_none() && tmp17.is_none() && fin17.is_none());
+
+        // 0b. Manual user AOT/AppCDS flags are always respected
+        for manual in [
+            "-XX:AOTCache=/custom.aot",
+            "-XX:AOTMode=off",
+            "-XX:SharedArchiveFile=/custom.jsa",
+            "-XX:ArchiveClassesAtExit=/custom.jsa",
+        ] {
+            let mut jvm = vec!["-XX:+UseZGC".to_string(), manual.to_string()];
+            let (inm, tmpm, finm) = prepare_profile_aot_cache(
+                &cfg_auto, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            );
+            assert!(inm.is_none() && tmpm.is_none() && finm.is_none());
+            assert_eq!(jvm.len(), 2);
+        }
+
+        // 1. Default-on without deepOptimizations (missing / "auto" / "on" / true) -> Stage 1 Java 25 training
+        for enabled_cfg in [&cfg_empty, &cfg_auto, &cfg_on, &cfg_true] {
+            let mut jvm = vec!["-XX:+UseZGC".to_string()];
+            let (in1, tmp1, fin1) = prepare_profile_aot_cache(
+                enabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            );
+            assert!(in1.is_none());
+            let tmp_p = tmp1.expect("expected .aot.tmp training output");
+            let fin_p = fin1.expect("expected .aot final output");
+            assert!(tmp_p.to_string_lossy().ends_with(".aot.tmp"));
+            assert!(fin_p.to_string_lossy().ends_with(".aot"));
+            assert!(jvm.iter().any(|a| a.starts_with("-XX:AOTCacheOutput=")));
+        }
+
+        // Simulate successful Stage 1 training run (>= 512 KB cache written)
         let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
-        let (in1, tmp1, fin1) = prepare_profile_aot_cache(&cfg, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm1);
-        assert!(in1.is_none());
-        assert!(tmp1.is_some());
-        assert!(fin1.is_some());
-        assert!(jvm1.iter().any(|a| a.starts_with("-XX:AOTCacheOutput=")));
+        let (_, _, fin1) = prepare_profile_aot_cache(
+            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm1,
+        );
+        let fin1 = fin1.unwrap();
+        fs::write(&fin1, vec![0u8; 600 * 1024]).unwrap();
 
-        // Simulate successful training run (>= 512 KB cache written)
-        fs::write(fin1.as_ref().unwrap(), vec![0u8; 600 * 1024]).unwrap();
-
-        // 2. Second launch -> emits -XX:AOTCache=...
+        // 2. Stage 1 warm launch -> emits -XX:AOTCache=...
         let mut jvm2 = vec!["-XX:+UseZGC".to_string()];
-        let (in2, tmp2, fin2) = prepare_profile_aot_cache(&cfg, 25, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm2);
-        assert_eq!(in2, fin1);
-        assert!(tmp2.is_none());
-        assert!(fin2.is_none());
-        assert!(jvm2.iter().any(|a| a.starts_with("-XX:AOTCache=")));
+        let (in2, tmp2, fin2) = prepare_profile_aot_cache(
+            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm2,
+        );
+        assert_eq!(in2, Some(fin1.clone()));
+        assert!(tmp2.is_none() && fin2.is_none());
+        assert!(jvm2.iter().any(|a| a == &format!("-XX:AOTCache={}", fin1.to_string_lossy())));
 
-        // 3. Java 21 -> skipped safely
-        let mut jvm21 = vec!["-XX:+UseZGC".to_string()];
-        let (in21, tmp21, _) = prepare_profile_aot_cache(&cfg, 21, &tmp, "p1", &prof_dir, &java, "26.3", "fabric", &mut jvm21);
-        assert!(in21.is_none() && tmp21.is_none());
+        // 3. Stage 2 Java 21 (and 24) AppCDS fallback training -> emits -XX:ArchiveClassesAtExit=...jsa.tmp
+        let mut jvm21_t = vec!["-XX:+UseZGC".to_string()];
+        let (in21_t, tmp21_t, fin21_t) = prepare_profile_aot_cache(
+            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_t,
+        );
+        assert!(in21_t.is_none());
+        let tmp21_p = tmp21_t.expect("expected .jsa.tmp training output");
+        let fin21_p = fin21_t.expect("expected .jsa final output");
+        assert!(tmp21_p.to_string_lossy().ends_with(".jsa.tmp"));
+        assert!(fin21_p.to_string_lossy().ends_with(".jsa"));
+        assert!(jvm21_t.iter().any(|a| a.starts_with("-XX:ArchiveClassesAtExit=")));
+        // Previous Stage 1 .aot for same profile should have been pruned
+        assert!(!fin1.exists());
+
+        // Simulate successful Stage 2 training run (>= 512 KB cache written)
+        fs::write(&fin21_p, vec![0u8; 600 * 1024]).unwrap();
+
+        // 4. Stage 2 warm launch -> emits -XX:SharedArchiveFile=...jsa
+        let mut jvm21_w = vec!["-XX:+UseZGC".to_string()];
+        let (in21_w, tmp21_w, fin21_w) = prepare_profile_aot_cache(
+            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_w,
+        );
+        assert_eq!(in21_w, Some(fin21_p.clone()));
+        assert!(tmp21_w.is_none() && fin21_w.is_none());
+        assert!(jvm21_w.iter().any(|a| a == &format!("-XX:SharedArchiveFile={}", fin21_p.to_string_lossy())));
+
+        // 5. Java 24 also uses safe AppCDS fallback (JDK 24 lacks JEP 514 -XX:AOTCacheOutput)
+        let mut jvm24 = vec!["-XX:+UseZGC".to_string()];
+        let (_, tmp24, fin24) = prepare_profile_aot_cache(
+            &cfg_empty, 24, &tmp, "p1", &prof_dir, &PathBuf::from("/opt/jdk24/bin/java"), "26.3", "fabric", &mut jvm24,
+        );
+        assert!(tmp24.unwrap().to_string_lossy().ends_with(".jsa.tmp"));
+        assert!(fin24.unwrap().to_string_lossy().ends_with(".jsa"));
+        assert!(jvm24.iter().any(|a| a.starts_with("-XX:ArchiveClassesAtExit=")));
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -8172,6 +8276,13 @@ mod tests {
         assert!(targets.contains(&tmp.join("cache").join("aot").join("profile-mc-26_3_abc123.aot")));
         assert!(targets.contains(&prof_dir.join("mods").join("sodium.jar")));
         assert!(!targets.contains(&prof_dir.join("mods").join("disabled.jar.disabled")));
+
+        // Verify .jsa AppCDS cache with non-legacy "{safe_pid}_" prefix is also discovered
+        let _ = fs::remove_file(tmp.join("cache").join("aot").join("profile-mc-26_3_abc123.aot"));
+        let jsa_path = tmp.join("cache").join("aot").join("mc-26_3_def456.jsa");
+        fs::write(&jsa_path, vec![2u8; 600 * 1024]).unwrap();
+        let targets_jsa = collect_page_cache_warmup_targets(&tmp, &prof_dir, "mc-26_3", "26.3", &java_bin);
+        assert!(targets_jsa.contains(&jsa_path));
 
         let _ = fs::remove_dir_all(&tmp);
     }

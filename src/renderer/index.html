@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.25">
+    <link rel="stylesheet" href="css/style.css?v=1.9.26">
 </head>
 
 <body>
@@ -1604,12 +1604,33 @@
                                     </label>
 
                                     <label class="perf-toggle-card" for="checkEnableAotCache">
-                                        <input type="checkbox" id="checkEnableAotCache">
+                                        <input type="checkbox" id="checkEnableAotCache" checked>
                                         <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Project Leyden AOT cache <span class="settings-inline-tag">Beta</span></span>
-                                            <span class="perf-toggle-desc">Zrychlí další starty Javy 25. Při prvním zavření hry JVM skládá archiv na pozadí, takže může chvíli trvat, než se znovu zobrazí tlačítko Hrát.</span>
+                                            <span class="perf-toggle-title">Automatická AOT / AppCDS cache</span>
+                                            <span class="perf-toggle-desc">Silent 2-Stage: první spuštění potichu připraví cache (Java 24/25 Leyden AOT, Java 21 AppCDS), další starty jsou výrazně rychlejší.</span>
                                         </div>
                                     </label>
+
+                                    <div class="perf-segmented-row" id="modernfixLazyBootGroup">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Lazy Boot (ModernFix dynamic_resources)</span>
+                                            <span class="perf-toggle-desc">Automaticky se zapíná na slabších / low-RAM PC (rychlejší start a nižší RAM, výjimečně může 1 snímek probliknout model itemu).</span>
+                                        </div>
+                                        <div class="backend-options perf-segmented-options" role="radiogroup" aria-label="Lazy Boot (ModernFix dynamic_resources)">
+                                            <label class="radio-label radio-label--backend">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootAuto" value="auto" checked>
+                                                <span>Automaticky</span>
+                                            </label>
+                                            <label class="radio-label radio-label--backend">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOn" value="on">
+                                                <span>Zapnuto</span>
+                                            </label>
+                                            <label class="radio-label radio-label--backend">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOff" value="off">
+                                                <span>Vypnuto</span>
+                                            </label>
+                                        </div>
+                                    </div>
 
                                     <label class="perf-toggle-card" for="checkEnableIris">
                                         <input type="checkbox" id="checkEnableIris">
@@ -3474,12 +3495,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.9"></script>
-    <script src="js/app.js?v=1.9.15"></script>
+    <script src="js/app.js?v=1.9.16"></script>
     <script src="js/servers-warden.js?v=1.0.6"></script>
     <script src="js/profiles-launch.js?v=1.0.6"></script>
     <script src="js/mods-catalog.js?v=1.0.9"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.14"></script>
+    <script src="js/settings-modals.js?v=1.0.15"></script>
     <script src="js/plasma-updater.js?v=1.0.6"></script>
 </body>
 

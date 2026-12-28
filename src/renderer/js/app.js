@@ -1620,8 +1620,9 @@
             const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
             if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
 
-            const checkEnableAotCache = document.getElementById('checkEnableAotCache');
-            if (checkEnableAotCache) checkEnableAotCache.checked = currentConfig.enableAotCache === true;
+            if (typeof syncPerformanceBootTogglesFromConfig === 'function') {
+                syncPerformanceBootTogglesFromConfig(currentConfig);
+            }
 
             const checkEnableIris = document.getElementById('checkEnableIris');
             if (checkEnableIris) checkEnableIris.checked = currentConfig.mods?.iris === true;

@@ -2,6 +2,26 @@
  * MYCHAL SMP Launcher - Settings, Java/Cache Cleaner & Profile Modals (Create / Import / Upgrade / Settings)
  */
 
+    function normalizeTriStateSetting(value, defaultMode = 'auto') {
+        if (value === true) return 'on';
+        if (value === false) return 'off';
+        if (typeof value === 'string') {
+            const norm = value.trim().toLowerCase();
+            if (norm === 'auto' || norm === 'on' || norm === 'off') return norm;
+        }
+        return defaultMode;
+    }
+
+    function syncPerformanceBootTogglesFromConfig(cfg = currentConfig) {
+        const lazyMode = normalizeTriStateSetting(cfg?.modernfixLazyBoot, 'auto');
+        const lazyRadio = document.querySelector(`input[name="modernfixLazyBoot"][value="${lazyMode}"]`);
+        if (lazyRadio) lazyRadio.checked = true;
+
+        const aotMode = normalizeTriStateSetting(cfg?.enableAotCache, 'auto');
+        const checkEnableAotCache = document.getElementById('checkEnableAotCache');
+        if (checkEnableAotCache) checkEnableAotCache.checked = aotMode !== 'off';
+    }
+
     function syncSmpJreRuntimeHint() {
         const chk = document.getElementById('checkUseSmpJre');
         const note = document.getElementById('smpJreActiveNote');
@@ -126,6 +146,14 @@
         const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
         const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
         const checkEnableAotCache = document.getElementById('checkEnableAotCache');
+        const modernfixLazyBoot = normalizeTriStateSetting(
+            document.querySelector('input[name="modernfixLazyBoot"]:checked')?.value,
+            'auto'
+        );
+        const prevAotMode = normalizeTriStateSetting(currentConfig?.enableAotCache, 'auto');
+        const enableAotCache = checkEnableAotCache
+            ? (checkEnableAotCache.checked ? (prevAotMode === 'on' ? 'on' : 'auto') : 'off')
+            : prevAotMode;
         const checkEnableIris = document.getElementById('checkEnableIris');
         const checkUseSmpJre = document.getElementById('checkUseSmpJre');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
@@ -154,7 +182,8 @@
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             loadingTheme: loadingThemeSelected,
             deepOptimizations: checkDeepOptimizations ? checkDeepOptimizations.checked : false,
-            enableAotCache: checkEnableAotCache ? checkEnableAotCache.checked : false,
+            enableAotCache,
+            modernfixLazyBoot,
             useSmpJre: checkUseSmpJre ? checkUseSmpJre.checked : false,
             mods: {
                 ...(currentConfig?.mods || {}),
@@ -438,6 +467,10 @@
     if (checkEnableAotCacheEl) {
         checkEnableAotCacheEl.addEventListener('change', () => autoSaveSettings(true));
     }
+
+    document.querySelectorAll('input[name="modernfixLazyBoot"]').forEach(radio => {
+        radio.addEventListener('change', () => autoSaveSettings(true));
+    });
 
     const checkEnableIrisEl = document.getElementById('checkEnableIris');
     if (checkEnableIrisEl) {

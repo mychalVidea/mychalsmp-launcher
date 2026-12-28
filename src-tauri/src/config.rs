@@ -98,7 +98,8 @@ pub fn default_config() -> Value {
         "enableSnapshots": false,
         "loadingTheme": "obsidian",
         "deepOptimizations": false,
-        "enableAotCache": false,
+        "enableAotCache": "auto",
+        "modernfixLazyBoot": "auto",
         "useSmpJre": false,
         "deletedDefaultProfiles": [],
         "gameDirectory": game_dir,
@@ -631,6 +632,8 @@ mod tests {
         let cfg = default_config();
         assert_eq!(cfg.pointer("/mods/iris").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(cfg.pointer("/mods/voicechat").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(cfg.get("enableAotCache").and_then(|v| v.as_str()), Some("auto"));
+        assert_eq!(cfg.get("modernfixLazyBoot").and_then(|v| v.as_str()), Some("auto"));
         assert_eq!(cfg.get("jvmArgs").and_then(|v| v.as_str()), Some(""));
 
         let legacy = json!({

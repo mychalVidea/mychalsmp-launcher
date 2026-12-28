@@ -124,7 +124,32 @@ if [ -f "$CARGO_TOML" ]; then
     echo "✔ Verze v src-tauri/Cargo.toml nastavena na $SEMVER_VERSION (plná verze SMPClient: $NEW_VERSION)"
 fi
 
-# 5. Git commit, tag a push
+# 5. Aktualizace verze v README.md (badge i textové zmínky)
+README_MD="$DIR/README.md"
+if [ -f "$README_MD" ]; then
+    node -e "
+    const fs = require('fs');
+    let readme = fs.readFileSync('$README_MD', 'utf8');
+    const ver = '$NEW_VERSION';
+    const badgeVer = ver.replace(/-/g, '--').replace(/_/g, '__');
+    readme = readme.replace(
+        /Verze_launcheru-[^-?&\"\s]+(-[0-9a-fA-F]{6})?/g,
+        'Verze_launcheru-' + badgeVer + '-18181c'
+    );
+    readme = readme.replace(
+        /alt=\"Verze [^\"]+\"/g,
+        'alt=\"Verze ' + ver + '\"'
+    );
+    readme = readme.replace(
+        /<!-- SMPCLIENT_VERSION_START -->.*?<!-- SMPCLIENT_VERSION_END -->/g,
+        '<!-- SMPCLIENT_VERSION_START -->' + ver + '<!-- SMPCLIENT_VERSION_END -->'
+    );
+    fs.writeFileSync('$README_MD', readme);
+    "
+    echo "✔ Verze v README.md nastavena na $NEW_VERSION"
+fi
+
+# 6. Git commit, tag a push
 echo ""
 echo "🚀 Vytvářím Git commit, tag a odesílám na GitHub..."
 git add -A

@@ -9252,6 +9252,34 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     margin-top: 2px;
 }
 
+.perf-segmented-row {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 14px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+}
+
+.perf-segmented-row:first-child {
+    border-top: none;
+    padding-top: 4px;
+}
+
+.perf-segmented-row:last-child {
+    padding-bottom: 2px;
+}
+
+.perf-segmented-options {
+    width: 100%;
+    max-width: 380px;
+}
+
+.perf-segmented-options .radio-label--backend {
+    min-height: 36px;
+    font-size: 12px;
+}
+
 .perf-subsection {
     margin-top: 16px;
     padding-top: 14px;

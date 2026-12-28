@@ -3114,8 +3114,172 @@ pub async fn ensure_missing_optimization_mods_for_launch<R: tauri::Runtime>(
     }
     if installed > 0 {
         let _ = resolve_profile_mod_collisions(Some(profile_id));
+        if profile_has_modernfix_mod(game_instance_dir) {
+            let (total_ram_mb, recommended_ram_gb, cpu_cores, low_vram_gpu) =
+                detect_lazy_boot_hardware_profile();
+            ensure_modernfix_dynamic_resources_config(
+                &cfg,
+                game_instance_dir,
+                total_ram_mb,
+                recommended_ram_gb,
+                cpu_cores,
+                low_vram_gpu,
+            );
+        }
     }
     installed
+}
+
+const MODERNFIX_DYNAMIC_RESOURCES_KEY: &str = "mixin.perf.dynamic_resources";
+
+fn is_explicit_modernfix_lazy_boot(cfg: &Value) -> bool {
+    match cfg.get("modernfixLazyBoot") {
+        Some(Value::Bool(_)) => true,
+        Some(Value::String(s)) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "on" | "off" | "true" | "false"
+        ),
+        _ => false,
+    }
+}
+
+pub fn should_enable_modernfix_lazy_boot(
+    cfg: &Value,
+    total_ram_mb: u64,
+    recommended_ram_gb: u32,
+    cpu_cores: usize,
+    low_vram_gpu: bool,
+) -> bool {
+    match cfg.get("modernfixLazyBoot") {
+        Some(Value::Bool(b)) => return *b,
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" => return true,
+            "off" | "false" => return false,
+            _ => {}
+        },
+        _ => {}
+    }
+    recommended_ram_gb < 5 || total_ram_mb <= 10_240 || cpu_cores <= 6 || low_vram_gpu
+}
+
+pub fn profile_has_modernfix_mod(prof_dir: &Path) -> bool {
+    let mods_dir = prof_dir.join("mods");
+    let Ok(entries) = fs::read_dir(&mods_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if !path.is_file() {
+            return false;
+        }
+        let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        lower.ends_with(".jar") && lower.contains("modernfix")
+    })
+}
+
+fn update_modernfix_dynamic_resources_properties(raw: &str, enabled: bool) -> (String, bool) {
+    let desired = format!(
+        "{}={}",
+        MODERNFIX_DYNAMIC_RESOURCES_KEY,
+        if enabled { "true" } else { "false" }
+    );
+    let line_ending = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut found = false;
+    let mut changed = false;
+    let mut lines: Vec<String> = Vec::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        let is_comment = trimmed.starts_with('#') || trimmed.starts_with('!');
+        let is_target = !is_comment
+            && trimmed
+                .split_once(['=', ':'])
+                .map(|(k, _)| k.trim() == MODERNFIX_DYNAMIC_RESOURCES_KEY)
+                .unwrap_or(false);
+
+        if is_target {
+            if !found {
+                found = true;
+                if line.trim() != desired {
+                    lines.push(desired.clone());
+                    changed = true;
+                } else {
+                    lines.push(line.to_string());
+                }
+            } else {
+                changed = true;
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+
+    if !found {
+        lines.push(desired);
+        changed = true;
+    }
+
+    let mut out = lines.join(line_ending);
+    if !out.is_empty() {
+        out.push_str(line_ending);
+    }
+    (out, changed)
+}
+
+fn detect_lazy_boot_hardware_profile() -> (u64, u32, usize, bool) {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total_bytes = sys.total_memory();
+    let total_ram_mb = total_bytes / (1024 * 1024);
+    let total_ram_gb = (total_bytes / (1024 * 1024 * 1024)).max(1) as u32;
+    let recommended_ram_gb = crate::launcher::recommended_ram_gb_for_total_gb(total_ram_gb);
+    let caps = crate::services::detect_system_capabilities();
+    let vram_mb = crate::launcher::detect_gpu_vram_mb(crate::launcher::TargetOs::current());
+    let low_vram_gpu = crate::launcher::is_low_vram_gpu(&caps.gpu_name, vram_mb);
+    (total_ram_mb, recommended_ram_gb, caps.cpu_cores, low_vram_gpu)
+}
+
+pub fn ensure_modernfix_dynamic_resources_config(
+    cfg: &Value,
+    prof_dir: &Path,
+    total_ram_mb: u64,
+    recommended_ram_gb: u32,
+    cpu_cores: usize,
+    low_vram_gpu: bool,
+) -> bool {
+    let cfg_path = prof_dir.join("config").join("modernfix-mixins.properties");
+    let has_modernfix = profile_has_modernfix_mod(prof_dir);
+    let file_exists = cfg_path.is_file();
+    if !has_modernfix && !(is_explicit_modernfix_lazy_boot(cfg) && file_exists) {
+        return false;
+    }
+
+    let enabled = should_enable_modernfix_lazy_boot(
+        cfg,
+        total_ram_mb,
+        recommended_ram_gb,
+        cpu_cores,
+        low_vram_gpu,
+    );
+
+    if file_exists {
+        let Ok(raw) = fs::read_to_string(&cfg_path) else {
+            return false;
+        };
+        let (next, changed) = update_modernfix_dynamic_resources_properties(&raw, enabled);
+        if !changed {
+            return false;
+        }
+        return fs::write(&cfg_path, next).is_ok();
+    }
+
+    if let Some(parent) = cfg_path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let (next, _) = update_modernfix_dynamic_resources_properties("", enabled);
+    fs::write(&cfg_path, next).is_ok()
 }
 
 pub fn apply_default_video_options(raw: &str) -> (String, bool) {
@@ -3194,6 +3358,29 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
 
     // Ensure OneConfig does not hijack Right Shift (reserved for SMPClient's in-game HUD/menu)
     ensure_oneconfig_yields_right_shift(game_dir);
+
+    // Auto-configure ModernFix dynamic_resources ("Lazy Boot") when installed
+    // or when explicitly forced on an existing modernfix-mixins.properties file.
+    let has_modernfix = profile_has_modernfix_mod(game_dir);
+    let has_modernfix_cfg = game_dir
+        .join("config")
+        .join("modernfix-mixins.properties")
+        .is_file();
+    if has_modernfix || has_modernfix_cfg {
+        let cfg = load_config();
+        if has_modernfix || is_explicit_modernfix_lazy_boot(&cfg) {
+            let (total_ram_mb, recommended_ram_gb, cpu_cores, low_vram_gpu) =
+                detect_lazy_boot_hardware_profile();
+            ensure_modernfix_dynamic_resources_config(
+                &cfg,
+                game_dir,
+                total_ram_mb,
+                recommended_ram_gb,
+                cpu_cores,
+                low_vram_gpu,
+            );
+        }
+    }
 }
 
 /// Applies mod enable/disable toggles queued from the in-game `Módy` tab when the JVM held file locks (Windows).
@@ -5544,6 +5731,113 @@ mod tests {
         );
         assert_eq!(after["status"].as_str(), Some("healthy"), "expected healthy after repair, got: {}", after);
         assert_eq!(after["issues"].as_array().unwrap().len(), 0);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_should_enable_modernfix_lazy_boot_modes_and_hardware_detection() {
+        let auto_cfg = json!({ "modernfixLazyBoot": "auto" });
+        let missing_cfg = json!({});
+        let unknown_cfg = json!({ "modernfixLazyBoot": "unexpected" });
+        let on_cfg = json!({ "modernfixLazyBoot": "on" });
+        let off_cfg = json!({ "modernfixLazyBoot": "off" });
+        let true_cfg = json!({ "modernfixLazyBoot": true });
+        let false_cfg = json!({ "modernfixLazyBoot": false });
+
+        // Strong PC: 32 GB RAM, recommended 8 GB, 16 cores, non-low VRAM
+        assert!(!should_enable_modernfix_lazy_boot(&auto_cfg, 32_768, 8, 16, false));
+        assert!(!should_enable_modernfix_lazy_boot(&missing_cfg, 32_768, 8, 16, false));
+        assert!(!should_enable_modernfix_lazy_boot(&unknown_cfg, 32_768, 8, 16, false));
+
+        // Weak PC triggers (each threshold individually)
+        assert!(should_enable_modernfix_lazy_boot(&auto_cfg, 32_768, 4, 16, false));
+        assert!(should_enable_modernfix_lazy_boot(&auto_cfg, 10_240, 6, 16, false));
+        assert!(should_enable_modernfix_lazy_boot(&auto_cfg, 8_192, 4, 12, false));
+        assert!(should_enable_modernfix_lazy_boot(&auto_cfg, 32_768, 8, 6, false));
+        assert!(should_enable_modernfix_lazy_boot(&auto_cfg, 32_768, 8, 16, true));
+        assert!(should_enable_modernfix_lazy_boot(&missing_cfg, 8_192, 4, 4, false));
+
+        // Explicit string and legacy boolean overrides
+        assert!(should_enable_modernfix_lazy_boot(&on_cfg, 32_768, 8, 16, false));
+        assert!(should_enable_modernfix_lazy_boot(&true_cfg, 32_768, 8, 16, false));
+        assert!(!should_enable_modernfix_lazy_boot(&off_cfg, 8_192, 4, 4, true));
+        assert!(!should_enable_modernfix_lazy_boot(&false_cfg, 8_192, 4, 4, true));
+    }
+
+    #[test]
+    fn test_ensure_modernfix_dynamic_resources_config_preserves_skips_and_is_idempotent() {
+        let tmp = std::env::temp_dir().join(format!(
+            "smpclient_modernfix_lazy_boot_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mods_dir = tmp.join("mods");
+        let cfg_dir = tmp.join("config");
+        let cfg_path = cfg_dir.join("modernfix-mixins.properties");
+        fs::create_dir_all(&mods_dir).unwrap();
+
+        let auto_cfg = json!({ "modernfixLazyBoot": "auto" });
+        let on_cfg = json!({ "modernfixLazyBoot": "on" });
+        let off_cfg = json!({ "modernfixLazyBoot": "off" });
+
+        // 1. No ModernFix JAR & no properties file -> skip (even when explicitly "on")
+        assert!(!profile_has_modernfix_mod(&tmp));
+        assert!(!ensure_modernfix_dynamic_resources_config(&on_cfg, &tmp, 8_192, 4, 4, true));
+        assert!(!cfg_path.exists(), "must not create orphan modernfix-mixins.properties");
+
+        // 2. Disabled JAR (.jar.disabled) does not count as installed
+        fs::write(mods_dir.join("modernfix-mvus-5.20.jar.disabled"), b"").unwrap();
+        assert!(!profile_has_modernfix_mod(&tmp));
+        assert!(!ensure_modernfix_dynamic_resources_config(&auto_cfg, &tmp, 8_192, 4, 4, true));
+        assert!(!cfg_path.exists());
+
+        // 3. No JAR, existing file -> auto skips, explicit "off" updates while preserving comments/keys
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let initial = "# User header comment\nmixin.perf.compact_bit_storage=false\n#mixin.perf.dynamic_resources=false\n";
+        fs::write(&cfg_path, initial).unwrap();
+        assert!(!ensure_modernfix_dynamic_resources_config(&auto_cfg, &tmp, 8_192, 4, 4, true));
+        assert_eq!(fs::read_to_string(&cfg_path).unwrap(), initial);
+
+        assert!(ensure_modernfix_dynamic_resources_config(&off_cfg, &tmp, 8_192, 4, 4, true));
+        let after_off = fs::read_to_string(&cfg_path).unwrap();
+        assert!(after_off.contains("# User header comment"));
+        assert!(after_off.contains("mixin.perf.compact_bit_storage=false"));
+        assert!(after_off.contains("#mixin.perf.dynamic_resources=false"));
+        assert!(after_off.lines().any(|l| l == "mixin.perf.dynamic_resources=false"));
+        assert!(!ensure_modernfix_dynamic_resources_config(&off_cfg, &tmp, 8_192, 4, 4, true));
+
+        // 4. Enabled ModernFix JAR -> updates existing line to true, idempotent on repeat
+        fs::write(mods_dir.join("modernfix-mvus-5.20.jar"), b"").unwrap();
+        assert!(profile_has_modernfix_mod(&tmp));
+        assert!(ensure_modernfix_dynamic_resources_config(&auto_cfg, &tmp, 8_192, 4, 4, false));
+        let after_on = fs::read_to_string(&cfg_path).unwrap();
+        assert!(after_on.contains("# User header comment"));
+        assert!(after_on.contains("mixin.perf.compact_bit_storage=false"));
+        assert!(after_on.contains("#mixin.perf.dynamic_resources=false"));
+        assert!(after_on.lines().any(|l| l == "mixin.perf.dynamic_resources=true"));
+        assert_eq!(
+            after_on
+                .lines()
+                .filter(|l| l.starts_with("mixin.perf.dynamic_resources="))
+                .count(),
+            1
+        );
+        // Second call is idempotent (no rewrite)
+        assert!(!ensure_modernfix_dynamic_resources_config(&auto_cfg, &tmp, 8_192, 4, 4, false));
+
+        // 5. Fresh profile with enabled ModernFix JAR & no properties file -> creates file
+        let fresh = tmp.join("fresh");
+        fs::create_dir_all(fresh.join("mods")).unwrap();
+        fs::write(fresh.join("mods").join("ModernFix-5.21.jar"), b"").unwrap();
+        assert!(ensure_modernfix_dynamic_resources_config(&auto_cfg, &fresh, 32_768, 8, 16, false));
+        assert_eq!(
+            fs::read_to_string(fresh.join("config").join("modernfix-mixins.properties")).unwrap(),
+            "mixin.perf.dynamic_resources=false\n"
+        );
+        assert!(!ensure_modernfix_dynamic_resources_config(&auto_cfg, &fresh, 32_768, 8, 16, false));
 
         let _ = fs::remove_dir_all(&tmp);
     }
