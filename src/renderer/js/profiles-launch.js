@@ -2652,3 +2652,199 @@
             }
         });
     }
+
+    // ──────────────────────────────────────────────────────────────
+    // Launch Timeline (real phase durations per launch)
+    // ──────────────────────────────────────────────────────────────
+    function formatDurationShort(ms) {
+        const val = Math.max(0, Number(ms) || 0);
+        if (val < 1000) return `${Math.round(val)} ms`;
+        return `${(val / 1000).toFixed(1).replace('.', ',')} s`;
+    }
+
+    function escapeTimelineText(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function renderLaunchTimeline(snapshot) {
+        const bar = document.getElementById('launchTimelineBar');
+        const track = document.getElementById('launchTimelineTrack');
+        const legend = document.getElementById('launchTimelineLegend');
+        const totalEl = document.getElementById('launchTimelineTotal');
+        if (!bar || !track || !legend || !totalEl) return;
+
+        const phases = snapshot && Array.isArray(snapshot.phases) ? snapshot.phases : [];
+        if (phases.length === 0) {
+            bar.style.display = 'none';
+            return;
+        }
+        const totalMs = Math.max(1, Number(snapshot.totalMs) || phases.reduce((a, p) => a + (Number(p.durationMs) || 0), 0));
+        const slowestId = snapshot.slowestId || null;
+
+        bar.style.display = '';
+        totalEl.textContent = snapshot.completed
+            ? `Celkem ${formatDurationShort(totalMs)}`
+            : `Zatím ${formatDurationShort(totalMs)}...`;
+
+        track.innerHTML = phases.map((p) => {
+            const pct = Math.max(2, ((Number(p.durationMs) || 0) / totalMs) * 100);
+            const cls = p.id === slowestId ? 'launch-timeline-seg launch-timeline-seg--slowest' : 'launch-timeline-seg';
+            return `<div class="${cls}" style="width: ${pct.toFixed(2)}%;" title="${escapeTimelineText(p.label)}: ${formatDurationShort(p.durationMs)}"></div>`;
+        }).join('');
+
+        legend.innerHTML = phases.map((p) => {
+            const cls = p.id === slowestId ? 'launch-timeline-item launch-timeline-item--slowest' : 'launch-timeline-item';
+            return `<span class="${cls}"><span class="launch-timeline-swatch" aria-hidden="true"></span><span>${escapeTimelineText(p.label)}</span><strong>${formatDurationShort(p.durationMs)}</strong></span>`;
+        }).join('');
+    }
+
+    if (window.api && typeof window.api.onLaunchTimeline === 'function') {
+        window.api.onLaunchTimeline((snapshot) => renderLaunchTimeline(snapshot));
+    }
+    if (window.api && typeof window.api.getLastLaunchTimeline === 'function') {
+        window.api.getLastLaunchTimeline()
+            .then((snap) => renderLaunchTimeline(snap))
+            .catch(() => {});
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // Automatic Mod Bisect (binary search for culprit mod)
+    // ──────────────────────────────────────────────────────────────
+    const btnStartModBisect = document.getElementById('btnStartModBisect');
+    const modBisectBanner = document.getElementById('modBisectBanner');
+    const modBisectTitle = document.getElementById('modBisectTitle');
+    const modBisectMeta = document.getElementById('modBisectMeta');
+    const modBisectActions = document.getElementById('modBisectActions');
+    const btnBisectCrashed = document.getElementById('btnBisectCrashed');
+    const btnBisectWorked = document.getElementById('btnBisectWorked');
+    const btnBisectCancel = document.getElementById('btnBisectCancel');
+
+    function renderModBisectBanner(res) {
+        if (!modBisectBanner || !modBisectTitle || !modBisectMeta || !modBisectActions) return;
+        modBisectBanner.classList.remove('mod-bisect-bar--found');
+
+        if (!res || (!res.active && res.status !== 'found')) {
+            modBisectBanner.style.display = 'none';
+            if (btnStartModBisect) {
+                btnStartModBisect.querySelector('span').textContent = 'Najít rozbitý mod';
+            }
+            return;
+        }
+
+        modBisectBanner.style.display = '';
+        if (res.status === 'found' && res.culprit) {
+            modBisectBanner.classList.add('mod-bisect-bar--found');
+            modBisectTitle.textContent = `Nalezen viník: ${res.culprit}`;
+            modBisectMeta.textContent = `Vypnut · ${res.restoredCount || 0} ostatních modů obnoveno`;
+            modBisectActions.style.display = 'none';
+            if (btnStartModBisect) {
+                btnStartModBisect.querySelector('span').textContent = 'Najít rozbitý mod';
+            }
+            return;
+        }
+
+        modBisectTitle.textContent = `Bisect krok ${res.step} / ~${res.totalEstimatedSteps}`;
+        modBisectMeta.textContent = `Testuji ${res.testingCount} z ${res.totalCandidates} modů (${res.disabledCount} dočasně vypnuto)`;
+        modBisectActions.style.display = '';
+        if (btnStartModBisect) {
+            btnStartModBisect.querySelector('span').textContent = 'Pokračovat v bisectu';
+        }
+    }
+
+    async function refreshModBisectStatus() {
+        if (!window.api || typeof window.api.modBisectStatus !== 'function') return null;
+        try {
+            const pid = typeof resolveLaunchProfileId === 'function' ? resolveLaunchProfileId() : (currentConfig?.activeProfileId || null);
+            const res = await window.api.modBisectStatus(pid);
+            renderModBisectBanner(res);
+            return res;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function relaunchAfterBisectStep() {
+        setTimeout(() => {
+            if (sidebarPlayBtn && !sidebarPlayBtn.disabled) {
+                sidebarPlayBtn.click();
+            } else if (typeof startLaunch === 'function') {
+                startLaunch(resolveLaunchProfileId(), null);
+            }
+        }, 250);
+    }
+
+    async function handleBisectReport(crashed) {
+        if (!window.api || typeof window.api.modBisectReport !== 'function') return;
+        const pid = typeof resolveLaunchProfileId === 'function' ? resolveLaunchProfileId() : (currentConfig?.activeProfileId || null);
+        try {
+            const res = await window.api.modBisectReport(pid, crashed);
+            renderModBisectBanner(res);
+            if (typeof loadInstalledMods === 'function') loadInstalledMods();
+            if (res.status === 'found') {
+                showToast(`Nalezen rozbitý mod: ${res.culprit} (automaticky vypnut).`, 'success');
+            } else if (res.status === 'clean') {
+                showToast('Všechny původní mody byly obnoveny.', 'info');
+            } else if (res.active) {
+                showToast(`Bisect krok ${res.step}: spouštím test s ${res.testingCount} mody...`, 'info');
+                relaunchAfterBisectStep();
+            } else if (res.error) {
+                showToast(res.error, 'error');
+            }
+        } catch (e) {
+            showToast('Chyba bisectu: ' + e.message, 'error');
+        }
+    }
+
+    if (btnStartModBisect) {
+        btnStartModBisect.addEventListener('click', async () => {
+            if (!window.api || typeof window.api.modBisectStart !== 'function') return;
+            const pid = typeof resolveLaunchProfileId === 'function' ? resolveLaunchProfileId() : (currentConfig?.activeProfileId || null);
+            const existing = await refreshModBisectStatus();
+            closeCrashModal();
+            if (existing && existing.active) {
+                await handleBisectReport(true);
+                return;
+            }
+            try {
+                const res = await window.api.modBisectStart(pid);
+                renderModBisectBanner(res);
+                if (!res || !res.success) {
+                    showToast((res && res.error) || 'Bisect nelze spustit.', 'error');
+                    return;
+                }
+                if (typeof loadInstalledMods === 'function') loadInstalledMods();
+                if (typeof switchTab === 'function') switchTab('mods');
+                showToast(`Bisect spuštěn: testuji ${res.testingCount} z ${res.totalCandidates} modů.`, 'info');
+                relaunchAfterBisectStep();
+            } catch (e) {
+                showToast('Chyba při spouštění bisectu: ' + e.message, 'error');
+            }
+        });
+    }
+
+    if (btnBisectCrashed) {
+        btnBisectCrashed.addEventListener('click', () => handleBisectReport(true));
+    }
+    if (btnBisectWorked) {
+        btnBisectWorked.addEventListener('click', () => handleBisectReport(false));
+    }
+    if (btnBisectCancel) {
+        btnBisectCancel.addEventListener('click', async () => {
+            if (!window.api || typeof window.api.modBisectCancel !== 'function') return;
+            const pid = typeof resolveLaunchProfileId === 'function' ? resolveLaunchProfileId() : (currentConfig?.activeProfileId || null);
+            try {
+                const res = await window.api.modBisectCancel(pid);
+                renderModBisectBanner(res);
+                if (typeof loadInstalledMods === 'function') loadInstalledMods();
+                showToast(`Bisect zrušen — obnoveno ${res.restoredCount || 0} modů.`, 'info');
+            } catch (e) {
+                showToast('Chyba při obnově modů: ' + e.message, 'error');
+            }
+        });
+    }
+
+    refreshModBisectStatus();

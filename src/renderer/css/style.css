@@ -14898,3 +14898,165 @@ summary:focus-visible,
         scroll-behavior: auto !important;
     }
 }
+
+/* ── Launch Timeline (Matte Obsidian hairline breakdown) ── */
+.launch-timeline-bar {
+    padding: 10px 14px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    background: #0f0f13;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.launch-timeline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.launch-timeline-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+
+.launch-timeline-total {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+}
+
+.launch-timeline-track {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    width: 100%;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 3px;
+}
+
+.launch-timeline-seg {
+    height: 100%;
+    background: rgba(255, 255, 255, 0.22);
+    transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.launch-timeline-seg--slowest {
+    background: #0a67e5;
+}
+
+.launch-timeline-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    font-size: 11px;
+    color: #94a3b8;
+    font-variant-numeric: tabular-nums;
+}
+
+.launch-timeline-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.launch-timeline-item--slowest {
+    color: #f8fafc;
+    font-weight: 500;
+}
+
+.launch-timeline-swatch {
+    width: 6px;
+    height: 6px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.25);
+    flex-shrink: 0;
+}
+
+.launch-timeline-item--slowest .launch-timeline-swatch {
+    background: #0a67e5;
+}
+
+.launch-timeline-item strong {
+    font-weight: 600;
+    color: inherit;
+}
+
+/* ── Automatic Mod Bisect Bar (Matte Obsidian) ── */
+.mod-bisect-bar {
+    margin: 0 0 10px;
+    padding: 9px 12px;
+    background: #121215;
+    border: 1px solid rgba(10, 103, 229, 0.35);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+}
+
+.mod-bisect-bar--found {
+    border-color: rgba(33, 222, 0, 0.38);
+}
+
+.mod-bisect-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.mod-bisect-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 220px;
+}
+
+.mod-bisect-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #0a67e5;
+    flex-shrink: 0;
+}
+
+.mod-bisect-bar--found .mod-bisect-dot {
+    background: #21de00;
+}
+
+.mod-bisect-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f8fafc;
+}
+
+.mod-bisect-meta {
+    font-size: 11.5px;
+    color: #94a3b8;
+    font-variant-numeric: tabular-nums;
+}
+
+.mod-bisect-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.mod-bisect-btn--crash {
+    color: #f51515;
+    border-color: rgba(245, 21, 21, 0.35);
+}
+
+.mod-bisect-btn--ok {
+    color: #21de00;
+    border-color: rgba(33, 222, 0, 0.35);
+}

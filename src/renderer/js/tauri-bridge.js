@@ -186,6 +186,11 @@
     onOptimizationProgress: (callback) => on('optimization-progress', callback),
     diagnoseProfileHealth: (profileId) => invoke('diagnose_profile_health', { profileId: profileId ?? null }),
     repairProfileHealth: (profileId) => invoke('repair_profile_health', { profileId: profileId ?? null }),
+    modBisectStatus: (profileId) => invoke('mod_bisect_status', { profileId: profileId ?? null }),
+    modBisectStart: (profileId) => invoke('mod_bisect_start', { profileId: profileId ?? null }),
+    modBisectReport: (profileId, crashed) => invoke('mod_bisect_report', { profileId: profileId ?? null, crashed: !!crashed }),
+    modBisectCancel: (profileId) => invoke('mod_bisect_cancel', { profileId: profileId ?? null }),
+    getLastLaunchTimeline: () => invoke('get_last_launch_timeline'),
 
     // Keybinds Management
     getKeybinds: (profileId) => invoke('get_keybinds', { profileId: profileId ?? null }),
@@ -215,6 +220,7 @@
     onServersUpdated: (callback) => on('servers-updated', callback),
     onGameStarted: (callback) => on('game-started', callback),
     onGameWindowReady: (callback) => on('game-window-ready', callback),
+    onLaunchTimeline: (callback) => on('launch-timeline', callback),
     onGameStopping: (callback) => on('game-stopping', callback),
     onGameStopped: (callback) => on('game-stopped', callback),
     onOpenModrinthFromGame: (callback) => on('open-modrinth-from-game', callback),

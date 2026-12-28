@@ -5140,6 +5140,332 @@ pub async fn repair_profile_health(profile_id: Option<&str>) -> Value {
     })
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Automatic Mod Bisect (binary search for culprit mod after crash)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const BISECT_STATE_FILENAME: &str = ".smp-bisect.json";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModBisectState {
+    profile_id: String,
+    candidates: Vec<String>,
+    original_enabled: Vec<String>,
+    low: usize,
+    high: usize,
+    active_mid: usize,
+    step: usize,
+    total_estimated_steps: usize,
+    started_at: u64,
+}
+
+fn is_bisect_protected_mod(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    lower.starts_with("smpclient")
+        || lower.starts_with("selfnametag")
+        || lower.starts_with("fabric-api")
+        || lower.starts_with("fabric-loader")
+        || lower.starts_with("fabric-language-kotlin")
+}
+
+fn bisect_state_path(prof_dir: &Path) -> std::path::PathBuf {
+    prof_dir.join(BISECT_STATE_FILENAME)
+}
+
+fn load_bisect_state(prof_dir: &Path) -> Option<ModBisectState> {
+    let path = bisect_state_path(prof_dir);
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_bisect_state(prof_dir: &Path, state: &ModBisectState) -> Result<(), String> {
+    let path = bisect_state_path(prof_dir);
+    let body = serde_json::to_string_pretty(state)
+        .map_err(|e| format!("Chyba serializace bisect stavu: {}", e))?;
+    fs::write(path, body).map_err(|e| format!("Nelze uložit bisect stav: {}", e))
+}
+
+fn remove_bisect_state(prof_dir: &Path) {
+    let _ = fs::remove_file(bisect_state_path(prof_dir));
+}
+
+fn set_mod_enabled_exact(mods_dir: &Path, base_jar_name: &str, want_enabled: bool) -> Result<(), String> {
+    let enabled_path = mods_dir.join(base_jar_name);
+    let disabled_path = mods_dir.join(format!("{}.disabled", base_jar_name));
+    if want_enabled {
+        if enabled_path.exists() {
+            return Ok(());
+        }
+        if disabled_path.exists() {
+            resilient_rename(&disabled_path, &enabled_path)?;
+        }
+    } else {
+        if !enabled_path.exists() {
+            return Ok(());
+        }
+        if disabled_path.exists() {
+            let _ = fs::remove_file(&disabled_path);
+        }
+        resilient_rename(&enabled_path, &disabled_path)?;
+    }
+    Ok(())
+}
+
+fn apply_bisect_window(mods_dir: &Path, state: &ModBisectState) -> Result<(usize, usize), String> {
+    let mut testing_count = 0usize;
+    let mut disabled_count = 0usize;
+    for (idx, fname) in state.candidates.iter().enumerate() {
+        let want_enabled = idx >= state.low && idx < state.active_mid;
+        set_mod_enabled_exact(mods_dir, fname, want_enabled)?;
+        if want_enabled {
+            testing_count += 1;
+        } else {
+            disabled_count += 1;
+        }
+    }
+    Ok((testing_count, disabled_count))
+}
+
+fn estimate_bisect_steps(count: usize) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    let mut steps = 0usize;
+    let mut n = count;
+    while n > 1 {
+        n = (n + 1) / 2;
+        steps += 1;
+    }
+    steps
+}
+
+fn bisect_state_json(state: &ModBisectState, testing_count: usize, disabled_count: usize) -> Value {
+    json!({
+        "success": true,
+        "active": true,
+        "status": "running",
+        "profileId": state.profile_id,
+        "step": state.step,
+        "totalEstimatedSteps": state.total_estimated_steps,
+        "low": state.low,
+        "high": state.high,
+        "activeMid": state.active_mid,
+        "totalCandidates": state.candidates.len(),
+        "testingCount": testing_count,
+        "disabledCount": disabled_count,
+        "remainingCandidates": state.high.saturating_sub(state.low),
+        "startedAt": state.started_at
+    })
+}
+
+pub fn mod_bisect_status_in_dir(prof_dir: &Path) -> Value {
+    match load_bisect_state(prof_dir) {
+        Some(state) => {
+            let testing_count = state.active_mid.saturating_sub(state.low);
+            let disabled_count = state.candidates.len().saturating_sub(testing_count);
+            bisect_state_json(&state, testing_count, disabled_count)
+        }
+        None => json!({ "success": true, "active": false, "status": "idle" }),
+    }
+}
+
+pub fn mod_bisect_start_in_dir(prof_dir: &Path, profile_id: &str) -> Value {
+    let mods_dir = prof_dir.join("mods");
+    if !mods_dir.exists() {
+        return json!({
+            "success": false,
+            "active": false,
+            "error": "Složka mods v tomto profilu neexistuje."
+        });
+    }
+
+    let mut original_enabled: Vec<String> = Vec::new();
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !fname.to_ascii_lowercase().ends_with(".jar") {
+                continue;
+            }
+            if is_bisect_protected_mod(&fname) {
+                continue;
+            }
+            original_enabled.push(fname.clone());
+            candidates.push(fname);
+        }
+    }
+    original_enabled.sort_by_key(|a| a.to_ascii_lowercase());
+    candidates.sort_by_key(|a| a.to_ascii_lowercase());
+
+    if candidates.len() < 2 {
+        return json!({
+            "success": false,
+            "active": false,
+            "error": format!(
+                "Pro automatický bisect jsou potřeba alespoň 2 aktivní volitelné mody (nalezeno: {}).",
+                candidates.len()
+            )
+        });
+    }
+
+    let high = candidates.len();
+    let active_mid = high / 2;
+    let total_estimated_steps = estimate_bisect_steps(high);
+    let started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    let state = ModBisectState {
+        profile_id: profile_id.to_string(),
+        candidates,
+        original_enabled,
+        low: 0,
+        high,
+        active_mid,
+        step: 1,
+        total_estimated_steps,
+        started_at,
+    };
+
+    match apply_bisect_window(&mods_dir, &state) {
+        Ok((testing_count, disabled_count)) => {
+            if let Err(e) = save_bisect_state(prof_dir, &state) {
+                return json!({ "success": false, "active": false, "error": e });
+            }
+            bisect_state_json(&state, testing_count, disabled_count)
+        }
+        Err(e) => json!({ "success": false, "active": false, "error": e }),
+    }
+}
+
+pub fn mod_bisect_report_in_dir(prof_dir: &Path, crashed: bool) -> Value {
+    let mods_dir = prof_dir.join("mods");
+    let mut state = match load_bisect_state(prof_dir) {
+        Some(s) => s,
+        None => {
+            return json!({
+                "success": false,
+                "active": false,
+                "error": "Žádný bisect právě neběží."
+            });
+        }
+    };
+
+    if crashed {
+        // Culprit is inside the active (enabled) half [low, active_mid)
+        state.high = state.active_mid;
+    } else {
+        // Game worked with [low, active_mid) enabled -> culprit is in [active_mid, high)
+        state.low = state.active_mid;
+    }
+
+    if state.high <= state.low {
+        for fname in &state.original_enabled {
+            let _ = set_mod_enabled_exact(&mods_dir, fname, true);
+        }
+        remove_bisect_state(prof_dir);
+        return json!({
+            "success": true,
+            "active": false,
+            "status": "clean",
+            "message": "Žádný jednotlivý mod nebyl identifikován; všechny původní mody byly obnoveny."
+        });
+    }
+
+    if state.high - state.low == 1 {
+        let culprit = state.candidates[state.low].clone();
+        let mut restored_count = 0usize;
+        for fname in &state.original_enabled {
+            let keep_enabled = fname != &culprit;
+            if set_mod_enabled_exact(&mods_dir, fname, keep_enabled).is_ok() && keep_enabled {
+                restored_count += 1;
+            }
+        }
+        remove_bisect_state(prof_dir);
+        return json!({
+            "success": true,
+            "active": false,
+            "status": "found",
+            "culprit": culprit,
+            "step": state.step,
+            "totalCandidates": state.candidates.len(),
+            "restoredCount": restored_count,
+            "message": format!(
+                "Nalezen problematický mod: {} (automaticky vypnut, {} ostatních modů obnoveno).",
+                culprit, restored_count
+            )
+        });
+    }
+
+    state.active_mid = state.low + (state.high - state.low) / 2;
+    state.step += 1;
+
+    match apply_bisect_window(&mods_dir, &state) {
+        Ok((testing_count, disabled_count)) => {
+            if let Err(e) = save_bisect_state(prof_dir, &state) {
+                return json!({ "success": false, "active": true, "error": e });
+            }
+            bisect_state_json(&state, testing_count, disabled_count)
+        }
+        Err(e) => json!({ "success": false, "active": true, "error": e }),
+    }
+}
+
+pub fn mod_bisect_cancel_in_dir(prof_dir: &Path) -> Value {
+    let mods_dir = prof_dir.join("mods");
+    let state = match load_bisect_state(prof_dir) {
+        Some(s) => s,
+        None => {
+            return json!({
+                "success": true,
+                "active": false,
+                "status": "idle",
+                "restoredCount": 0
+            });
+        }
+    };
+    let mut restored_count = 0usize;
+    for fname in &state.original_enabled {
+        if set_mod_enabled_exact(&mods_dir, fname, true).is_ok() {
+            restored_count += 1;
+        }
+    }
+    remove_bisect_state(prof_dir);
+    json!({
+        "success": true,
+        "active": false,
+        "status": "cancelled",
+        "restoredCount": restored_count
+    })
+}
+
+pub fn mod_bisect_status(profile_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, profile_id);
+    mod_bisect_status_in_dir(&prof_dir)
+}
+
+pub fn mod_bisect_start(profile_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let (pid, _, _, _) = resolve_profile_meta_for_doctor(&cfg, profile_id);
+    let prof_dir = resolve_profile_dir(&cfg, Some(&pid));
+    mod_bisect_start_in_dir(&prof_dir, &pid)
+}
+
+pub fn mod_bisect_report(profile_id: Option<&str>, crashed: bool) -> Value {
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, profile_id);
+    mod_bisect_report_in_dir(&prof_dir, crashed)
+}
+
+pub fn mod_bisect_cancel(profile_id: Option<&str>) -> Value {
+    let cfg = load_config();
+    let prof_dir = resolve_profile_dir(&cfg, profile_id);
+    mod_bisect_cancel_in_dir(&prof_dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5840,6 +6166,74 @@ mod tests {
         assert!(!ensure_modernfix_dynamic_resources_config(&auto_cfg, &fresh, 32_768, 8, 16, false));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_mod_bisect_finds_culprit_and_protects_core_mods() {
+        let base = std::env::temp_dir().join(format!(
+            "smp_bisect_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+
+        for culprit_idx in [0usize, 4, 9] {
+            let prof_dir = base.join(format!("case_{}", culprit_idx));
+            let mods_dir = prof_dir.join("mods");
+            fs::create_dir_all(&mods_dir).unwrap();
+
+            // Protected core mods must never be touched during bisect
+            fs::write(mods_dir.join("smpclient-26.3.jar"), b"core").unwrap();
+            fs::write(mods_dir.join("fabric-api-0.110.jar"), b"api").unwrap();
+
+            let mut mod_names = Vec::new();
+            for i in 0..10 {
+                let name = format!("mod-{:02}.jar", i);
+                fs::write(mods_dir.join(&name), b"m").unwrap();
+                mod_names.push(name);
+            }
+            let culprit_name = mod_names[culprit_idx].clone();
+
+            let mut res = mod_bisect_start_in_dir(&prof_dir, "p-test");
+            assert_eq!(res["active"], true);
+            assert!(mods_dir.join("smpclient-26.3.jar").exists());
+            assert!(mods_dir.join("fabric-api-0.110.jar").exists());
+
+            let mut steps = 0;
+            while res["active"] == true && steps < 10 {
+                let crashed = mods_dir.join(&culprit_name).exists();
+                res = mod_bisect_report_in_dir(&prof_dir, crashed);
+                steps += 1;
+            }
+            assert_eq!(res["status"], "found", "culprit_idx={}", culprit_idx);
+            assert_eq!(res["culprit"], culprit_name);
+            assert!(!mods_dir.join(&culprit_name).exists(), "culprit must stay disabled");
+            assert!(mods_dir.join(format!("{}.disabled", culprit_name)).exists());
+            for (i, m) in mod_names.iter().enumerate() {
+                if i != culprit_idx {
+                    assert!(mods_dir.join(m).exists(), "innocent mod {} must be restored", m);
+                }
+            }
+            assert_eq!(mod_bisect_status_in_dir(&prof_dir)["active"], false);
+        }
+
+        // Cancel mid-bisect must restore all originally enabled mods
+        let cancel_dir = base.join("case_cancel");
+        let cancel_mods = cancel_dir.join("mods");
+        fs::create_dir_all(&cancel_mods).unwrap();
+        for i in 0..6 {
+            fs::write(cancel_mods.join(format!("m{}.jar", i)), b"x").unwrap();
+        }
+        assert_eq!(mod_bisect_start_in_dir(&cancel_dir, "p-cancel")["active"], true);
+        let cancelled = mod_bisect_cancel_in_dir(&cancel_dir);
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["restoredCount"], 6);
+        for i in 0..6 {
+            assert!(cancel_mods.join(format!("m{}.jar", i)).exists());
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
 

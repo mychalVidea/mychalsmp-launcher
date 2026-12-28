@@ -58,6 +58,154 @@ pub fn reset_download_progress_bytes() {
     set_download_progress_bytes(0, 0);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Launch Timeline (real monotonic breakdown per launch phase)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchTimelinePhase {
+    pub id: String,
+    pub label: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchTimelineSnapshot {
+    pub profile_id: String,
+    pub phases: Vec<LaunchTimelinePhase>,
+    pub total_ms: u64,
+    pub slowest_id: Option<String>,
+    pub completed: bool,
+    pub updated_at: u64,
+}
+
+struct LaunchTimelineState {
+    profile_id: String,
+    phases: Vec<LaunchTimelinePhase>,
+    spawned_at: Option<Instant>,
+    completed: bool,
+    updated_at: u64,
+}
+
+fn launch_timeline_slot() -> &'static Mutex<Option<LaunchTimelineState>> {
+    static SLOT: OnceLock<Mutex<Option<LaunchTimelineState>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn build_timeline_snapshot(st: &LaunchTimelineState) -> LaunchTimelineSnapshot {
+    let total_ms: u64 = st.phases.iter().map(|p| p.duration_ms).sum();
+    let slowest_id = st
+        .phases
+        .iter()
+        .max_by_key(|p| p.duration_ms)
+        .filter(|p| p.duration_ms > 0)
+        .map(|p| p.id.clone());
+    LaunchTimelineSnapshot {
+        profile_id: st.profile_id.clone(),
+        phases: st.phases.clone(),
+        total_ms,
+        slowest_id,
+        completed: st.completed,
+        updated_at: st.updated_at,
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub fn reset_launch_timeline(profile_id: &str) {
+    if let Ok(mut guard) = launch_timeline_slot().lock() {
+        *guard = Some(LaunchTimelineState {
+            profile_id: profile_id.to_string(),
+            phases: Vec::new(),
+            spawned_at: None,
+            completed: false,
+            updated_at: now_epoch_ms(),
+        });
+    }
+}
+
+pub fn record_launch_timeline_phase<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    label: &str,
+    duration_ms: u64,
+) {
+    let snapshot = {
+        let Ok(mut guard) = launch_timeline_slot().lock() else {
+            return;
+        };
+        let Some(ref mut st) = *guard else {
+            return;
+        };
+        if let Some(existing) = st.phases.iter_mut().find(|p| p.id == id) {
+            existing.duration_ms = duration_ms;
+            existing.label = label.to_string();
+        } else {
+            st.phases.push(LaunchTimelinePhase {
+                id: id.to_string(),
+                label: label.to_string(),
+                duration_ms,
+            });
+        }
+        st.updated_at = now_epoch_ms();
+        build_timeline_snapshot(st)
+    };
+    let _ = app.emit("launch-timeline", &snapshot);
+}
+
+pub fn mark_launch_timeline_spawn() {
+    if let Ok(mut guard) = launch_timeline_slot().lock() {
+        if let Some(ref mut st) = *guard {
+            st.spawned_at = Some(Instant::now());
+            st.updated_at = now_epoch_ms();
+        }
+    }
+}
+
+fn finish_launch_timeline_window_ready<R: Runtime>(app: &AppHandle<R>) {
+    let snapshot = {
+        let Ok(mut guard) = launch_timeline_slot().lock() else {
+            return;
+        };
+        let Some(ref mut st) = *guard else {
+            return;
+        };
+        if let Some(t) = st.spawned_at.take() {
+            let ms = t.elapsed().as_millis() as u64;
+            if let Some(existing) = st.phases.iter_mut().find(|p| p.id == "game_init") {
+                existing.duration_ms = ms;
+            } else {
+                st.phases.push(LaunchTimelinePhase {
+                    id: "game_init".to_string(),
+                    label: "Start JVM -> okno".to_string(),
+                    duration_ms: ms,
+                });
+            }
+        }
+        st.completed = true;
+        st.updated_at = now_epoch_ms();
+        build_timeline_snapshot(st)
+    };
+    let _ = app.emit("launch-timeline", &snapshot);
+}
+
+pub fn get_last_launch_timeline() -> Value {
+    if let Ok(guard) = launch_timeline_slot().lock() {
+        if let Some(ref st) = *guard {
+            return serde_json::to_value(build_timeline_snapshot(st))
+                .unwrap_or_else(|_| json!({ "phases": [] }));
+        }
+    }
+    json!({ "phases": [], "totalMs": 0, "completed": false })
+}
+
 const PREWARM_CACHE_TTL_SECS: u64 = 900;
 const PAGE_CACHE_MIN_FREE_RAM_MB: u64 = 2048;
 const PAGE_CACHE_MAX_MODS_BYTES: u64 = 192 * 1024 * 1024;
@@ -1344,11 +1492,14 @@ fn apply_windows_game_process_tuning(pid: u32) {
 }
 
 /// Returns whether Automatic „Silent 2-Stage AOT“ is enabled by config.
-/// Accepts `"auto"`, `"on"`, `true`, or missing as enabled; only `"off"` or `false` disables it.
+/// Accepts `"auto"`, `"on"`, `"true"`, `true`, or missing as enabled; only `"off"`, `"false"`, or `false` disables it.
 pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
     match config.get("enableAotCache") {
         Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::String(s)) => !s.trim().eq_ignore_ascii_case("off"),
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            !trimmed.eq_ignore_ascii_case("off") && !trimmed.eq_ignore_ascii_case("false")
+        }
         _ => true,
     }
 }
@@ -5834,6 +5985,7 @@ fn signal_game_window_ready<R: Runtime>(
             json!({ "percent": 100, "text": "Minecraft běží" }),
         );
         let _ = app.emit("game-window-ready", json!({ "profileId": profile_id }));
+        finish_launch_timeline_window_ready(app);
         if let Ok(mut tracker) = presence.lock() {
             tracker.on_window_ready();
         }
@@ -6525,6 +6677,7 @@ async fn spawn_game_process_internal<R: Runtime>(
         *slot = pid;
     }
     let launch_started_at = Instant::now();
+    mark_launch_timeline_spawn();
     let flushed_playtime_secs = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last_active_server = Arc::new(Mutex::new(quick_play_server.clone()));
 

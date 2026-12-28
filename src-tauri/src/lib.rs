@@ -359,6 +359,10 @@ async fn execute_game_launch(
             .to_string();
 
         let target_os = crate::launcher::TargetOs::current();
+        if !is_shadow {
+            crate::launcher::reset_launch_timeline(&pid_clone);
+        }
+        let tl_stage1 = std::time::Instant::now();
         let (java_path, manifest) = {
             let _inflight = crate::launcher::prewarm_inflight_lock().lock().await;
             if let Some(prewarmed) = crate::launcher::get_fresh_prewarmed_launch_entry(
@@ -370,6 +374,14 @@ async fn execute_game_launch(
             )
             .await
             {
+                if !is_shadow {
+                    crate::launcher::record_launch_timeline_phase(
+                        &app_clone,
+                        "java_manifest",
+                        "Prewarm (Java + assety)",
+                        tl_stage1.elapsed().as_millis() as u64,
+                    );
+                }
                 let _ = app_clone.emit(
                     "launch-progress",
                     json!({ "percent": 60, "text": "Prostředí přednačteno — okamžité spuštění..." }),
@@ -461,6 +473,15 @@ async fn execute_game_launch(
                     return;
                 }
 
+                if !is_shadow {
+                    crate::launcher::record_launch_timeline_phase(
+                        &app_clone,
+                        "java_manifest",
+                        "Java + manifest + klient",
+                        tl_stage1.elapsed().as_millis() as u64,
+                    );
+                }
+                let tl_libs = std::time::Instant::now();
                 let app_lib = app_clone.clone();
                 let app_ast = app_clone.clone();
                 crate::launcher::reset_download_progress_bytes();
@@ -540,6 +561,14 @@ async fn execute_game_launch(
                     );
                     return;
                 }
+                if !is_shadow {
+                    crate::launcher::record_launch_timeline_phase(
+                        &app_clone,
+                        "libs_assets",
+                        "Knihovny a assety",
+                        tl_libs.elapsed().as_millis() as u64,
+                    );
+                }
 
                 crate::launcher::store_prewarmed_launch_entry(
                     crate::launcher::PrewarmedLaunchEntry {
@@ -567,6 +596,7 @@ async fn execute_game_launch(
             })
             .unwrap_or(false);
 
+        let tl_mods = std::time::Instant::now();
         if is_mychal_srv {
             let _ = app_clone.emit(
                 "launch-progress",
@@ -609,6 +639,15 @@ async fn execute_game_launch(
             .await;
         }
         crate::mods::ensure_default_options_and_servers(&prof_dir);
+        if !is_shadow {
+            crate::launcher::record_launch_timeline_phase(
+                &app_clone,
+                "mods_check",
+                "Warden a kontrola modů",
+                tl_mods.elapsed().as_millis() as u64,
+            );
+        }
+        let tl_spec = std::time::Instant::now();
 
         let auth_type = cfg
             .get("authType")
@@ -782,6 +821,15 @@ async fn execute_game_launch(
                 spec.game_args.push("--quickPlayMultiplayer".to_string());
                 spec.game_args.push(srv.clone());
             }
+        }
+
+        if !is_shadow {
+            crate::launcher::record_launch_timeline_phase(
+                &app_clone,
+                "jvm_spec",
+                "Příprava JVM / AOT",
+                tl_spec.elapsed().as_millis() as u64,
+            );
         }
 
         let spawn_res = if is_shadow {
@@ -2322,6 +2370,39 @@ async fn repair_profile_health(profile_id: Option<String>) -> Value {
     crate::mods::repair_profile_health(profile_id.as_deref()).await
 }
 
+#[tauri::command]
+async fn mod_bisect_status(profile_id: Option<String>) -> Value {
+    tokio::task::spawn_blocking(move || crate::mods::mod_bisect_status(profile_id.as_deref()))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "active": false, "error": e.to_string() }))
+}
+
+#[tauri::command]
+async fn mod_bisect_start(profile_id: Option<String>) -> Value {
+    tokio::task::spawn_blocking(move || crate::mods::mod_bisect_start(profile_id.as_deref()))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "active": false, "error": e.to_string() }))
+}
+
+#[tauri::command]
+async fn mod_bisect_report(profile_id: Option<String>, crashed: bool) -> Value {
+    tokio::task::spawn_blocking(move || crate::mods::mod_bisect_report(profile_id.as_deref(), crashed))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "active": false, "error": e.to_string() }))
+}
+
+#[tauri::command]
+async fn mod_bisect_cancel(profile_id: Option<String>) -> Value {
+    tokio::task::spawn_blocking(move || crate::mods::mod_bisect_cancel(profile_id.as_deref()))
+        .await
+        .unwrap_or_else(|e| json!({ "success": false, "active": false, "error": e.to_string() }))
+}
+
+#[tauri::command]
+fn get_last_launch_timeline() -> Value {
+    crate::launcher::get_last_launch_timeline()
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 14. Tauri v2 Application Runner
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2456,6 +2537,11 @@ pub fn run() {
             delete_profile_pack,
             diagnose_profile_health,
             repair_profile_health,
+            mod_bisect_status,
+            mod_bisect_start,
+            mod_bisect_report,
+            mod_bisect_cancel,
+            get_last_launch_timeline,
             trim_memory,
             is_tray_available_cmd,
             set_active_tab,

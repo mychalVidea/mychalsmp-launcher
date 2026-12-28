@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.26">
+    <link rel="stylesheet" href="css/style.css?v=1.9.27">
 </head>
 
 <body>
@@ -646,6 +646,23 @@
                             </div>
                         </div>
                         <div class="profile-health-issues" id="profileHealthIssues" style="display: none;"></div>
+                    </div>
+
+                    <!-- Automatic Mod Bisect Banner -->
+                    <div class="mod-bisect-bar" id="modBisectBanner" style="display: none;">
+                        <div class="mod-bisect-row">
+                            <div class="mod-bisect-info">
+                                <span class="mod-bisect-dot" aria-hidden="true"></span>
+                                <span class="mod-bisect-title" id="modBisectTitle">Bisect aktivní</span>
+                                <span class="profile-health-sep" aria-hidden="true"></span>
+                                <span class="mod-bisect-meta" id="modBisectMeta"></span>
+                            </div>
+                            <div class="mod-bisect-actions" id="modBisectActions">
+                                <button type="button" class="btn-mini mod-bisect-btn--crash" id="btnBisectCrashed">Spadlo</button>
+                                <button type="button" class="btn-mini mod-bisect-btn--ok" id="btnBisectWorked">Běží v pořádku</button>
+                                <button type="button" class="btn-mini" id="btnBisectCancel">Zrušit a obnovit</button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="installed-mods-list" id="installedModsList">
@@ -1607,7 +1624,7 @@
                                         <input type="checkbox" id="checkEnableAotCache" checked>
                                         <div class="perf-toggle-info">
                                             <span class="perf-toggle-title">Automatická AOT / AppCDS cache</span>
-                                            <span class="perf-toggle-desc">Silent 2-Stage: první spuštění potichu připraví cache (Java 24/25 Leyden AOT, Java 21 AppCDS), další starty jsou výrazně rychlejší.</span>
+                                            <span class="perf-toggle-desc">Silent 2-Stage: první spuštění potichu připraví cache (Java 25+ Leyden AOT, Java 21–24 AppCDS), další starty jsou výrazně rychlejší.</span>
                                         </div>
                                     </label>
 
@@ -2095,6 +2112,14 @@
                                         </button>
                                         <button type="button" class="btn-mini" id="btnClearLog">Vymazat log</button>
                                     </div>
+                                </div>
+                                <div class="launch-timeline-bar" id="launchTimelineBar" style="display: none;">
+                                    <div class="launch-timeline-head">
+                                        <span class="launch-timeline-title">Rozklad posledního startu</span>
+                                        <span class="launch-timeline-total" id="launchTimelineTotal">0,0 s</span>
+                                    </div>
+                                    <div class="launch-timeline-track" id="launchTimelineTrack"></div>
+                                    <div class="launch-timeline-legend" id="launchTimelineLegend"></div>
                                 </div>
                                 <pre class="console-body" id="consoleOutput">Čekám na spuštění hry...</pre>
                             </div>
@@ -3339,7 +3364,10 @@
                         Otevřít report
                     </span>
                 </button>
-                <div style="display: flex; gap: 8px;">
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <button class="mc-btn mc-btn-secondary" id="btnStartModBisect" type="button" title="Binárně najde problematický mod vypínáním polovin">
+                        <span>Najít rozbitý mod</span>
+                    </button>
                     <button class="mc-btn mc-btn-secondary" id="btnDismissCrashModal">Zavřít</button>
                     <button class="mc-btn mc-btn-primary" id="btnApplyCrashFix">
                         <span id="btnApplyCrashFixText">
@@ -3494,10 +3522,10 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.9"></script>
+    <script src="js/tauri-bridge.js?v=1.6.10"></script>
     <script src="js/app.js?v=1.9.16"></script>
     <script src="js/servers-warden.js?v=1.0.6"></script>
-    <script src="js/profiles-launch.js?v=1.0.6"></script>
+    <script src="js/profiles-launch.js?v=1.0.7"></script>
     <script src="js/mods-catalog.js?v=1.0.9"></script>
     <script src="js/skin-auth.js?v=1.0.1"></script>
     <script src="js/settings-modals.js?v=1.0.15"></script>
