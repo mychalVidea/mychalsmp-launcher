@@ -9,8 +9,8 @@ use futures_util::stream::{self, StreamExt};
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as BASE64_URL};
 use base64::Engine as _;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
+use flate2::read::{DeflateDecoder, GzDecoder};
+use flate2::write::{DeflateEncoder, GzEncoder};
 use flate2::Compression;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -2353,6 +2353,308 @@ fn is_safe_modrinth_cdn_url(url: &str) -> bool {
         || lower.starts_with("https://cdn-raw.modrinth.com/")
 }
 
+const BASE62_ALPHA: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+fn base62_val(b: u8) -> Option<u64> {
+    match b {
+        b'0'..=b'9' => Some((b - b'0') as u64),
+        b'A'..=b'Z' => Some((b - b'A' + 10) as u64),
+        b'a'..=b'z' => Some((b - b'a' + 36) as u64),
+        _ => None,
+    }
+}
+
+/// Losslessly packs an 8-char Base62 Modrinth version ID (62^8 < 2^48) into exactly 6 big-endian bytes.
+fn encode_base62_8(s: &str) -> Option<[u8; 6]> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 8 {
+        return None;
+    }
+    let mut val: u64 = 0;
+    for &b in bytes {
+        val = val * 62 + base62_val(b)?;
+    }
+    let be = val.to_be_bytes();
+    if be[0] != 0 || be[1] != 0 {
+        return None;
+    }
+    Some([be[2], be[3], be[4], be[5], be[6], be[7]])
+}
+
+fn decode_base62_8(raw: [u8; 6]) -> String {
+    let mut val = u64::from_be_bytes([0, 0, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]]);
+    let mut out = [b'0'; 8];
+    for i in (0..8).rev() {
+        out[i] = BASE62_ALPHA[(val % 62) as usize];
+        val /= 62;
+    }
+    String::from_utf8(out.to_vec()).unwrap_or_default()
+}
+
+fn write_varint(buf: &mut Vec<u8>, mut n: usize) {
+    while n >= 0x80 {
+        buf.push(((n as u8) & 0x7F) | 0x80);
+        n >>= 7;
+    }
+    buf.push(n as u8);
+}
+
+fn read_varint(data: &[u8], pos: &mut usize) -> Result<usize, String> {
+    let mut result: usize = 0;
+    let mut shift: u32 = 0;
+    loop {
+        if *pos >= data.len() || shift >= 35 {
+            return Err("Poškozený varint v SMP-PACK3.".to_string());
+        }
+        let b = data[*pos];
+        *pos += 1;
+        result |= ((b & 0x7F) as usize) << shift;
+        if (b & 0x80) == 0 {
+            return Ok(result);
+        }
+        shift += 7;
+    }
+}
+
+fn write_v3_str(buf: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    write_varint(buf, bytes.len());
+    buf.extend_from_slice(bytes);
+}
+
+fn read_v3_str(data: &[u8], pos: &mut usize) -> Result<String, String> {
+    let len = read_varint(data, pos)?;
+    if *pos + len > data.len() {
+        return Err("Poškozený řetězec v SMP-PACK3.".to_string());
+    }
+    let s = std::str::from_utf8(&data[*pos..*pos + len])
+        .map_err(|_| "Neplatné UTF-8 v SMP-PACK3.".to_string())?
+        .to_string();
+    *pos += len;
+    Ok(s)
+}
+
+fn hex_sha1_to_20(hex_str: &str) -> Option<[u8; 20]> {
+    let h = hex_str.trim();
+    if h.len() != 40 {
+        return None;
+    }
+    let mut out = [0u8; 20];
+    for i in 0..20 {
+        out[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn sha1_20_to_hex(raw: &[u8]) -> String {
+    let mut out = String::with_capacity(40);
+    for &b in raw {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+fn encode_profile_seed_v3(payload: &Value) -> Result<String, String> {
+    let mut bin: Vec<u8> = Vec::with_capacity(1024);
+    bin.push(0x03); // format version 3
+    write_v3_str(&mut bin, payload.get("mc").and_then(|v| v.as_str()).unwrap_or("26.3"));
+    let loader = payload.get("loader").and_then(|v| v.as_str()).unwrap_or("fabric");
+    match loader.to_ascii_lowercase().as_str() {
+        "fabric" => bin.push(0),
+        "quilt" => bin.push(1),
+        "neoforge" => bin.push(2),
+        "forge" => bin.push(3),
+        "vanilla" => bin.push(4),
+        _ => {
+            bin.push(255);
+            write_v3_str(&mut bin, loader);
+        }
+    }
+    write_v3_str(&mut bin, payload.get("name").and_then(|v| v.as_str()).unwrap_or(""));
+
+    let empty = Vec::new();
+    let items = payload.get("items").and_then(|v| v.as_array()).unwrap_or(&empty);
+    write_varint(&mut bin, items.len());
+
+    for it in items {
+        let tcode = match it.get("t").and_then(|v| v.as_str()).unwrap_or("m") {
+            "r" | "resourcepack" => 1u8,
+            "s" | "shader" | "shaderpack" => 2u8,
+            _ => 0u8,
+        };
+        let disabled = it.get("d").and_then(|v| v.as_u64()).unwrap_or(0) == 1;
+        let ver_opt = it.get("v").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let b62_vid = ver_opt.and_then(encode_base62_8);
+
+        // Pure Modrinth item: ONLY 7 bytes total (1 byte flags + 6 bytes Base62 version ID)!
+        // Exact filename, CDN URL, and SHA-1 are recovered losslessly via batch GET /v2/versions.
+        let dl_url = it.get("u").and_then(|v| v.as_str()).filter(|s| is_safe_modrinth_cdn_url(s));
+        let is_pure_modrinth = b62_vid.is_some() && dl_url.is_some();
+
+        let mut flags = tcode & 0x03;
+        if disabled {
+            flags |= 1 << 2;
+        }
+        if let Some(vid6) = b62_vid {
+            if is_pure_modrinth {
+                flags |= 1 << 3;
+                bin.push(flags);
+                bin.extend_from_slice(&vid6);
+                continue;
+            }
+        }
+
+        // Fallback for non-Modrinth / unresolved / non-Base62 items (lossless binary fields)
+        flags |= 1 << 4;
+        bin.push(flags);
+
+        let proj = it.get("p").and_then(|v| v.as_str()).unwrap_or("");
+        let fname = it.get("f").and_then(|v| v.as_str()).unwrap_or("");
+        let sha_bin = it.get("h").and_then(|v| v.as_str()).and_then(hex_sha1_to_20);
+        let name_opt = it.get("n").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+
+        let mut subflags = 0u8;
+        if ver_opt.is_some() {
+            subflags |= 1 << 0;
+        }
+        if sha_bin.is_some() {
+            subflags |= 1 << 1;
+        }
+        if name_opt.is_some() {
+            subflags |= 1 << 2;
+        }
+        if dl_url.is_some() {
+            subflags |= 1 << 3;
+        }
+        bin.push(subflags);
+        write_v3_str(&mut bin, proj);
+        write_v3_str(&mut bin, fname);
+        if let Some(v) = ver_opt {
+            write_v3_str(&mut bin, v);
+        }
+        if let Some(h20) = sha_bin {
+            bin.extend_from_slice(&h20);
+        }
+        if let Some(n) = name_opt {
+            write_v3_str(&mut bin, n);
+        }
+        if let Some(u) = dl_url {
+            write_v3_str(&mut bin, u);
+        }
+    }
+
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
+    enc.write_all(&bin).map_err(|e| e.to_string())?;
+    let deflated = enc.finish().map_err(|e| e.to_string())?;
+    Ok(format!("SMP-PACK3:{}", BASE64_URL.encode(&deflated)))
+}
+
+fn decode_profile_seed_v3(rest: &str) -> Result<Value, String> {
+    let compact: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+    let deflated = BASE64_URL
+        .decode(compact.as_bytes())
+        .or_else(|_| BASE64.decode(compact.as_bytes()))
+        .map_err(|_| "Formát kódu balíčku (v3) je poškozený nebo neplatný.".to_string())?;
+    let mut dec = DeflateDecoder::new(&deflated[..]);
+    let mut data = Vec::new();
+    dec.by_ref()
+        .take(16 * 1024 * 1024)
+        .read_to_end(&mut data)
+        .map_err(|_| "Komprimovaný obsah balíčku (v3) je poškozený.".to_string())?;
+    if data.len() < 4 || data[0] != 0x03 {
+        return Err("Neplatná hlavička SMP-PACK3.".to_string());
+    }
+    let mut pos = 1usize;
+    let mc = read_v3_str(&data, &mut pos)?;
+    if pos >= data.len() {
+        return Err("Poškozený loader v SMP-PACK3.".to_string());
+    }
+    let loader = match data[pos] {
+        0 => { pos += 1; "fabric".to_string() }
+        1 => { pos += 1; "quilt".to_string() }
+        2 => { pos += 1; "neoforge".to_string() }
+        3 => { pos += 1; "forge".to_string() }
+        4 => { pos += 1; "vanilla".to_string() }
+        255 => { pos += 1; read_v3_str(&data, &mut pos)? }
+        _ => return Err("Neznámý loader v SMP-PACK3.".to_string()),
+    };
+    let name = read_v3_str(&data, &mut pos)?;
+    let count = read_varint(&data, &mut pos)?;
+    if count > 50_000 {
+        return Err("Příliš mnoho položek v SMP-PACK3.".to_string());
+    }
+
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        if pos >= data.len() {
+            return Err("Předčasný konec SMP-PACK3.".to_string());
+        }
+        let flags = data[pos];
+        pos += 1;
+        let t = match flags & 0x03 {
+            1 => "r",
+            2 => "s",
+            _ => "m",
+        };
+        let disabled = (flags & (1 << 2)) != 0;
+        let is_b62 = (flags & (1 << 3)) != 0;
+        let has_fallback = (flags & (1 << 4)) != 0;
+
+        let mut obj = serde_json::Map::new();
+        obj.insert("t".to_string(), json!(t));
+        if disabled {
+            obj.insert("d".to_string(), json!(1));
+        }
+
+        if is_b62 && !has_fallback {
+            if pos + 6 > data.len() {
+                return Err("Předčasný konec položky v SMP-PACK3.".to_string());
+            }
+            let vid = decode_base62_8([
+                data[pos], data[pos + 1], data[pos + 2],
+                data[pos + 3], data[pos + 4], data[pos + 5],
+            ]);
+            pos += 6;
+            obj.insert("v".to_string(), json!(vid));
+        } else {
+            if pos >= data.len() {
+                return Err("Chybí subflags v SMP-PACK3.".to_string());
+            }
+            let subflags = data[pos];
+            pos += 1;
+            let proj = read_v3_str(&data, &mut pos)?;
+            let fname = read_v3_str(&data, &mut pos)?;
+            obj.insert("p".to_string(), json!(proj));
+            obj.insert("f".to_string(), json!(fname));
+            if (subflags & (1 << 0)) != 0 {
+                obj.insert("v".to_string(), json!(read_v3_str(&data, &mut pos)?));
+            }
+            if (subflags & (1 << 1)) != 0 {
+                if pos + 20 > data.len() {
+                    return Err("Chybí SHA-1 v SMP-PACK3.".to_string());
+                }
+                obj.insert("h".to_string(), json!(sha1_20_to_hex(&data[pos..pos + 20])));
+                pos += 20;
+            }
+            if (subflags & (1 << 2)) != 0 {
+                obj.insert("n".to_string(), json!(read_v3_str(&data, &mut pos)?));
+            }
+            if (subflags & (1 << 3)) != 0 {
+                obj.insert("u".to_string(), json!(read_v3_str(&data, &mut pos)?));
+            }
+        }
+        items.push(Value::Object(obj));
+    }
+
+    Ok(json!({
+        "v": 3,
+        "name": name,
+        "mc": mc,
+        "loader": loader,
+        "items": items
+    }))
+}
+
 fn encode_profile_seed_v2(payload: &Value) -> Result<String, String> {
     let raw = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     let mut enc = GzEncoder::new(Vec::new(), Compression::best());
@@ -2365,6 +2667,9 @@ fn decode_profile_seed_payload(seed_string: &str) -> Result<Value, String> {
     let trimmed = seed_string.trim();
     if trimmed.is_empty() {
         return Err("Zadej platný kód balíčku.".to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("SMP-PACK3:") {
+        return decode_profile_seed_v3(rest);
     }
     if let Some(rest) = trimmed.strip_prefix("SMP-PACK2:") {
         let compact: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
@@ -2717,14 +3022,18 @@ pub async fn generate_profile_seed(profile_id: &str) -> Value {
         "items": items
     });
 
-    let seed_string = match encode_profile_seed_v2(&payload) {
+    let legacy_size_bytes = encode_profile_seed_v2(&payload).map(|s| s.len()).unwrap_or(0);
+    let seed_string = match encode_profile_seed_v3(&payload) {
         Ok(s) => s,
-        Err(e) => return json!({ "success": false, "error": e }),
+        Err(_) => match encode_profile_seed_v2(&payload) {
+            Ok(s) => s,
+            Err(e) => return json!({ "success": false, "error": e }),
+        },
     };
 
     json!({
         "success": true,
-        "format": "v2",
+        "format": if seed_string.starts_with("SMP-PACK3:") { "v3" } else { "v2" },
         "seed": seed_string,
         "seedString": seed_string,
         "code": seed_string,
@@ -2737,8 +3046,41 @@ pub async fn generate_profile_seed(profile_id: &str) -> Value {
             "shaders": sp_count,
             "unresolved": unresolved_count
         },
-        "payloadSizeBytes": seed_string.len()
+        "payloadSizeBytes": seed_string.len(),
+        "legacySizeBytes": legacy_size_bytes
     })
+}
+
+/// Batch-resolves Modrinth version IDs (`GET /v2/versions?ids=[...]`) in chunks of 50
+/// so compact `SMP-PACK3` imports recover exact URL, filename, project_id, and SHA-1 in ~1-3 requests.
+async fn batch_resolve_modrinth_versions(version_ids: &[String]) -> HashMap<String, Value> {
+    let mut resolved = HashMap::new();
+    if version_ids.is_empty() {
+        return resolved;
+    }
+    let client = modrinth_client();
+    for chunk in version_ids.chunks(50) {
+        let Ok(ids_json) = serde_json::to_string(chunk) else {
+            continue;
+        };
+        let resp = match client
+            .get("https://api.modrinth.com/v2/versions")
+            .query(&[("ids", ids_json)])
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        if let Ok(list) = resp.json::<Vec<Value>>().await {
+            for v in list {
+                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+                    resolved.insert(id.to_string(), v);
+                }
+            }
+        }
+    }
+    resolved
 }
 
 /// Imports items from a compact `SMP-PACK2:` (or legacy `SMP-PACK:` / `SMP-SEED:`) seed
@@ -2756,10 +3098,72 @@ pub async fn import_profile_seed(
         Ok(v) => v,
         Err(e) => return json!({ "success": false, "error": e }),
     };
-    let items = match payload.get("items").and_then(|i| i.as_array()) {
+    let mut items = match payload.get("items").and_then(|i| i.as_array()) {
         Some(arr) if !arr.is_empty() => arr.clone(),
         _ => return json!({ "success": false, "error": "Balíček neobsahuje žádné módy ani doplňky." }),
     };
+
+    // Hydrate compact SMP-PACK3 items (which store only 6-byte Base62 version_id) in batch HTTP calls
+    let compact_vids: Vec<String> = items
+        .iter()
+        .filter_map(|it| {
+            let has_url = it
+                .get("u")
+                .or_else(|| it.get("downloadUrl"))
+                .and_then(|v| v.as_str())
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            if has_url {
+                return None;
+            }
+            it.get("v")
+                .or_else(|| it.get("versionId"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+        })
+        .collect();
+    if !compact_vids.is_empty() {
+        let ver_map = batch_resolve_modrinth_versions(&compact_vids).await;
+        for it in items.iter_mut() {
+            let Some(obj) = it.as_object_mut() else {
+                continue;
+            };
+            let vid = obj
+                .get("v")
+                .or_else(|| obj.get("versionId"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let Some(ver_info) = vid.as_ref().and_then(|id| ver_map.get(id)) else {
+                continue;
+            };
+            if let Some(pid) = ver_info.get("project_id").and_then(|x| x.as_str()) {
+                obj.entry("p".to_string()).or_insert_with(|| json!(pid));
+            }
+            if let Some(primary) = ver_info
+                .get("files")
+                .and_then(|v| v.as_array())
+                .and_then(|files| {
+                    files
+                        .iter()
+                        .find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true))
+                        .or_else(|| files.first())
+                })
+            {
+                if let Some(url) = primary.get("url").and_then(|x| x.as_str()) {
+                    if is_safe_modrinth_cdn_url(url) {
+                        obj.entry("u".to_string()).or_insert_with(|| json!(url));
+                    }
+                }
+                if let Some(fname) = primary.get("filename").and_then(|x| x.as_str()) {
+                    obj.entry("f".to_string()).or_insert_with(|| json!(fname));
+                }
+                if let Some(sha) = primary.pointer("/hashes/sha1").and_then(|x| x.as_str()) {
+                    obj.entry("h".to_string()).or_insert_with(|| json!(sha));
+                }
+            }
+        }
+    }
 
     let cfg = load_config();
     let prof_dir = resolve_profile_dir(&cfg, Some(profile_id));
@@ -3163,6 +3567,69 @@ mod tests {
         let legacy = format!("SMP-PACK:{}", BASE64.encode(legacy_json.to_string().as_bytes()));
         let decoded = decode_profile_seed_payload(&legacy).unwrap();
         assert_eq!(decoded["items"][0]["id"], "sodium");
+    }
+
+    #[test]
+    fn test_profile_seed_v3_lossless_and_compact() {
+        let mut items = Vec::new();
+        for i in 0..138 {
+            let vid = format!("A{:06}z", i);
+            let proj = format!("P{:06}x", i);
+            let fname = format!("example-mod-fabric-{}-26.3.jar", i);
+            let mut obj = json!({
+                "t": if i < 120 { "m" } else if i < 130 { "r" } else { "s" },
+                "p": proj,
+                "f": fname,
+                "v": vid,
+                "u": format!("https://cdn.modrinth.com/data/{}/versions/{}/{}", proj, vid, fname),
+                "h": format!("{:040x}", i + 1000),
+                "n": format!("Example Mod {}", i)
+            });
+            if i == 0 {
+                obj["d"] = json!(1);
+            }
+            items.push(obj);
+        }
+        // Add 1 non-Modrinth local mod (no CDN URL) to verify full lossless fallback
+        items.push(json!({
+            "t": "m",
+            "p": "custom-local",
+            "f": "custom-local-1.0.jar",
+            "h": "0123456789abcdef0123456789abcdef01234567",
+            "n": "Custom Local Mod"
+        }));
+        let payload = json!({
+            "v": 2,
+            "name": "MychalPack",
+            "mc": "26.3",
+            "loader": "fabric",
+            "items": items
+        });
+        let v2 = encode_profile_seed_v2(&payload).unwrap();
+        let v3 = encode_profile_seed_v3(&payload).unwrap();
+        assert!(v3.starts_with("SMP-PACK3:"));
+        assert!(
+            v3.len() * 3 < v2.len(),
+            "expected SMP-PACK3 to be >3x smaller than SMP-PACK2: v3={} vs v2={}",
+            v3.len(),
+            v2.len()
+        );
+        eprintln!("[PACK3] 139 items: SMP-PACK2={} chars -> SMP-PACK3={} chars ({:.1}x shorter)",
+            v2.len(), v3.len(), v2.len() as f64 / v3.len() as f64);
+
+        let dec = decode_profile_seed_payload(&v3).unwrap();
+        assert_eq!(dec["mc"], "26.3");
+        assert_eq!(dec["loader"], "fabric");
+        let dec_items = dec["items"].as_array().unwrap();
+        assert_eq!(dec_items.len(), 139);
+        assert_eq!(dec_items[0]["v"], "A000000z");
+        assert_eq!(dec_items[0]["d"], 1);
+        assert_eq!(dec_items[125]["t"], "r");
+        assert_eq!(dec_items[135]["t"], "s");
+        assert_eq!(dec_items[138]["p"], "custom-local");
+        assert_eq!(dec_items[138]["f"], "custom-local-1.0.jar");
+        assert_eq!(dec_items[138]["h"], "0123456789abcdef0123456789abcdef01234567");
+        assert_eq!(dec_items[138]["n"], "Custom Local Mod");
     }
 
     #[test]

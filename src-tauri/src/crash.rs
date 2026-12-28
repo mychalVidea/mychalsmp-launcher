@@ -1243,28 +1243,77 @@ pub fn analyze_crash(
         });
     }
 
-    // 8. OpenGL / Graphics Driver
+    // 8. OpenGL / Vulkan / Native Graphics Driver (with safe 1-shot Polydium workaround + auto-rollback on 2nd crash)
+    let is_native_gpu_driver_crash = full_lower.contains("ig9ic64.dll")
+        || full_lower.contains("igxelpicd64.dll")
+        || full_lower.contains("igvk64.dll")
+        || full_lower.contains("nvoglv64.dll")
+        || full_lower.contains("nvvk64.dll")
+        || full_lower.contains("atio6axx.dll")
+        || full_lower.contains("amdvlk64.dll")
+        || full_lower.contains("libnvidia-glcore");
     if full_lower.contains("glfw error 65542")
         || full_lower.contains("wgl: the driver does not appear to support opengl")
         || full_lower.contains("pixel format not accelerated")
-        || full_lower.contains("ig9ic64.dll")
-        || full_lower.contains("nvoglv64.dll")
-        || full_lower.contains("atio6axx.dll")
+        || is_native_gpu_driver_crash
     {
-        let is_access_violation = full_lower.contains("exception_access_violation");
+        let is_access_violation = full_lower.contains("exception_access_violation")
+            || is_native_gpu_driver_crash;
+        let has_prev_workaround = load_gpu_workaround_state(game_dir).is_some();
+        let enabled_polydium = find_enabled_polydium_jars(&game_dir.join("mods"));
+
+        if has_prev_workaround {
+            let msg = "Pravděpodobně nemáš aktualizovaný ovladač grafické karty. Launcher zkusil dočasnou úpravu, ale hra znovu spadla — nastavení bylo vráceno zpět.";
+            return json!({
+                "hasCrash": true,
+                "isCleanShutdown": false,
+                "fixed": false,
+                "exitCode": exit_code,
+                "crashType": "OPENGL_DRIVER",
+                "title": "Zastaralý grafický ovladač",
+                "message": msg,
+                "description": msg,
+                "recommendation": "Aktualizuj ovladače grafické karty a restartuj počítač.",
+                "autoFix": {
+                    "id": "ROLLBACK_GPU_WORKAROUND",
+                    "type": "rollback_gpu_workaround",
+                    "label": "Vrátit původní nastavení"
+                },
+                "logExcerpt": log_excerpt,
+                "stackExcerpt": log_excerpt,
+                "crashReportPath": report_path_str,
+                "reportPath": report_path_str
+            });
+        }
+
+        if is_access_violation && !enabled_polydium.is_empty() {
+            let msg = "Pravděpodobně nemáš aktualizovaný ovladač grafické karty. Launcher zkusil dočasnou opravu — pokud hra spadne znovu, změny se automaticky vrátí zpět.";
+            return json!({
+                "hasCrash": true,
+                "isCleanShutdown": false,
+                "fixed": false,
+                "exitCode": exit_code,
+                "crashType": "OPENGL_DRIVER",
+                "title": "Zastaralý grafický ovladač",
+                "message": msg,
+                "description": msg,
+                "recommendation": "Aktualizuj ovladače grafické karty a zkus hru spustit znovu.",
+                "autoFix": {
+                    "id": "APPLY_GPU_WORKAROUND",
+                    "type": "apply_gpu_workaround",
+                    "label": "Zkusit dočasnou opravu"
+                },
+                "logExcerpt": log_excerpt,
+                "stackExcerpt": log_excerpt,
+                "crashReportPath": report_path_str,
+                "reportPath": report_path_str
+            });
+        }
+
         let msg = if is_access_violation {
-            "Došlo k nativnímu pádu v grafickém ovladači (EXCEPTION_ACCESS_VIOLATION). Zkuste opravit nativní knihovny LWJGL, dočasně vypnout shadery/Iris nebo aktualizovat ovladače GPU."
+            "Pravděpodobně nemáš aktualizovaný ovladač grafické karty."
         } else {
-            "Grafická karta nepodporuje požadovanou verzi OpenGL nebo chybí ovladače výrobce grafické karty (NVIDIA, AMD nebo Intel)."
-        };
-        let auto_fix = if is_access_violation {
-            json!({
-                "id": "REPAIR_NATIVES",
-                "type": "repair_natives",
-                "label": "Opravit nativní knihovny (LWJGL)"
-            })
-        } else {
-            Value::Null
+            "Grafická karta nepodporuje požadovaný režim nebo chybí aktualizované ovladače."
         };
         return json!({
             "hasCrash": true,
@@ -1272,15 +1321,11 @@ pub fn analyze_crash(
             "fixed": false,
             "exitCode": exit_code,
             "crashType": "OPENGL_DRIVER",
-            "title": "Chyba grafického ovladače",
+            "title": "Zastaralý grafický ovladač",
             "message": msg,
             "description": msg,
-            "recommendation": if is_access_violation {
-                "Aktualizujte ovladače grafické karty nebo opravte nativní knihovny LWJGL."
-            } else {
-                "Aktualizujte ovladače grafické karty."
-            },
-            "autoFix": auto_fix,
+            "recommendation": "Aktualizuj ovladače grafické karty a restartuj počítač.",
+            "autoFix": Value::Null,
             "logExcerpt": log_excerpt,
             "stackExcerpt": log_excerpt,
             "crashReportPath": report_path_str,
@@ -1567,6 +1612,16 @@ pub async fn apply_crash_fix(
                 }
             }
         }
+        "apply_gpu_workaround" => {
+            let cfg = load_config();
+            let game_dir = resolve_profile_dir(&cfg, profile_id);
+            apply_gpu_workaround_in_dir(&game_dir)
+        }
+        "rollback_gpu_workaround" => {
+            let cfg = load_config();
+            let game_dir = resolve_profile_dir(&cfg, profile_id);
+            rollback_gpu_workaround_in_dir(&game_dir)
+        }
         "repair_natives" => {
             let base_dir = crate::config::get_default_game_dir();
             for folder in ["natives", "natives_extract", "${natives_directory}"] {
@@ -1747,6 +1802,104 @@ pub async fn apply_crash_fix(
             "error": "Neznámý nebo nepodporovaný typ automatické opravy."
         }),
     }
+}
+
+const GPU_WORKAROUND_STATE_FILE: &str = ".smp-gpu-workaround.json";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GpuWorkaroundState {
+    disabled_mods: Vec<String>,
+    applied_at: u64,
+}
+
+fn find_enabled_polydium_jars(mods_dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Ok(entries) = fs::read_dir(mods_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let lower = fname.to_ascii_lowercase();
+            if lower.ends_with(".jar") && lower.contains("polydium") {
+                found.push(fname);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn load_gpu_workaround_state(game_dir: &Path) -> Option<GpuWorkaroundState> {
+    let raw = fs::read_to_string(game_dir.join(GPU_WORKAROUND_STATE_FILE)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn apply_gpu_workaround_in_dir(game_dir: &Path) -> Value {
+    let mods_dir = game_dir.join("mods");
+    let targets = find_enabled_polydium_jars(&mods_dir);
+    let mut disabled = Vec::new();
+    for fname in targets {
+        let src = mods_dir.join(&fname);
+        let dst = mods_dir.join(format!("{}.disabled", fname));
+        if dst.exists() {
+            let _ = fs::remove_file(&dst);
+        }
+        if crate::mods::resilient_rename(&src, &dst).is_ok() {
+            disabled.push(fname);
+        }
+    }
+    if disabled.is_empty() {
+        return json!({
+            "success": false,
+            "message": "Dočasnou úpravu nebylo možné použít."
+        });
+    }
+    let applied_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let state = GpuWorkaroundState {
+        disabled_mods: disabled.clone(),
+        applied_at,
+    };
+    if let Ok(body) = serde_json::to_string_pretty(&state) {
+        let _ = fs::write(game_dir.join(GPU_WORKAROUND_STATE_FILE), body);
+    }
+    json!({
+        "success": true,
+        "disabledMods": disabled,
+        "message": "Launcher zkusil dočasnou opravu. Pokud hra spadne znovu, změny se automaticky vrátí zpět."
+    })
+}
+
+fn rollback_gpu_workaround_in_dir(game_dir: &Path) -> Value {
+    let mods_dir = game_dir.join("mods");
+    let state_path = game_dir.join(GPU_WORKAROUND_STATE_FILE);
+    let Some(state) = load_gpu_workaround_state(game_dir) else {
+        let _ = fs::remove_file(&state_path);
+        return json!({
+            "success": true,
+            "restoredMods": [],
+            "message": "Žádná dočasná GPU oprava k vrácení nebyla aktivní."
+        });
+    };
+    let mut restored = Vec::new();
+    for fname in &state.disabled_mods {
+        let src = mods_dir.join(format!("{}.disabled", fname));
+        let dst = mods_dir.join(fname);
+        if src.exists() && !dst.exists() {
+            if crate::mods::resilient_rename(&src, &dst).is_ok() {
+                restored.push(fname.clone());
+            }
+        } else if dst.exists() {
+            restored.push(fname.clone());
+        }
+    }
+    let _ = fs::remove_file(&state_path);
+    json!({
+        "success": true,
+        "restoredMods": restored,
+        "message": "Dočasná úprava nepomohla, změny byly vráceny zpět. Aktualizuj prosím ovladače grafické karty."
+    })
 }
 
 #[cfg(test)]
@@ -1937,6 +2090,59 @@ mod tests {
         let res = analyze_crash(&tmp, 1, "FATAL: VK_ERROR_DEVICE_LOST while submitting command buffer", None);
         assert_eq!(res.get("crashType").and_then(|v| v.as_str()), Some("VULKAN_BACKEND_ERROR"));
         assert_eq!(res.pointer("/autoFix/type").and_then(|v| v.as_str()), Some("switch_backend_opengl"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_gpu_driver_workaround_apply_and_auto_rollback_on_second_crash() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mychalsmp_gpu_workaround_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mods_dir = tmp.join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+        let poly_name = "polydium-fabric-1.0.0+26.3.jar";
+        fs::write(mods_dir.join(poly_name), b"poly").unwrap();
+
+        let log = "# EXCEPTION_ACCESS_VIOLATION (0xc0000005)\n# C  [nvoglv64.dll+0x68894]\n";
+
+        // 1. First crash -> recommends apply_gpu_workaround (NOT repair_natives)
+        let first = analyze_crash(&tmp, 1, log, None);
+        assert_eq!(first["crashType"], "OPENGL_DRIVER");
+        assert_eq!(first["title"], "Zastaralý grafický ovladač");
+        assert_eq!(
+            first.pointer("/autoFix/type").and_then(|v| v.as_str()),
+            Some("apply_gpu_workaround")
+        );
+
+        let applied = apply_gpu_workaround_in_dir(&tmp);
+        assert_eq!(applied["success"], true);
+        assert!(!mods_dir.join(poly_name).exists());
+        assert!(mods_dir.join(format!("{}.disabled", poly_name)).exists());
+        assert!(tmp.join(GPU_WORKAROUND_STATE_FILE).exists());
+
+        // 2. Second crash with workaround active -> recommends rollback_gpu_workaround
+        let second = analyze_crash(&tmp, 1, log, None);
+        assert_eq!(
+            second.pointer("/autoFix/type").and_then(|v| v.as_str()),
+            Some("rollback_gpu_workaround")
+        );
+
+        let rolled = rollback_gpu_workaround_in_dir(&tmp);
+        assert_eq!(rolled["success"], true);
+        assert!(mods_dir.join(poly_name).exists());
+        assert!(!mods_dir.join(format!("{}.disabled", poly_name)).exists());
+        assert!(!tmp.join(GPU_WORKAROUND_STATE_FILE).exists());
+
+        // 3. Subsequent crash without Polydium -> plain driver guidance (no pointless REPAIR_NATIVES)
+        let _ = fs::remove_file(mods_dir.join(poly_name));
+        let plain = analyze_crash(&tmp, 1, log, None);
+        assert_eq!(plain["title"], "Zastaralý grafický ovladač");
+        assert!(plain["autoFix"].is_null());
 
         let _ = fs::remove_dir_all(&tmp);
     }
