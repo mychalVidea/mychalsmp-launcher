@@ -512,13 +512,15 @@ async fn execute_game_launch(
                     .await
                     .map_err(|e| ("Chyba knihoven", format!("Nepodařilo se stáhnout knihovny: {}", e)))?;
 
-                    if let Err(e) = crate::launcher::extract_natives(
-                        &libs_base,
-                        &libs_manifest.id,
-                        &libs_manifest.libraries,
-                        target_os,
-                    ) {
-                        eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", libs_manifest.id, e);
+                    if !is_shadow {
+                        if let Err(e) = crate::launcher::extract_natives(
+                            &libs_base,
+                            &libs_manifest.id,
+                            &libs_manifest.libraries,
+                            target_os,
+                        ) {
+                            eprintln!("[LAUNCHER] Varování při extrakci nativních knihoven pro {}: {}", libs_manifest.id, e);
+                        }
                     }
                     Ok::<(), (&'static str, String)>(())
                 };

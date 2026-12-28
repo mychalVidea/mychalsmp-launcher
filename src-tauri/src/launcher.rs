@@ -4609,6 +4609,21 @@ pub fn extract_natives(
         .map(|s| s.trim() == expected_stamp)
         .unwrap_or(false);
 
+    if stamp_matches && !libraries.is_empty() {
+        let has_native_file = fs::read_dir(&version_natives_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    e.path().is_file() && is_shared_library_filename(&name, target_os)
+                })
+            })
+            .unwrap_or(false);
+        if has_native_file {
+            return Ok(version_natives_dir);
+        }
+    }
+
     if !stamp_matches && !libraries.is_empty() {
         for dir in &target_dirs {
             if dir.exists() {
@@ -6492,7 +6507,11 @@ async fn spawn_game_process_internal<R: Runtime>(
     if loader_type.eq_ignore_ascii_case("fabric") || loader_type.eq_ignore_ascii_case("quilt") {
         let _ = crate::mods::ensure_core_smpclient_mods(None, &game_instance_dir, &loader_type);
         let res_dir = app.path().resource_dir().ok();
-        match crate::mods::prepare_transient_core_mod_jar(res_dir.as_deref(), &mc_version) {
+        match crate::mods::prepare_transient_core_mod_jar_with_options(
+            res_dir.as_deref(),
+            &mc_version,
+            !is_shadow,
+        ) {
             Ok(core_jar_path) => {
                 let path_str = core_jar_path.to_string_lossy().to_string();
                 let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
@@ -6538,7 +6557,30 @@ async fn spawn_game_process_internal<R: Runtime>(
     }
 
     let full_args = spec.build_full_args();
-    let mut cmd = if let Some(ref wrapper_path) = spec.wrapper {
+    let mut cmd = if is_shadow {
+        // Shadow handoff loads alongside the active game: keep it at lower CPU priority
+        // and skip gamemode/performance wrappers so it doesn't starve the running game.
+        #[cfg(unix)]
+        {
+            if std::path::Path::new("/usr/bin/nice").exists() {
+                let mut c = tokio::process::Command::new("/usr/bin/nice");
+                c.args(["-n", "10"]);
+                c.arg(&spec.executable);
+                c.args(&full_args);
+                c
+            } else {
+                let mut c = tokio::process::Command::new(&spec.executable);
+                c.args(&full_args);
+                c
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let mut c = tokio::process::Command::new(&spec.executable);
+            c.args(&full_args);
+            c
+        }
+    } else if let Some(ref wrapper_path) = spec.wrapper {
         if is_executable_wrapper(wrapper_path) {
             let mut c = tokio::process::Command::new(wrapper_path);
             c.arg(&spec.executable);
@@ -6563,8 +6605,11 @@ async fn spawn_game_process_internal<R: Runtime>(
     #[cfg(target_os = "windows")]
     {
         const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let flags = if spec.high_priority {
+        let flags = if is_shadow {
+            BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
+        } else if spec.high_priority {
             HIGH_PRIORITY_CLASS | CREATE_NO_WINDOW
         } else {
             CREATE_NO_WINDOW
@@ -6655,10 +6700,11 @@ async fn spawn_game_process_internal<R: Runtime>(
         }
     };
     let pid = child.id();
-    let deep_opt_active = spec
-        .jvm_args
-        .iter()
-        .any(|a| a == "-Dsmpclient.deepOpt=true");
+    let deep_opt_active = !is_shadow
+        && spec
+            .jvm_args
+            .iter()
+            .any(|a| a == "-Dsmpclient.deepOpt=true");
     if deep_opt_active {
         if let Some(game_pid) = pid {
             #[cfg(target_os = "linux")]

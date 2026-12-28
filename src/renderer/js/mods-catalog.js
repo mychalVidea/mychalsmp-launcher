@@ -2594,7 +2594,6 @@
     const modDetailGalleryCaptionEl = document.getElementById('modDetailGalleryCaption');
     const modDetailGalleryCounterEl = document.getElementById('modDetailGalleryCounter');
     const modDetailGalleryThumbsEl = document.getElementById('modDetailGalleryThumbs');
-    const modDetailGalleryEmptyEl = document.getElementById('modDetailGalleryEmpty');
     const modDetailSummaryEl = document.getElementById('modDetailSummary');
     const modDetailDescToggleRowEl = document.getElementById('modDetailDescToggleRow');
     const btnToggleModDetailDescEl = document.getElementById('btnToggleModDetailDesc');
@@ -2838,6 +2837,195 @@
         }, MOD_HOVER_OPEN_DELAY_MS);
     }
 
+    const MOD_HTML_ALLOWED_TAGS = new Set([
+        'p', 'div', 'span', 'br', 'hr',
+        'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'mark', 'small', 'sub', 'sup',
+        'code', 'pre', 'kbd', 'blockquote',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'ul', 'ol', 'li',
+        'a', 'img',
+        'center', 'details', 'summary',
+        'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
+        'figure', 'figcaption', 'picture', 'font'
+    ]);
+
+    const MOD_HTML_DROP_CONTENT_TAGS = new Set([
+        'script', 'style', 'iframe', 'object', 'embed', 'applet',
+        'svg', 'math', 'form', 'input', 'textarea', 'button',
+        'select', 'option', 'link', 'meta', 'base', 'noscript', 'template'
+    ]);
+
+    const MOD_HTML_BLOCK_TAG_RE = /<(?:p|div|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|tr|center|details|summary|blockquote|pre|hr|figure)\b/i;
+    const MOD_HTML_ANY_TAG_RE = /<\/?(?:p|div|span|strong|em|b|i|u|s|del|ins|br|hr|a|img|h[1-6]|ul|ol|li|blockquote|code|pre|table|thead|tbody|tfoot|tr|th|td|caption|center|details|summary|sup|sub|small|mark|kbd|font|figure|figcaption|picture)\b[^>]*>/i;
+    const MOD_HTML_ENTITY_RE = /&(?:#\d{1,7}|#x[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/;
+
+    function isSafeCssColor(val) {
+        if (!val) return false;
+        return /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(val)
+            || /^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.%\s,\/-]+\)$/i.test(val)
+            || /^[a-z]{3,20}$/i.test(val);
+    }
+
+    function sanitizeSafeInlineStyle(rawStyle) {
+        if (!rawStyle || typeof rawStyle !== 'string') return '';
+        const safeParts = [];
+        for (const decl of rawStyle.split(';')) {
+            const colonIdx = decl.indexOf(':');
+            if (colonIdx <= 0) continue;
+            const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+            const val = decl.slice(colonIdx + 1).trim();
+            if (!val || /url\s*\(|expression\s*\(|var\s*\(/i.test(val)) continue;
+
+            if (prop === 'color' || prop === 'background-color') {
+                if (isSafeCssColor(val)) safeParts.push(`${prop}: ${val}`);
+            } else if (prop === 'font-size') {
+                const pxMatch = val.match(/^(\d+(?:\.\d+)?)px$/i);
+                const emMatch = val.match(/^(\d+(?:\.\d+)?)(em|rem)$/i);
+                const pctMatch = val.match(/^(\d+(?:\.\d+)?)%$/);
+                if (pxMatch) {
+                    const px = Math.min(28, Math.max(10, Math.round(Number(pxMatch[1]))));
+                    safeParts.push(`font-size: ${px}px`);
+                } else if (emMatch) {
+                    const n = Math.min(2, Math.max(0.7, Number(emMatch[1])));
+                    safeParts.push(`font-size: ${n}${emMatch[2].toLowerCase()}`);
+                } else if (pctMatch) {
+                    const p = Math.min(200, Math.max(70, Math.round(Number(pctMatch[1]))));
+                    safeParts.push(`font-size: ${p}%`);
+                } else if (/^(?:small|medium|large|x-large|smaller|larger)$/i.test(val)) {
+                    safeParts.push(`font-size: ${val.toLowerCase()}`);
+                }
+            } else if (prop === 'font-weight' && /^(?:normal|bold|bolder|lighter|[1-9]00)$/i.test(val)) {
+                safeParts.push(`font-weight: ${val.toLowerCase()}`);
+            } else if (prop === 'font-style' && /^(?:normal|italic|oblique)$/i.test(val)) {
+                safeParts.push(`font-style: ${val.toLowerCase()}`);
+            } else if (prop === 'text-decoration' && /^(?:none|underline|line-through|overline)(?:\s+(?:underline|line-through|overline))*$/i.test(val)) {
+                safeParts.push(`text-decoration: ${val.toLowerCase()}`);
+            } else if (prop === 'text-align' && /^(?:left|center|right|justify)$/i.test(val)) {
+                safeParts.push(`text-align: ${val.toLowerCase()}`);
+            }
+        }
+        return safeParts.join('; ');
+    }
+
+    function sanitizeModrinthHtml(rawHtml) {
+        if (!rawHtml || typeof rawHtml !== 'string') return '';
+        if (typeof DOMParser !== 'function') return escapeHtml(rawHtml);
+
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(`<body>${rawHtml}</body>`, 'text/html');
+        const outDoc = document.implementation.createHTMLDocument('');
+        const container = outDoc.createElement('div');
+
+        const cloneSanitized = (node, targetParent) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                targetParent.appendChild(outDoc.createTextNode(node.nodeValue || ''));
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+            const rawTag = node.tagName.toLowerCase();
+            if (MOD_HTML_DROP_CONTENT_TAGS.has(rawTag)) return;
+
+            if (!MOD_HTML_ALLOWED_TAGS.has(rawTag)) {
+                for (const child of node.childNodes) {
+                    cloneSanitized(child, targetParent);
+                }
+                return;
+            }
+
+            let targetTag = rawTag;
+            let extraStyle = '';
+            if (rawTag === 'center') {
+                targetTag = 'div';
+                extraStyle = 'text-align: center';
+            } else if (rawTag === 'font') {
+                targetTag = 'span';
+                const fc = (node.getAttribute('color') || '').trim();
+                if (isSafeCssColor(fc)) extraStyle = `color: ${fc}`;
+            }
+
+            if (targetTag === 'img') {
+                const src = (node.getAttribute('src') || '').trim();
+                if (!isSafeHttpUrl(src)) return;
+                const img = outDoc.createElement('img');
+                img.setAttribute('src', src);
+                const alt = node.getAttribute('alt');
+                if (alt) img.setAttribute('alt', alt);
+                const title = node.getAttribute('title');
+                if (title) img.setAttribute('title', title);
+                const w = Number(node.getAttribute('width'));
+                if (Number.isInteger(w) && w > 0 && w <= 4096) img.setAttribute('width', String(w));
+                const h = Number(node.getAttribute('height'));
+                if (Number.isInteger(h) && h > 0 && h <= 4096) img.setAttribute('height', String(h));
+                img.setAttribute('loading', 'lazy');
+                targetParent.appendChild(img);
+                return;
+            }
+
+            let el;
+            if (targetTag === 'a') {
+                const rawHref = (node.getAttribute('href') || '').trim();
+                const rawExt = (node.getAttribute('data-external-url') || '').trim();
+                const href = isSafeHttpUrl(rawHref) ? rawHref : (isSafeHttpUrl(rawExt) ? rawExt : '');
+                if (href) {
+                    el = outDoc.createElement('a');
+                    el.setAttribute('href', '#');
+                    el.setAttribute('data-external-url', href);
+                    const title = node.getAttribute('title');
+                    if (title) el.setAttribute('title', title);
+                } else {
+                    el = outDoc.createElement('span');
+                }
+            } else {
+                el = outDoc.createElement(targetTag);
+            }
+
+            const styleParts = [];
+            if (extraStyle) styleParts.push(extraStyle);
+
+            if (['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th'].includes(rawTag)) {
+                const align = (node.getAttribute('align') || '').trim().toLowerCase();
+                if (align === 'left' || align === 'center' || align === 'right' || align === 'justify') {
+                    styleParts.push(`text-align: ${align}`);
+                }
+            }
+
+            const cleanedStyle = sanitizeSafeInlineStyle(node.getAttribute('style') || '');
+            if (cleanedStyle) styleParts.push(cleanedStyle);
+            if (styleParts.length > 0 && targetTag !== 'br' && targetTag !== 'hr') {
+                el.setAttribute('style', styleParts.join('; '));
+            }
+
+            if (targetTag === 'details' && node.hasAttribute('open')) {
+                el.setAttribute('open', '');
+            } else if (targetTag === 'ol') {
+                const start = Number(node.getAttribute('start'));
+                if (Number.isInteger(start) && start >= 0 && start <= 10000) {
+                    el.setAttribute('start', String(start));
+                }
+            } else if (targetTag === 'td' || targetTag === 'th') {
+                const colspan = Number(node.getAttribute('colspan'));
+                if (Number.isInteger(colspan) && colspan > 1 && colspan <= 32) {
+                    el.setAttribute('colspan', String(colspan));
+                }
+                const rowspan = Number(node.getAttribute('rowspan'));
+                if (Number.isInteger(rowspan) && rowspan > 1 && rowspan <= 32) {
+                    el.setAttribute('rowspan', String(rowspan));
+                }
+            }
+
+            for (const child of node.childNodes) {
+                cloneSanitized(child, el);
+            }
+            targetParent.appendChild(el);
+        };
+
+        for (const child of doc.body.childNodes) {
+            cloneSanitized(child, container);
+        }
+        return container.innerHTML;
+    }
+
     function formatMarkdownInlineSafe(escapedLine) {
         let out = escapedLine;
         out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
@@ -2860,13 +3048,54 @@
         if (!normalized) return '';
 
         const codeBlocks = [];
-        const withPlaceholders = normalized.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_m, codeContent) => {
+        let withPlaceholders = normalized.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_m, codeContent) => {
             const token = `@@MOD_CODEBLOCK_${codeBlocks.length}@@`;
             codeBlocks.push(`<pre><code>${escapeHtml(codeContent.replace(/\n$/, ''))}</code></pre>`);
             return `\n${token}\n`;
         });
 
-        const escaped = escapeHtml(withPlaceholders);
+        const inlineCodes = [];
+        const withoutInlineCode = withPlaceholders.replace(/`([^`\n]+)`/g, (_m, codeContent) => {
+            const token = `@@MOD_INLINECODE_${inlineCodes.length}@@`;
+            inlineCodes.push(`<code>${escapeHtml(codeContent)}</code>`);
+            return token;
+        });
+
+        const hasHtmlTags = MOD_HTML_ANY_TAG_RE.test(withoutInlineCode);
+        const hasHtmlEntities = MOD_HTML_ENTITY_RE.test(withoutInlineCode);
+        const hasBlockHtml = MOD_HTML_BLOCK_TAG_RE.test(withoutInlineCode);
+        const hasMarkdownSyntax = /(?:^|\n)\s*(?:#{1,4}\s+|[-*+]\s+|\d+\.\s+|>\s)/.test(withoutInlineCode)
+            || /!\[[^\]]*\]\(https?:\/\//.test(withoutInlineCode)
+            || /\[[^\]]+\]\(https?:\/\//.test(withoutInlineCode);
+
+        const restoreCodeTokens = (str) => str
+            .replace(/@@MOD_CODEBLOCK_(\d+)@@/g, (_m, idx) => codeBlocks[Number(idx)] || '')
+            .replace(/@@MOD_INLINECODE_(\d+)@@/g, (_m, idx) => inlineCodes[Number(idx)] || '');
+
+        // Pure/dominant HTML descriptions (e.g. CurseForge imports like Prism)
+        if (hasHtmlTags && hasBlockHtml && !hasMarkdownSyntax) {
+            return restoreCodeTokens(sanitizeModrinthHtml(withoutInlineCode));
+        }
+
+        // Preserve allowlisted HTML tags and HTML entities across escapeHtml() for mixed Markdown+HTML
+        const preservedTokens = [];
+        let prepared = withoutInlineCode;
+        if (hasHtmlTags || hasHtmlEntities) {
+            prepared = prepared.replace(/<!--[\s\S]*?-->/g, '');
+            prepared = prepared.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g, (full, tagName) => {
+                if (!MOD_HTML_ALLOWED_TAGS.has(String(tagName).toLowerCase())) return full;
+                const token = `@@MOD_HTMLTOKEN_${preservedTokens.length}@@`;
+                preservedTokens.push(full);
+                return token;
+            });
+            prepared = prepared.replace(/&(?:#\d{1,7}|#x[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g, (entity) => {
+                const token = `@@MOD_HTMLTOKEN_${preservedTokens.length}@@`;
+                preservedTokens.push(entity);
+                return token;
+            });
+        }
+
+        const escaped = escapeHtml(prepared);
         const lines = escaped.split('\n');
         const htmlParts = [];
         let listType = null;
@@ -2884,6 +3113,14 @@
             listType = null;
         };
 
+        const isStandaloneHtmlBlockToken = (line) => {
+            if (!hasHtmlTags) return false;
+            const m = line.match(/^@@MOD_HTMLTOKEN_(\d+)@@$/);
+            if (!m) return false;
+            const rawTag = preservedTokens[Number(m[1])] || '';
+            return MOD_HTML_BLOCK_TAG_RE.test(rawTag) || /^<\/(?:p|div|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|tr|center|details|summary|blockquote|pre|figure)\s*>$/i.test(rawTag);
+        };
+
         for (const rawLine of lines) {
             const trimmed = rawLine.trim();
 
@@ -2892,6 +3129,13 @@
                 flushParagraph();
                 closeList();
                 htmlParts.push(codeBlocks[Number(codeMatch[1])] || '');
+                continue;
+            }
+
+            if (isStandaloneHtmlBlockToken(trimmed)) {
+                flushParagraph();
+                closeList();
+                htmlParts.push(trimmed);
                 continue;
             }
 
@@ -2955,7 +3199,13 @@
 
         flushParagraph();
         closeList();
-        return htmlParts.join('\n');
+
+        let output = htmlParts.join('\n');
+        if (preservedTokens.length > 0) {
+            output = output.replace(/@@MOD_HTMLTOKEN_(\d+)@@/g, (_m, idx) => preservedTokens[Number(idx)] || '');
+            output = sanitizeModrinthHtml(output);
+        }
+        return restoreCodeTokens(output);
     }
 
     function formatSideSupportLabel(clientSide, serverSide) {
@@ -3036,11 +3286,12 @@
         if (activeGalleryItems.length === 0) {
             modDetailGalleryEl.style.display = 'none';
             modDetailGalleryMainEl.src = '';
-            if (modDetailGalleryThumbsEl) modDetailGalleryThumbsEl.innerHTML = '';
-            if (modDetailGalleryEmptyEl) modDetailGalleryEmptyEl.style.display = 'flex';
+            if (modDetailGalleryThumbsEl) {
+                modDetailGalleryThumbsEl.style.display = 'none';
+                modDetailGalleryThumbsEl.innerHTML = '';
+            }
             return;
         }
-        if (modDetailGalleryEmptyEl) modDetailGalleryEmptyEl.style.display = 'none';
 
         const safeIdx = ((index % activeGalleryItems.length) + activeGalleryItems.length) % activeGalleryItems.length;
         activeGalleryIndex = safeIdx;
@@ -3325,11 +3576,6 @@
         targetServer: null,
     };
 
-    function formatGb(mb) {
-        const num = Number(mb) || 0;
-        return (num / 1024).toFixed(1).replace('.', ',') + ' GB';
-    }
-
     function hideHotRestartBar() {
         hotRestartState.profileId = null;
         hotRestartState.hasPendingDeletes = false;
@@ -3371,23 +3617,23 @@
             hotRestartBarEl.classList.remove('is-sequential', 'is-loading', 'is-error');
             if (cap.shadowInProgress || hotRestartState.inProgress) {
                 hotRestartBarEl.classList.add('is-loading');
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Načítám novou instanci na pozadí';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `Stará hra běží dál · poté ${returnText}`;
-                if (btnHotRestartApply) btnHotRestartApply.disabled = true;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Připravuji novou hru na pozadí';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = `Aktuální hra běží dál · poté ${returnText}`;
+                if (btnHotRestartApply) {
+                    btnHotRestartApply.disabled = true;
+                    btnHotRestartApply.innerHTML = '<span>Připravuji...</span>';
+                }
             } else if (cap.canShadow) {
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny připraveny pro běžící hru';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `Tichý swap v RAM · ${formatGb(cap.availableRamMb)} volno · ${returnText}`;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny jsou připraveny';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = returnText.charAt(0).toUpperCase() + returnText.slice(1);
                 if (btnHotRestartApply) {
                     btnHotRestartApply.disabled = false;
                     btnHotRestartApply.innerHTML = '<span>Použít a vrátit</span>';
                 }
             } else {
                 hotRestartBarEl.classList.add('is-sequential');
-                const reason = (cap.hasPendingDeletes && cap.isWindows)
-                    ? 'odstraňovaný mód je uzamčený'
-                    : `volno ${formatGb(cap.availableRamMb)} z ${formatGb(cap.requiredRamMb)}`;
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny vyžadují rychlý restart';
-                if (hotRestartSubEl) hotRestartSubEl.textContent = `${reason} · ${returnText}`;
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Pro použití je potřeba restartovat hru';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = returnText.charAt(0).toUpperCase() + returnText.slice(1);
                 if (btnHotRestartApply) {
                     btnHotRestartApply.disabled = false;
                     btnHotRestartApply.innerHTML = '<span>Restartovat</span>';
@@ -3395,7 +3641,7 @@
             }
             hotRestartBarEl.style.display = 'flex';
         } catch (err) {
-            console.warn('[HOT-RESTART] Nelze ověřit stav RAM:', err);
+            console.warn('[HOT-RESTART] Nelze ověřit stav:', err);
         }
     }
 
@@ -3427,22 +3673,22 @@
                     btnHotRestartApply.innerHTML = '<span>Zkusit znovu</span>';
                     hotRestartBarEl?.classList.remove('is-loading');
                     hotRestartBarEl?.classList.add('is-error');
-                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Restart se nepodařilo spustit';
-                    if (hotRestartSubEl) hotRestartSubEl.textContent = res?.error || 'Původní hra zůstala spuštěná.';
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny se nepodařilo použít';
+                    if (hotRestartSubEl) hotRestartSubEl.textContent = 'Aktuální hra zůstala spuštěná.';
                     return;
                 }
                 if (res.mode === 'shadow') {
-                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Načítám novou instanci na pozadí';
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Připravuji novou hru na pozadí';
                     if (hotRestartSubEl) {
                         const ret = res.targetServer ? `poté návrat na ${res.targetServer}` : 'poté přechod do menu';
-                        hotRestartSubEl.textContent = `Původní hra běží dál · ${ret}`;
+                        hotRestartSubEl.textContent = `Aktuální hra běží dál · ${ret}`;
                     }
                 } else {
-                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Restartuji Minecraft';
+                    if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Restartuji hru';
                     if (hotRestartSubEl) {
                         hotRestartSubEl.textContent = res.targetServer
-                            ? `Po načtení se připojím na ${res.targetServer}`
-                            : 'Načítám nový profil...';
+                            ? `Po spuštění se vrátíš na ${res.targetServer}`
+                            : 'Načítám hru...';
                     }
                 }
             } catch (err) {
@@ -3451,7 +3697,8 @@
                 btnHotRestartApply.innerHTML = '<span>Zkusit znovu</span>';
                 hotRestartBarEl?.classList.remove('is-loading');
                 hotRestartBarEl?.classList.add('is-error');
-                if (hotRestartSubEl) hotRestartSubEl.textContent = err?.message || 'Chyba při spouštění nové instance.';
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny se nepodařilo použít';
+                if (hotRestartSubEl) hotRestartSubEl.textContent = 'Aktuální hra zůstala spuštěná.';
             }
         });
     }
@@ -3483,7 +3730,7 @@
                 hotRestartBarEl.classList.remove('is-error', 'is-sequential');
                 hotRestartBarEl.classList.add('is-loading');
                 if (payload?.stage === 'loading-mods' && hotRestartSubEl) {
-                    hotRestartSubEl.textContent = 'Načítám módy v nové instanci · stará hra běží dál';
+                    hotRestartSubEl.textContent = 'Aktuální hra běží dál';
                 }
             });
         }
@@ -3493,15 +3740,15 @@
             });
         }
         if (typeof window.api.onShadowHandoffFailed === 'function') {
-            window.api.onShadowHandoffFailed((payload) => {
+            window.api.onShadowHandoffFailed(() => {
                 hotRestartState.inProgress = false;
                 if (!hotRestartBarEl) return;
                 hotRestartBarEl.style.display = 'flex';
                 hotRestartBarEl.classList.remove('is-loading', 'is-sequential');
                 hotRestartBarEl.classList.add('is-error');
-                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Nová instance selhala při startu';
+                if (hotRestartTitleEl) hotRestartTitleEl.textContent = 'Změny se nepodařilo použít';
                 if (hotRestartSubEl) {
-                    hotRestartSubEl.textContent = payload?.message || 'Původní hra zůstala nedotčená a spuštěná.';
+                    hotRestartSubEl.textContent = 'Aktuální hra zůstala spuštěná.';
                 }
                 if (btnHotRestartApply) {
                     btnHotRestartApply.disabled = false;

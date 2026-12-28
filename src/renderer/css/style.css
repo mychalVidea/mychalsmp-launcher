@@ -11618,7 +11618,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     border: 1px solid rgba(245, 158, 11, 0.35);
     border-radius: var(--radius-md);
     padding: 10px 16px;
-    margin-bottom: 12px;
+    margin: 12px 18px 0 18px;
 }
 
 .mod-collision-left {
@@ -11645,7 +11645,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     display: inline-flex;
     align-items: center;
     gap: var(--seg-pad);
-    margin-bottom: 14px;
+    margin: 12px 18px 12px 18px;
+    flex-shrink: 0;
     background: var(--surface2, #18181c);
     padding: var(--seg-pad);
     border-radius: var(--seg-outer-r);
@@ -13227,31 +13228,6 @@ body.is-launcher-updating .app-layout {
     }
 }
 
-.mod-detail-gallery-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 28px 16px;
-    background: #121215;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 14px;
-    corner-shape: squircle;
-    text-align: center;
-}
-
-.mod-detail-gallery-empty-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #e2e8f0;
-}
-
-.mod-detail-gallery-empty-sub {
-    font-size: 12px;
-    color: #94a3b8;
-}
-
 .mod-detail-desc-toggle-row {
     display: flex;
     justify-content: flex-start;
@@ -13559,12 +13535,71 @@ body.is-launcher-updating .app-layout {
     border-bottom-color: rgba(122, 184, 255, 0.7);
 }
 
+.mod-detail-markdown a:has(img) {
+    border-bottom: none;
+    display: inline-block;
+    line-height: 0;
+}
+
 .mod-detail-markdown img {
     max-width: 100%;
     height: auto;
     border-radius: 10px;
     margin: 8px 0;
     border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.mod-detail-markdown details {
+    margin: 10px 0;
+    padding: 8px 12px;
+    background: #141418;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    corner-shape: squircle;
+}
+
+.mod-detail-markdown summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #e2e8f0;
+}
+
+.mod-detail-markdown table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 12px;
+}
+
+.mod-detail-markdown th,
+.mod-detail-markdown td {
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    text-align: left;
+}
+
+.mod-detail-markdown th {
+    background: #18181c;
+    color: #f1f5f9;
+    font-weight: 600;
+}
+
+.mod-detail-markdown mark {
+    background: rgba(10, 103, 229, 0.25);
+    color: #e2e8f0;
+    padding: 0 3px;
+    border-radius: 4px;
+}
+
+.mod-detail-markdown kbd {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    padding: 1px 5px;
+    color: #e2e8f0;
 }
 
 .mod-detail-markdown hr {
@@ -13779,14 +13814,14 @@ body.is-launcher-updating .app-layout {
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 10px 14px;
+    padding: 8px 8px 8px 16px;
     margin: 12px 18px 0 18px;
     background: #141418;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: var(--radius-control, 12px);
+    border-radius: 16px;
     corner-shape: squircle;
     overflow: hidden;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 6px 20px -10px rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), 0 8px 24px -4px rgba(0, 0, 0, 0.5);
     animation: hotRestartSlideIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
     flex-shrink: 0;
 }
@@ -13890,12 +13925,12 @@ body.is-launcher-updating .app-layout {
 }
 
 .hot-restart-btn {
-    height: 32px;
-    min-height: 32px;
-    padding: 0 14px;
-    font-size: 12px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 16px;
+    font-size: 12.5px;
     font-weight: 600;
-    border-radius: 9px;
+    border-radius: 8px;
     corner-shape: squircle;
     display: inline-flex;
     align-items: center;
@@ -13909,14 +13944,14 @@ body.is-launcher-updating .app-layout {
 }
 
 .hot-restart-actions .mc-btn-secondary {
-    background: #1c1c22;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.1);
     color: #cbd5e1;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
 }
 
 .hot-restart-actions .mc-btn-secondary:hover {
-    background: #24242c;
+    background: #202026;
     border-color: rgba(255, 255, 255, 0.14);
     color: #ffffff;
 }
@@ -13925,12 +13960,12 @@ body.is-launcher-updating .app-layout {
     background: #0a67e5;
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: #ffffff;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(10, 103, 229, 0.22);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 2px 10px rgba(10, 103, 229, 0.24);
 }
 
 .hot-restart-actions .mc-btn-primary:hover:not(:disabled) {
     background: #1677f5;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.32), 0 4px 14px rgba(10, 103, 229, 0.3);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.32), 0 4px 12px rgba(10, 103, 229, 0.28);
 }
 
 .hot-restart-actions .mc-btn-primary:disabled {

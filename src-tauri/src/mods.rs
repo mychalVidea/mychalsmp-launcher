@@ -177,7 +177,17 @@ pub fn prepare_transient_core_mod_jar(
     resource_dir: Option<&Path>,
     mc_version: &str,
 ) -> Result<std::path::PathBuf, String> {
-    cleanup_stale_transient_core_mods();
+    prepare_transient_core_mod_jar_with_options(resource_dir, mc_version, true)
+}
+
+pub fn prepare_transient_core_mod_jar_with_options(
+    resource_dir: Option<&Path>,
+    mc_version: &str,
+    cleanup_stale: bool,
+) -> Result<std::path::PathBuf, String> {
+    if cleanup_stale {
+        cleanup_stale_transient_core_mods();
+    }
     let (rel_subpath, embedded) = resolve_core_mod_for_version(mc_version);
     let jar_bytes = resolve_bundled_asset_bytes_from_res(resource_dir, rel_subpath, embedded);
     let mut rnd = [0u8; 8];
