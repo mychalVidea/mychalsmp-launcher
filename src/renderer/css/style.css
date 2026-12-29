@@ -16847,8 +16847,8 @@ summary:focus-visible,
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
     gap: 0 !important;
     line-height: 0 !important;
 }
@@ -17662,7 +17662,7 @@ summary:focus-visible,
 }
 
 .launch-morph-stage .morph-glyph-play {
-    transform: translateX(1px) scale(0.45) rotate(-16deg);
+    transform: translateX(0.5px) scale(0.45) rotate(-16deg);
 }
 
 .launch-morph-stage .morph-glyph-stop {
@@ -17680,11 +17680,11 @@ summary:focus-visible,
 .btn-launch-profile[data-morph-state="play"] .morph-glyph-play,
 .btn-launch-profile[data-morph-state="blocked"] .morph-glyph-play {
     opacity: 1;
-    transform: translateX(1px) scale(0.95) rotate(0deg);
+    transform: translateX(0.5px) scale(0.95) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="play"]:hover:not(:disabled) .morph-glyph-play {
-    transform: translateX(2.5px) scale(1) rotate(0deg);
+    transform: translateX(2px) scale(1) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="download"] .morph-glyph-download,
