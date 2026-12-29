@@ -255,6 +255,7 @@
     applyCrashFix: (autoFix, profileId) => invoke('apply_crash_fix', { autoFix, profileId: profileId ?? null }),
     scanLauncherCache: () => invoke('scan_launcher_cache'),
     cleanLauncherCache: () => invoke('clean_launcher_cache'),
+    cleanAotCache: () => invoke('clean_aot_cache'),
     checkForUpdates: () => invoke('check_for_updates'),
     applyUpdate: (assetUrl) => invoke('apply_update', { assetUrl }),
     getBootFlags: () => invoke('get_boot_flags'),

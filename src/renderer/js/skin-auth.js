@@ -2213,7 +2213,13 @@
     const btnResetMojangSkin = document.getElementById('btnResetMojangSkin');
     if (btnResetMojangSkin) {
         btnResetMojangSkin.addEventListener('click', async () => {
-            if (!confirm('Opravdu chceš resetovat svůj oficiální skin na výchozí Steve/Alex?')) return;
+            const confirmed = await showConfirmModal({
+                title: 'Resetovat skin?',
+                message: 'Opravdu chceš resetovat svůj oficiální skin na výchozí Steve/Alex?',
+                confirmText: 'Resetovat',
+                danger: true
+            });
+            if (!confirmed) return;
             const res = await window.api.resetMojangSkin();
             if (res && res.success) {
                 if (window._clearSkinTextureCache) window._clearSkinTextureCache();

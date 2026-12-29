@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.31">
+    <link rel="stylesheet" href="css/style.css?v=1.9.35">
 </head>
 
 <body>
@@ -1468,25 +1468,31 @@
 
                         <!-- KATEGORIE 2: VÝKON A GRAFIKA -->
                         <div class="settings-category-panel" data-settings-panel="performance">
-                            <div class="settings-group-card">
-                                <div class="settings-group-header">
-                                    <span class="group-icon-wrap">
-                                        <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
-                                            <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
-                                            <line x1="6" y1="6" x2="6.01" y2="6"></line>
-                                            <line x1="6" y1="18" x2="6.01" y2="18"></line>
-                                        </svg>
-                                    </span>
-                                    <div>
-                                        <h3 class="settings-group-title">Paměť RAM pro Minecraft</h3>
-                                        <p class="settings-group-desc">Kolik operační paměti počítače dostane hra pro
-                                            plynulé načítání světa a chunků.</p>
+                            <div class="settings-group-card settings-group-card--compact-ram">
+                                <div class="settings-group-header ram-compact-header">
+                                    <div class="ram-compact-head-left">
+                                        <span class="group-icon-wrap">
+                                            <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
+                                                <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
+                                                <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
+                                                <line x1="6" y1="6" x2="6.01" y2="6"></line>
+                                                <line x1="6" y1="18" x2="6.01" y2="18"></line>
+                                            </svg>
+                                        </span>
+                                        <div>
+                                            <h3 class="settings-group-title">Paměť RAM pro Minecraft</h3>
+                                            <p class="settings-group-desc">Paměť vyhrazená hře pro načítání světa a chunků.</p>
+                                        </div>
+                                    </div>
+                                    <div class="ram-title-right">
+                                        <span class="ram-detected-text" id="ramDetectedText">V počítači: <strong
+                                                id="ramTotalText">-- GB</strong></span>
+                                        <span class="setting-value-badge" id="ramValueBadge">4 GB</span>
                                     </div>
                                 </div>
 
                                 <div class="form-group setting-ram-group" style="margin-bottom: 0;">
-                                    <div class="setting-title-row">
+                                    <div class="ram-controls-inline">
                                         <div class="ram-quick-buttons" role="group" aria-label="Rychlé předvolby RAM">
                                             <button type="button" class="btn-ram-preset" data-ram="4">4 GB</button>
                                             <button type="button" class="btn-ram-preset btn-ram-preset--recommended"
@@ -1495,20 +1501,17 @@
                                             </button>
                                             <button type="button" class="btn-ram-preset" id="btnRamHighPreset" data-ram="16">16 GB</button>
                                         </div>
-                                        <div class="ram-title-right">
-                                            <span class="ram-detected-text" id="ramDetectedText">V počítači: <strong
-                                                    id="ramTotalText">-- GB</strong></span>
-                                            <span class="setting-value-badge" id="ramValueBadge">4 GB</span>
+                                        <div class="ram-slider-col">
+                                            <div class="ram-slider-shell">
+                                                <div class="ram-slider-track" aria-hidden="true">
+                                                    <div class="ram-slider-fill" id="ramSliderFill"></div>
+                                                </div>
+                                                <input type="range" id="ramSlider" min="2" max="16" step="any" value="4"
+                                                    class="slider slider--with-dom-track">
+                                            </div>
+                                            <div class="slider-marks" id="ramSliderMarks"></div>
                                         </div>
                                     </div>
-                                    <div class="ram-slider-shell">
-                                        <div class="ram-slider-track" aria-hidden="true">
-                                            <div class="ram-slider-fill" id="ramSliderFill"></div>
-                                        </div>
-                                        <input type="range" id="ramSlider" min="2" max="16" step="any" value="4"
-                                            class="slider slider--with-dom-track">
-                                    </div>
-                                    <div class="slider-marks" id="ramSliderMarks"></div>
                                 </div>
                             </div>
 
@@ -1649,14 +1652,6 @@
                                         </div>
                                     </div>
 
-                                    <label class="perf-toggle-card" for="checkEnableIris">
-                                        <input type="checkbox" id="checkEnableIris">
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Iris Shaders v optimalizačním balíčku</span>
-                                            <span class="perf-toggle-desc">Vypnutím ušetříš mírnou režii renderingu a zabráníš automatickému stažení Irisu při spuštění Fabric profilů.</span>
-                                        </div>
-                                    </label>
-
                                     <label class="perf-toggle-card" for="checkUseSmpJre">
                                         <input type="checkbox" id="checkUseSmpJre">
                                         <div class="perf-toggle-info">
@@ -1697,7 +1692,18 @@
                                     <div id="smpJreActiveNote" style="display: none; margin-top: 8px; font-size: 12px; color: #94a3b8; line-height: 1.45;">
                                         Aktivní <span style="color: #0a67e5; font-weight: 600;">SMP-JRE 25 · GraalVM CE</span> — pro MC 26.x má přednost před ruční cestou výše (stáhne se automaticky při příštím spuštění).
                                     </div>
-                                    <div class="java-detected-pills" id="javaDetectedList"></div>
+                                    <details class="java-runtimes-details" id="javaRuntimesDetails">
+                                        <summary class="java-runtimes-summary">
+                                            <span class="java-runtimes-summary-left">
+                                                <span>Vybrat jinou nainstalovanou Javu</span>
+                                                <span class="java-runtimes-count" id="javaRuntimesCount"></span>
+                                            </span>
+                                            <svg class="java-runtimes-chevron ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                                <polyline points="6 9 12 15 18 9"></polyline>
+                                            </svg>
+                                        </summary>
+                                        <div class="java-runtimes-list" id="javaDetectedList"></div>
+                                    </details>
                                 </div>
 
                                 <!-- Argumenty Javy -->
@@ -1732,22 +1738,37 @@
 
                                 <!-- Vlastní proměnné prostředí -->
                                 <div class="form-group settings-block-gap settings-block-last">
-                                    <label for="customEnvVarsInput" class="setting-section-label">Vlastní proměnné
-                                        prostředí</label>
-                                    <textarea id="customEnvVarsInput" class="input-text input-textarea-mono" rows="3"
-                                        placeholder="KEY=VALUE, jeden záznam na řádek"></textarea>
+                                    <label class="setting-section-label">Vylepšení pro grafiku a zvuk</label>
                                     <div class="env-suggestions-box" id="envVarSuggestionsBox">
                                         <div class="env-suggestions-head">
-                                            <span class="env-suggestions-title">
-                                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                                                </svg>
-                                                Doporučené pro tento hardware
-                                            </span>
-                                            <span class="env-suggestions-meta" id="envVarSuggestionsMeta">Načítání hardwaru...</span>
+                                            <div class="env-suggestions-head-left">
+                                                <span class="env-suggestions-title">
+                                                    <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                                    </svg>
+                                                    Doporučeno pro tvůj počítač
+                                                </span>
+                                                <span class="env-suggestions-meta" id="envVarSuggestionsMeta">Načítání hardwaru...</span>
+                                            </div>
+                                            <button type="button" class="env-apply-all-btn" id="btnApplyRecommendedEnvVars">Zapnout doporučené</button>
                                         </div>
                                         <div class="env-suggestions-grid" id="envVarSuggestionsGrid"></div>
                                     </div>
+                                    <details class="env-raw-details" id="envRawDetails">
+                                        <summary class="env-raw-summary">
+                                            <span class="env-raw-summary-left">
+                                                <span>Pokročilá úprava proměnných (KEY=VALUE)</span>
+                                                <span class="env-raw-count" id="envRawCount"></span>
+                                            </span>
+                                            <svg class="env-raw-chevron ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                                <polyline points="6 9 12 15 18 9"></polyline>
+                                            </svg>
+                                        </summary>
+                                        <div class="env-raw-body">
+                                            <textarea id="customEnvVarsInput" class="input-text input-textarea-mono" rows="3"
+                                                placeholder="KEY=VALUE, jeden záznam na řádek"></textarea>
+                                        </div>
+                                    </details>
                                 </div>
                             </div>
                         </div>
@@ -2051,7 +2072,7 @@
                                             </span>
                                             <div class="tool-row-copy">
                                                 <strong class="tool-card-title">Údržba disku</strong>
-                                                <p class="tool-card-desc">Promaže logy, crash reporty, AOT, shader cache a dočasné soubory.</p>
+                                                <p class="tool-card-desc">Promaže logy, crash reporty, shader cache a dočasné soubory.</p>
                                                 <span id="cacheCleanerSummary" class="tool-status-text">Připraveno.</span>
                                             </div>
                                         </div>
@@ -2065,6 +2086,22 @@
                                             <div class="tool-row-progress-fill" id="cacheCleanerProgressFill"></div>
                                         </div>
                                     </div>
+
+                                    <details class="aot-clean-details" id="aotCleanDetails">
+                                        <summary class="aot-clean-summary">
+                                            <span class="aot-clean-summary-left">
+                                                <svg class="ui-icon-svg ui-icon-svg--xs aot-clean-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                                    <polyline points="6 9 12 15 18 9"></polyline>
+                                                </svg>
+                                                <span>Pokročilé: Správa AOT cache</span>
+                                            </span>
+                                            <span class="aot-clean-size" id="aotCacheSizeHint">Chráněno</span>
+                                        </summary>
+                                        <div class="aot-clean-body">
+                                            <p class="aot-clean-desc">AOT cache zrychluje start Minecraftu. Maž ji pouze při problémech se spuštěním — příští start bude dočasně pomalejší.</p>
+                                            <button type="button" class="mc-btn mc-btn-danger btn-sm" id="btnCleanAotCache">Smazat AOT cache</button>
+                                        </div>
+                                    </details>
                                 </div>
                             </div>
 
@@ -2784,12 +2821,12 @@
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <label>Paměť RAM</label>
-                    <div class="ram-slider-row">
-                        <input type="range" min="2" max="16" step="any" value="4" class="slider" id="profileRamSlider">
+                <div class="form-group ram-modal-group">
+                    <div class="ram-modal-head">
+                        <label for="profileRamSlider" style="margin-bottom: 0;">Paměť RAM</label>
                         <span class="slider-value-badge" id="profileRamValueBadge">4 GB</span>
                     </div>
+                    <input type="range" min="2" max="16" step="any" value="4" class="slider ram-modal-slider" id="profileRamSlider">
                 </div>
 
                 <div class="form-group">
@@ -3514,17 +3551,35 @@
         </div>
     </div>
 
+    <!-- Reusable Matte Obsidian Confirmation Modal -->
+    <div class="custom-modal-overlay confirm-modal-overlay" id="confirmActionModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage" aria-hidden="true">
+        <div class="confirm-action-modal">
+            <div class="confirm-modal-header">
+                <span class="confirm-modal-icon is-danger" id="confirmModalIcon" aria-hidden="true"></span>
+                <h3 class="confirm-modal-title" id="confirmModalTitle">Potvrzení akce</h3>
+            </div>
+            <div class="confirm-modal-body">
+                <p class="confirm-modal-message" id="confirmModalMessage"></p>
+                <div class="confirm-modal-detail" id="confirmModalDetail" style="display: none;"></div>
+            </div>
+            <div class="confirm-modal-footer">
+                <button type="button" class="mc-btn mc-btn-secondary" id="btnConfirmModalCancel">Zrušit</button>
+                <button type="button" class="mc-btn mc-btn-danger" id="btnConfirmModalOk">Potvrdit</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.10"></script>
-    <script src="js/app.js?v=1.9.16"></script>
-    <script src="js/servers-warden.js?v=1.0.6"></script>
-    <script src="js/profiles-launch.js?v=1.0.7"></script>
-    <script src="js/mods-catalog.js?v=1.0.12"></script>
-    <script src="js/skin-auth.js?v=1.0.1"></script>
-    <script src="js/settings-modals.js?v=1.0.15"></script>
+    <script src="js/tauri-bridge.js?v=1.6.11"></script>
+    <script src="js/app.js?v=1.9.17"></script>
+    <script src="js/servers-warden.js?v=1.0.7"></script>
+    <script src="js/profiles-launch.js?v=1.0.10"></script>
+    <script src="js/mods-catalog.js?v=1.0.13"></script>
+    <script src="js/skin-auth.js?v=1.0.2"></script>
+    <script src="js/settings-modals.js?v=1.0.17"></script>
     <script src="js/plasma-updater.js?v=1.0.6"></script>
 </body>
 

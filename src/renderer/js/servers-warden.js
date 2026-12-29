@@ -831,7 +831,13 @@
         const servers = currentConfig.servers || [];
         const target = servers.find(s => s.id === serverId);
         if (!target) return;
-        if (confirm(`Opravdu chceš smazat server "${target.name}" ze seznamu?`)) {
+        const confirmed = await showConfirmModal({
+            title: 'Smazat server?',
+            message: `Opravdu chceš smazat server "${target.name}" ze seznamu?`,
+            confirmText: 'Smazat',
+            danger: true
+        });
+        if (confirmed) {
             const filtered = servers.filter(s => s.id !== serverId);
             currentConfig.servers = filtered;
             await window.api.saveConfig({ servers: filtered });

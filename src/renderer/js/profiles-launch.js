@@ -663,7 +663,7 @@
                     <span class="spec-item spec-version">v${escapeHtml(p.version || '26.3')}</span>
                     ${isComingSoon ? '<span class="spec-divider"></span><span class="spec-item spec-coming-soon">Coming Soon</span>' : `
                     <span class="spec-divider"></span>
-                    <span class="spec-item spec-ram">${p.ramMax || 4} GB RAM</span>
+                    <span class="spec-item spec-ram">${p.ramMax || currentConfig.ramMax || 4} GB RAM</span>
                     <span class="spec-divider"></span>
                     <span class="spec-item spec-playtime">${escapeHtml(playtimeStr)}</span>
                     ${lastPlayedStr ? `<span class="spec-divider"></span><span class="spec-item spec-last">${escapeHtml(lastPlayedStr)}</span>` : ''}
@@ -706,12 +706,12 @@
                     : 'Probíhá spouštění nebo stahování jiné verze. Počkej prosím na dokončení.';
                 launchBtnAttrs += ` disabled title="${escapeHtml(blockedTooltip)}"`;
                 launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Hrát'
+                    ? '<svg class="ui-icon-svg ui-icon-svg--xs play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg> Hrát'
                     : '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout';
             } else {
                 launchBtnClass += ' mc-btn-primary';
                 launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Hrát'
+                    ? '<svg class="ui-icon-svg ui-icon-svg--xs play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg> Hrát'
                     : '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout';
             }
 
@@ -732,6 +732,9 @@
                 </div>
             ` : `
                 <div class="profile-actions">
+                    ${!isComingSoon ? `<button class="profile-tool-btn btn-profile-settings btn-play-row-settings" data-profile-id="${escapeHtml(p.id)}" title="Správa profilu (nebo dvojklik na kartu)" aria-label="Správa profilu">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                    </button>` : ''}
                     <button class="${launchBtnClass}" ${launchBtnAttrs}>
                         <span>${launchBtnContent}</span>
                     </button>
@@ -765,7 +768,7 @@
             container.innerHTML = buildCardsHtml(isProfilesTab);
             bindProfileDragReorder(container);
 
-            // Bind card click for selection
+            // Bind card click for selection + double-click to open Profile Settings
             container.querySelectorAll('.profile-row-card').forEach(card => {
                 card.addEventListener('click', (e) => {
                     if (suppressNextProfileClick) return;
@@ -776,6 +779,15 @@
                         return;
                     }
                     selectActiveProfile(pid);
+                });
+                card.addEventListener('dblclick', (e) => {
+                    if (e.target.closest('button, .profile-tool-btn, .spec-upgrade-hint')) return;
+                    const pid = card.dataset.profileId;
+                    const prof = (currentConfig.profiles || []).find(p => p.id === pid);
+                    if (isComingSoonProfile(prof)) return;
+                    if (typeof openProfileSettingsModal === 'function') {
+                        openProfileSettingsModal(pid);
+                    }
                 });
             });
 
@@ -799,7 +811,13 @@
                     if (btn.disabled) return;
                     const isThisRunning = isRunning && (runningProfileId ? pid === runningProfileId : pid === currentConfig.activeProfileId);
                     if (isThisRunning) {
-                        if (confirm('Chceš ukončit běžící Minecraft proces?')) {
+                        const killConfirmed = await showConfirmModal({
+                            title: 'Ukončit hru?',
+                            message: 'Chceš ukončit běžící Minecraft proces?',
+                            confirmText: 'Ukončit hru',
+                            danger: true
+                        });
+                        if (killConfirmed) {
                             markUserRequestedStop();
                             try {
                                 await window.api.killGame();
@@ -880,10 +898,13 @@
                         showToast('V launcheru musí zůstat alespoň jeden profil.', 'warning');
                         return;
                     }
-                    const isConfirmed = confirm(
-                        `Opravdu chceš odebrat a odinstalovat profil "${pName}"?\n\n` +
-                        `Tato akce profil odstraní a odinstaluje soubory verze, které nepoužívá žádný jiný profil.`
-                    );
+                    const isConfirmed = await showConfirmModal({
+                        title: 'Smazat profil?',
+                        message: `Opravdu chceš odebrat a odinstalovat profil "${pName}"?`,
+                        detail: 'Tato akce profil odstraní a odinstaluje soubory verze, které nepoužívá žádný jiný profil.',
+                        confirmText: 'Smazat profil',
+                        danger: true
+                    });
                     if (!isConfirmed) return;
 
                     btn.disabled = true;
@@ -984,9 +1005,15 @@
     }
 
     if (sidebarPlayBtn) {
-        sidebarPlayBtn.addEventListener('click', () => {
+        sidebarPlayBtn.addEventListener('click', async () => {
             if (isRunning) {
-                if (confirm('Chceš ukončit běžící Minecraft proces?')) {
+                const killConfirmed = await showConfirmModal({
+                    title: 'Ukončit hru?',
+                    message: 'Chceš ukončit běžící Minecraft proces?',
+                    confirmText: 'Ukončit hru',
+                    danger: true
+                });
+                if (killConfirmed) {
                     markUserRequestedStop();
                     window.api.killGame().catch(console.error);
                     resetPlayState();
@@ -1175,7 +1202,13 @@
         if (isRunning) {
             const currentRunningPid = runningProfileId || currentConfig.activeProfileId;
             if (profileId === currentRunningPid || (!profileId && currentConfig.activeProfileId === currentRunningPid)) {
-                if (confirm('Chceš ukončit běžící Minecraft proces?')) {
+                const killConfirmed = await showConfirmModal({
+                    title: 'Ukončit hru?',
+                    message: 'Chceš ukončit běžící Minecraft proces?',
+                    confirmText: 'Ukončit hru',
+                    danger: true
+                });
+                if (killConfirmed) {
                     markUserRequestedStop();
                     await window.api.killGame();
                     resetPlayState();
@@ -2176,7 +2209,13 @@
                 btn.onclick = async (e) => {
                     e.stopPropagation();
                     const fullPath = btn.dataset.path;
-                    if (!confirm('Opravdu chceš smazat tento screenshot?')) return;
+                    const confirmed = await showConfirmModal({
+                        title: 'Smazat screenshot?',
+                        message: 'Opravdu chceš trvale smazat tento screenshot?',
+                        confirmText: 'Smazat',
+                        danger: true
+                    });
+                    if (!confirmed) return;
                     try {
                         const dRes = await window.api.deleteScreenshot(fullPath);
                         if (dRes && dRes.success) {

@@ -859,7 +859,13 @@
             btn.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 const filename = btn.dataset.filename;
-                if (!confirm(`Opravdu chceš smazat soubor "${filename}" z profilu?`)) return;
+                const confirmed = await showConfirmModal({
+                    title: 'Smazat mód?',
+                    message: `Opravdu chceš smazat soubor "${filename}" z profilu?`,
+                    confirmText: 'Smazat',
+                    danger: true
+                });
+                if (!confirmed) return;
                 btn.disabled = true;
 
                 const rowItem = btn.closest('.installed-mod-row');
@@ -1039,7 +1045,13 @@
                 e.stopPropagation();
                 const fn = btn.dataset.filename;
                 const pt = btn.dataset.packType;
-                if (!confirm(`Opravdu chceš smazat "${fn}" z profilu?`)) return;
+                const confirmed = await showConfirmModal({
+                    title: 'Smazat položku?',
+                    message: `Opravdu chceš smazat "${fn}" z profilu?`,
+                    confirmText: 'Smazat',
+                    danger: true
+                });
+                if (!confirmed) return;
                 btn.disabled = true;
 
                 const rowItem = btn.closest('.installed-mod-row');
@@ -1176,7 +1188,14 @@
             btn.onclick = async () => {
                 const pid = btn.dataset.profileId;
                 const pName = btn.dataset.profileName || pid;
-                if (!confirm(`Opravdu chceš odinstalovat modpack "${pName}"?`)) return;
+                const confirmed = await showConfirmModal({
+                    title: 'Odinstalovat modpack?',
+                    message: `Opravdu chceš odinstalovat modpack "${pName}"?`,
+                    detail: 'Profil a soubory verze, které nepoužívá žádný jiný profil, budou trvale odstraněny.',
+                    confirmText: 'Odinstalovat',
+                    danger: true
+                });
+                if (!confirmed) return;
                 btn.disabled = true;
                 try {
                     const res = await window.api.deleteProfile(pid);
@@ -1987,7 +2006,13 @@
                     showToast('Nelze dohledat soubor pro smazání.', 'error');
                     return;
                 }
-                if (!confirm(`Opravdu chceš smazat "${modTitle}" z profilu?`)) return;
+                const confirmed = await showConfirmModal({
+                    title: 'Smazat mód?',
+                    message: `Opravdu chceš smazat "${modTitle}" z profilu?`,
+                    confirmText: 'Smazat',
+                    danger: true
+                });
+                if (!confirmed) return;
 
                 delBtn.disabled = true;
                 const cardRow = delBtn.closest('.mod-card-row');

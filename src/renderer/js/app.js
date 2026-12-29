@@ -1097,7 +1097,10 @@
         const reasonEl = reasonId ? document.getElementById(reasonId) : null;
         const available = opts.available !== false;
 
-        if (card) card.classList.toggle('is-unavailable', !available);
+        if (card) {
+            card.classList.toggle('is-unavailable', !available);
+            card.style.display = available ? '' : 'none';
+        }
         if (input) input.disabled = !available;
         if (reasonEl) {
             if (!available && opts.reasonText) {
@@ -1182,7 +1185,10 @@
         const labelBackendVulkan = document.getElementById('labelBackendVulkan');
         const graphicsBackendHint = document.getElementById('graphicsBackendHint');
         if (radioBackendVulkan) radioBackendVulkan.disabled = !hasVulkan;
-        if (labelBackendVulkan) labelBackendVulkan.classList.toggle('is-unavailable', !hasVulkan);
+        if (labelBackendVulkan) {
+            labelBackendVulkan.classList.toggle('is-unavailable', !hasVulkan);
+            labelBackendVulkan.style.display = hasVulkan ? '' : 'none';
+        }
         if (graphicsBackendHint) {
             graphicsBackendHint.textContent = hasVulkan ? 'Minecraft 26.2+' : 'Vulkan ICD nenalezen (použije se Výchozí)';
         }
@@ -1307,8 +1313,8 @@
         }
 
         if (nvidiaSectionBlockedReason) {
-            if (noticeEl) noticeEl.style.display = 'flex';
-            if (noticeTextEl) noticeTextEl.textContent = nvidiaSectionBlockedReason;
+            nvidiaSection.style.display = 'none';
+            if (noticeEl) noticeEl.style.display = 'none';
             setPerfCardState('cardNvidiaThreadedOpt', 'checkNvidiaThreadedOpt', 'reasonNvidiaThreadedOpt', {
                 available: false,
                 reasonText: ''
@@ -1521,10 +1527,14 @@
             const noticeLin = document.getElementById('noticeOsLinux');
 
             if (isWindows) {
-                if (detailsWin) detailsWin.open = true;
+                if (detailsWin) {
+                    detailsWin.open = true;
+                    detailsWin.style.display = '';
+                }
                 if (detailsLin) {
                     detailsLin.open = false;
                     detailsLin.classList.add('is-inactive');
+                    detailsLin.style.display = 'none';
                 }
                 if (badgeWin) {
                     badgeWin.className = 'badge-os badge-os-active';
@@ -1539,10 +1549,14 @@
                     detailsLin.querySelectorAll('input').forEach(inp => { inp.disabled = true; });
                 }
             } else {
-                if (detailsLin) detailsLin.open = true;
+                if (detailsLin) {
+                    detailsLin.open = true;
+                    detailsLin.style.display = '';
+                }
                 if (detailsWin) {
                     detailsWin.open = false;
                     detailsWin.classList.add('is-inactive');
+                    detailsWin.style.display = 'none';
                 }
                 if (badgeLin) {
                     badgeLin.className = 'badge-os badge-os-active';
@@ -1623,9 +1637,6 @@
             if (typeof syncPerformanceBootTogglesFromConfig === 'function') {
                 syncPerformanceBootTogglesFromConfig(currentConfig);
             }
-
-            const checkEnableIris = document.getElementById('checkEnableIris');
-            if (checkEnableIris) checkEnableIris.checked = currentConfig.mods?.iris === true;
 
             const checkUseSmpJre = document.getElementById('checkUseSmpJre');
             if (checkUseSmpJre) checkUseSmpJre.checked = currentConfig.useSmpJre === true;
@@ -2316,6 +2327,87 @@
         }, 4000);
     }
 
+    // ── Reusable Matte Obsidian Confirmation Modal ──────────────────────────
+    function showConfirmModal(opts = {}) {
+        const modal = document.getElementById('confirmActionModal');
+        const titleEl = document.getElementById('confirmModalTitle');
+        const msgEl = document.getElementById('confirmModalMessage');
+        const detailEl = document.getElementById('confirmModalDetail');
+        const iconEl = document.getElementById('confirmModalIcon');
+        const btnCancel = document.getElementById('btnConfirmModalCancel');
+        const btnOk = document.getElementById('btnConfirmModalOk');
+
+        if (!modal || !titleEl || !msgEl || !btnCancel || !btnOk) {
+            return Promise.resolve(false);
+        }
+
+        const danger = opts.danger !== false;
+        titleEl.textContent = opts.title || 'Potvrzení akce';
+        msgEl.textContent = opts.message || 'Opravdu chceš pokračovat?';
+
+        if (detailEl) {
+            if (opts.detail) {
+                detailEl.textContent = opts.detail;
+                detailEl.style.display = 'block';
+            } else {
+                detailEl.textContent = '';
+                detailEl.style.display = 'none';
+            }
+        }
+
+        if (iconEl) {
+            iconEl.classList.toggle('is-danger', danger);
+            iconEl.classList.toggle('is-info', !danger);
+            iconEl.innerHTML = danger
+                ? '<svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>'
+                : '<svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
+        }
+
+        btnCancel.textContent = opts.cancelText || 'Zrušit';
+        btnOk.textContent = opts.confirmText || 'Potvrdit';
+        btnOk.classList.toggle('mc-btn-danger', danger);
+        btnOk.classList.toggle('mc-btn-primary', !danger);
+
+        return new Promise((resolve) => {
+            let settled = false;
+            const cleanup = (result) => {
+                if (settled) return;
+                settled = true;
+                modal.classList.remove('active');
+                modal.setAttribute('aria-hidden', 'true');
+                btnOk.removeEventListener('click', onOk);
+                btnCancel.removeEventListener('click', onCancel);
+                modal.removeEventListener('click', onBackdrop);
+                document.removeEventListener('keydown', onKey, true);
+                resolve(result);
+            };
+            const onOk = () => cleanup(true);
+            const onCancel = () => cleanup(false);
+            const onBackdrop = (e) => {
+                if (e.target === modal) cleanup(false);
+            };
+            const onKey = (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cleanup(false);
+                }
+            };
+
+            btnOk.addEventListener('click', onOk);
+            btnCancel.addEventListener('click', onCancel);
+            modal.addEventListener('click', onBackdrop);
+            document.addEventListener('keydown', onKey, true);
+
+            modal.setAttribute('aria-hidden', 'false');
+            modal.classList.add('active');
+            requestAnimationFrame(() => {
+                if (danger) btnCancel.focus();
+                else btnOk.focus();
+            });
+        });
+    }
+
     // ── Time Formatter (Real Timestamps & Steam-style Playtime) ─────────────
     function formatPlaytime(seconds) {
         if (!seconds || seconds <= 0) return '0 min';
@@ -2468,6 +2560,7 @@
 
     function hasAnyActiveModal() {
         const ids = [
+            'confirmActionModal',
             'modalModDetails', 'modalProfileSeed', 'modalCrashAnalyzer', 'updateModal',
             'modalAddServer', 'wardenModal', 'modalFirstLaunchOptimizer', 'modalProfileSettings',
             'modalUpgradeResult', 'modalUpgradeProfile', 'modalImportProfile',

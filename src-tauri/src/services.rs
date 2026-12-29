@@ -176,6 +176,11 @@ pub fn scan_launcher_cache() -> Value {
                             temps_bytes += size;
                             "temps"
                         };
+                        if cat == "aot" {
+                            // Keep AOT stats for the tucked-away AOT reset control,
+                            // but NEVER include AOT files in normal cleanup items/totals.
+                            continue;
+                        }
                         items.push(json!({
                             "path": p.to_string_lossy(),
                             "size": size,
@@ -277,7 +282,7 @@ pub fn scan_launcher_cache() -> Value {
         }
     }
 
-    let total_bytes = logs_bytes + crashes_bytes + temps_bytes + aot_bytes + shaders_bytes + old_jars_bytes;
+    let total_bytes = logs_bytes + crashes_bytes + temps_bytes + shaders_bytes + old_jars_bytes;
     let file_count = items.len();
 
     json!({
@@ -297,14 +302,22 @@ pub fn scan_launcher_cache() -> Value {
 }
 
 pub fn clean_launcher_cache() -> Value {
+    let base_dir = get_default_game_dir();
+    let aot_dir = base_dir.join("cache").join("aot");
     let scan = scan_launcher_cache();
     let mut deleted_files = 0;
     let mut freed_bytes = 0u64;
 
     if let Some(items) = scan.get("items").and_then(|i| i.as_array()) {
         for item in items {
+            if item.get("category").and_then(|c| c.as_str()) == Some("aot") {
+                continue;
+            }
             if let Some(p_str) = item.get("path").and_then(|p| p.as_str()) {
                 let p = Path::new(p_str);
+                if p.starts_with(&aot_dir) {
+                    continue;
+                }
                 if p.exists() {
                     let size = item.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
                     if fs::remove_file(p).is_ok() {
@@ -316,7 +329,6 @@ pub fn clean_launcher_cache() -> Value {
         }
     }
 
-    let base_dir = get_default_game_dir();
     let cleanup_dirs = [
         base_dir.join("temp"),
         base_dir.join("cache"),
@@ -326,12 +338,13 @@ pub fn clean_launcher_cache() -> Value {
     for d in &cleanup_dirs {
         if d.exists() {
             // Remove empty nested directories bottom-up (e.g. cache/shaders/nvidia/GLCache/<hash>/...)
+            // while always preserving cache/aot and anything inside it.
             for entry in WalkDir::new(d)
                 .contents_first(true)
                 .into_iter()
                 .filter_map(|e| e.ok())
             {
-                if entry.file_type().is_dir() {
+                if entry.file_type().is_dir() && !entry.path().starts_with(&aot_dir) {
                     let _ = fs::remove_dir(entry.path());
                 }
             }
@@ -344,6 +357,48 @@ pub fn clean_launcher_cache() -> Value {
 
     let formatted = format_bytes(freed_bytes);
     let msg = format!("Vyčištěno {} souborů (uvolněno {})", deleted_files, formatted);
+    json!({
+        "success": true,
+        "deletedFiles": deleted_files,
+        "freedBytes": freed_bytes,
+        "formattedFreed": formatted,
+        "message": msg
+    })
+}
+
+fn clean_aot_cache_in_dir(aot_dir: &Path) -> (usize, u64) {
+    let mut deleted_files = 0usize;
+    let mut freed_bytes = 0u64;
+    if !aot_dir.exists() {
+        return (0, 0);
+    }
+    for entry in WalkDir::new(aot_dir)
+        .contents_first(true)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        let p = entry.path();
+        if entry.file_type().is_file() {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(p).is_ok() {
+                deleted_files += 1;
+                freed_bytes += size;
+            }
+        } else if entry.file_type().is_dir() && p != aot_dir {
+            let _ = fs::remove_dir(p);
+        }
+    }
+    (deleted_files, freed_bytes)
+}
+
+pub fn clean_aot_cache() -> Value {
+    let aot_dir = get_default_game_dir().join("cache").join("aot");
+    let (deleted_files, freed_bytes) = clean_aot_cache_in_dir(&aot_dir);
+    let formatted = format_bytes(freed_bytes);
+    let msg = format!(
+        "Smazána AOT cache ({} souborů, uvolněno {})",
+        deleted_files, formatted
+    );
     json!({
         "success": true,
         "deletedFiles": deleted_files,
@@ -3221,6 +3276,35 @@ mod tests {
         }
         assert_eq!(shaders, 1);
         assert_eq!(aot, 1);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_clean_aot_cache_targets_only_aot_dir() {
+        let tmp = std::env::temp_dir().join("smp_aot_clean_only_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let aot_dir = tmp.join("cache").join("aot");
+        let aot_nested = aot_dir.join("nested");
+        let shaders_dir = tmp.join("cache").join("shaders");
+        fs::create_dir_all(&aot_nested).unwrap();
+        fs::create_dir_all(&shaders_dir).unwrap();
+        fs::write(aot_nested.join("profile.aot"), vec![7u8; 1024]).unwrap();
+        fs::write(shaders_dir.join("keep.bin"), vec![9u8; 512]).unwrap();
+
+        let (deleted_files, freed_bytes) = clean_aot_cache_in_dir(&aot_dir);
+        assert_eq!(deleted_files, 1);
+        assert_eq!(freed_bytes, 1024);
+        assert!(shaders_dir.join("keep.bin").exists());
+        assert!(!aot_nested.exists());
+        assert!(aot_dir.exists());
+
+        let scan = scan_launcher_cache();
+        if let Some(items) = scan.get("items").and_then(|v| v.as_array()) {
+            assert!(items
+                .iter()
+                .all(|i| i.get("category").and_then(|c| c.as_str()) != Some("aot")));
+        }
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

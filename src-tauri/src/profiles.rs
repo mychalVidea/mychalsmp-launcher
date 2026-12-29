@@ -1245,11 +1245,18 @@ pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
     } else {
         format!("Importováno z {} • {} módů", source_base, imported_mod_count)
     };
+    let mut cfg = load_config();
+    let default_ram_max = cfg
+        .get("ramMax")
+        .and_then(|v| v.as_u64())
+        .filter(|&r| r >= 2)
+        .unwrap_or(4);
     let new_profile = json!({
         "id": profile_id,
         "name": name,
         "version": version,
         "loader": loader,
+        "ramMax": default_ram_max,
         "isImported": true,
         "optimizedChosen": if loader == "fabric" { "optimized" } else { "vanilla" },
         "desc": desc_str,
@@ -1258,8 +1265,6 @@ pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
         "playtimeSeconds": 0,
         "gameDir": instance_dir.to_string_lossy()
     });
-
-    let mut cfg = load_config();
     let mut profiles = cfg
         .get("profiles")
         .and_then(|p| p.as_array())
@@ -2014,11 +2019,20 @@ pub async fn upgrade_profile(
         )
     };
 
+    let mut cfg = load_config();
+    let inherited_ram_max = source_profile
+        .get("ramMax")
+        .or_else(|| cfg.get("ramMax"))
+        .and_then(|v| v.as_u64())
+        .filter(|&r| r >= 2)
+        .unwrap_or(4);
+
     let new_profile = json!({
         "id": new_profile_id,
         "name": format!("{} ({})", source_name, target_version),
         "version": target_version,
         "loader": loader,
+        "ramMax": inherited_ram_max,
         "optimizedChosen": if loader == "fabric" { "optimized" } else { "vanilla" },
         "desc": desc_text,
         "icon": "upgrade",
@@ -2026,8 +2040,6 @@ pub async fn upgrade_profile(
         "playtimeSeconds": 0,
         "gameDir": target_game_dir.to_string_lossy()
     });
-
-    let mut cfg = load_config();
     let mut current_profiles = cfg
         .get("profiles")
         .and_then(|p| p.as_array())

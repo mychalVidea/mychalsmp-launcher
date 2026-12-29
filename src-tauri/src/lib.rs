@@ -2041,6 +2041,11 @@ fn clean_launcher_cache() -> Value {
 }
 
 #[tauri::command]
+fn clean_aot_cache() -> Value {
+    crate::services::clean_aot_cache()
+}
+
+#[tauri::command]
 async fn check_for_updates() -> Value {
     crate::services::check_for_updates().await
 }
@@ -2538,6 +2543,7 @@ pub fn run() {
             apply_crash_fix,
             scan_launcher_cache,
             clean_launcher_cache,
+            clean_aot_cache,
             check_for_updates,
             apply_update,
             get_boot_flags,

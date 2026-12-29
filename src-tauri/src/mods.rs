@@ -391,7 +391,6 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "fast-ip-ping", slug: "fast-ip-ping", name: "Fast IP Ping", file_prefix: "fast-ip-ping" },
     OptimizationModDef { id: "fastquit", slug: "fastquit", name: "FastQuit", file_prefix: "fastquit" },
     OptimizationModDef { id: "indium", slug: "indium", name: "Indium", file_prefix: "indium" },
-    OptimizationModDef { id: "iris", slug: "iris", name: "Iris Shaders", file_prefix: "iris" },
     OptimizationModDef { id: "krypton", slug: "krypton", name: "Krypton", file_prefix: "krypton" },
     OptimizationModDef { id: "fabric-language-kotlin", slug: "fabric-language-kotlin", name: "Fabric Language Kotlin", file_prefix: "fabric-language-kotlin" },
     OptimizationModDef { id: "fzzy-config", slug: "fzzy-config", name: "Fzzy Config", file_prefix: "fzzy_config" },
@@ -5949,7 +5948,7 @@ mod tests {
 
         let enabled_iris = json!({ "iris": true });
         let missing_iris = collect_missing_optimization_mods(&tmp, &enabled_iris, "26.3", &unavailable, now);
-        assert!(missing_iris.iter().any(|m| m.id == "iris"), "iris should sync when explicitly enabled");
+        assert!(!missing_iris.iter().any(|m| m.id == "iris"), "iris must not be part of default optimization mods");
 
         let _ = fs::remove_dir_all(&tmp);
     }

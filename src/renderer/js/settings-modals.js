@@ -31,21 +31,37 @@
     }
 
     // ── Java & Settings Handlers ────────────────────────────────────────────
+    function splitJavaLabel(rawLabel) {
+        const str = String(rawLabel || '').trim();
+        const m = str.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+        if (m) {
+            return { name: m[1].trim(), pathHint: m[2].trim() };
+        }
+        return { name: str || 'Java', pathHint: '' };
+    }
+
     async function detectAvailableJavas() {
         try {
             const list = await window.api.getAvailableJavas();
+            const countEl = document.getElementById('javaRuntimesCount');
+            const detailsEl = document.getElementById('javaRuntimesDetails');
             if (javaDetectedList) {
                 if (list && list.length > 0) {
-                    javaDetectedList.innerHTML = list.map(j => `
-                        <span class="java-pill" data-path="${escapeHtml(j.path)}" title="${escapeHtml(j.path)}">
-                            ${escapeHtml(j.label)}
-                        </span>
-                    `).join('');
+                    if (countEl) countEl.textContent = `(${list.length})`;
+                    const currentPath = (javaPathInput?.value || '').trim();
+                    javaDetectedList.innerHTML = list.map(j => {
+                        const parsed = splitJavaLabel(j.label);
+                        const isActive = currentPath && currentPath === String(j.path || '').trim();
+                        const checkSvg = isActive
+                            ? '<svg class="java-runtime-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                            : '';
+                        return `<button type="button" class="java-runtime-option${isActive ? ' is-active' : ''}" data-path="${escapeHtml(j.path)}" title="${escapeHtml(j.path)}"><span class="java-runtime-name">${escapeHtml(parsed.name)}</span><span class="java-runtime-path">${escapeHtml(j.path)}</span>${checkSvg}</button>`;
+                    }).join('');
 
-                    javaDetectedList.querySelectorAll('.java-pill').forEach(pill => {
-                        pill.addEventListener('click', () => {
+                    javaDetectedList.querySelectorAll('.java-runtime-option').forEach(opt => {
+                        opt.addEventListener('click', () => {
                             if (javaPathInput) {
-                                const chosen = pill.dataset.path || '';
+                                const chosen = opt.dataset.path || '';
                                 javaPathInput.value = chosen;
                                 const chk = document.getElementById('checkUseSmpJre');
                                 if (chk) {
@@ -53,7 +69,13 @@
                                     chk.checked = lower.includes('smp-jre-25') || lower.includes('graalvm');
                                     syncSmpJreRuntimeHint();
                                 }
+                                javaDetectedList.querySelectorAll('.java-runtime-option').forEach(el => {
+                                    const active = (el.dataset.path || '') === chosen;
+                                    el.classList.toggle('is-active', active);
+                                });
+                                if (detailsEl) detailsEl.open = false;
                                 autoSaveSettings(true);
+                                detectAvailableJavas();
                             }
                         });
                     });
@@ -62,7 +84,8 @@
                         sideJavaBadge.textContent = 'Java 25';
                     }
                 } else {
-                    javaDetectedList.innerHTML = `<span class="java-pill">Java 25 · automaticky</span>`;
+                    if (countEl) countEl.textContent = '';
+                    javaDetectedList.innerHTML = `<div class="java-runtime-empty">Java 25 · automaticky</div>`;
                 }
             }
         } catch (e) { }
@@ -154,7 +177,6 @@
         const enableAotCache = checkEnableAotCache
             ? (checkEnableAotCache.checked ? (prevAotMode === 'on' ? 'on' : 'auto') : 'off')
             : prevAotMode;
-        const checkEnableIris = document.getElementById('checkEnableIris');
         const checkUseSmpJre = document.getElementById('checkUseSmpJre');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
@@ -186,8 +208,7 @@
             modernfixLazyBoot,
             useSmpJre: checkUseSmpJre ? checkUseSmpJre.checked : false,
             mods: {
-                ...(currentConfig?.mods || {}),
-                iris: checkEnableIris ? checkEnableIris.checked : false
+                ...(currentConfig?.mods || {})
             },
             customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
@@ -472,10 +493,7 @@
         radio.addEventListener('change', () => autoSaveSettings(true));
     });
 
-    const checkEnableIrisEl = document.getElementById('checkEnableIris');
-    if (checkEnableIrisEl) {
-        checkEnableIrisEl.addEventListener('change', () => autoSaveSettings(true));
-    }
+
 
     const checkUseSmpJreEl = document.getElementById('checkUseSmpJre');
     if (checkUseSmpJreEl) {
@@ -536,27 +554,35 @@
         if (isWindows) {
             if (isVulkan) {
                 list.push({
+                    title: 'Bez Steam Overlay konfliktu',
                     key: 'DISABLE_VK_LAYER_VALVE_steam_overlay_1',
                     value: '1',
-                    desc: 'Vypne Steam Overlay Vulkan vrstvu (stabilnější frametime a méně konfliktů).'
+                    recommended: true,
+                    desc: 'Stabilnější FPS a méně záseků ve Vulkanu.'
                 });
                 list.push({
+                    title: 'Bez Epic Overlay konfliktu',
                     key: 'DISABLE_VK_LAYER_EOS_OVERLAY_1',
                     value: '1',
-                    desc: 'Vypne Epic Games Overlay Vulkan vrstvu pro nižší režii snímků.'
+                    recommended: true,
+                    desc: 'Nižší režie snímků ve Vulkanu.'
                 });
                 if (info?.hasAmdGpu && info?.isHybridGpu) {
                     list.push({
+                        title: 'Oprava AMD přepínání GPU',
                         key: 'DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1',
                         value: '1',
-                        desc: 'Obchází přepínací vrstvu AMD Switchable Graphics při problémech s Vulkanem.'
+                        recommended: true,
+                        desc: 'Obchází problémovou přepínací vrstvu ve Vulkanu.'
                     });
                 }
             }
             list.push({
+                title: 'Rychlejší odezva zvuku',
                 key: 'ALSOFT_DRIVERS',
                 value: 'wasapi',
-                desc: 'Použije nativní Windows WASAPI audio backend v OpenAL (nižší latence zvuku).'
+                recommended: true,
+                desc: 'Nativní Windows WASAPI pro nižší latenci zvuku.'
             });
             return list;
         }
@@ -566,85 +592,111 @@
         if (isVulkan) {
             if (info?.hasNvidiaProprietary) {
                 list.push({
+                    title: 'Trvalá shader cache NVIDIA',
                     key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
                     value: '1',
-                    desc: 'Zabrání mazání diskové shader cache NVIDIA (platí pro Vulkan i OpenGL).'
+                    recommended: true,
+                    desc: 'Už se nebudou mazat uložené shadery.'
                 });
                 list.push({
+                    title: '4 GB cache pro shadery',
                     key: '__GL_SHADER_DISK_CACHE_SIZE',
                     value: '4294967296',
-                    desc: 'Zvětší limit NVIDIA shader cache na 4 GB pro rychlejší načítání Vulkan pipeline.'
+                    recommended: true,
+                    desc: 'Rychlejší načítání a méně záseků ve hře.'
                 });
                 if (info?.isHybridGpu) {
                     list.push({
+                        title: 'Vynutit grafiku NVIDIA',
                         key: '__VK_LAYER_NV_optimus',
                         value: 'NVIDIA_only',
-                        desc: 'Vynutí dedikovanou NVIDIA GPU ve Vulkanu na hybridních sestavách.'
+                        recommended: true,
+                        desc: 'Na notebooku vždy použije herní GPU.'
                     });
                 }
             }
             if (info?.hasAmdGpu) {
                 list.push({
+                    title: 'Plynulejší shadery AMD (GPL)',
                     key: 'RADV_PERFTEST',
                     value: 'gpl',
-                    desc: 'RADV Graphics Pipeline Library — minimalizuje záseky při kompilaci Vulkan shaderů.'
+                    recommended: true,
+                    desc: 'Minimalizuje záseky při načítání shaderů.'
                 });
                 list.push({
+                    title: 'Rychlý ovladač RADV',
                     key: 'AMD_VULKAN_ICD',
                     value: 'RADV',
-                    desc: 'Vynutí rychlý open-source Vulkan ovladač RADV (místo AMDVLK).'
+                    recommended: true,
+                    desc: 'Použije rychlejší open-source Vulkan ovladač.'
                 });
             }
             if (hasAmdOrIntel) {
                 list.push({
+                    title: 'Nejrychlejší odezva (bez VSync)',
                     key: 'MESA_VK_WSI_PRESENT_MODE',
                     value: 'immediate',
-                    desc: 'Vypne Vulkan VSync v Mesa WSI pro maximální FPS a nejnižší input lag.'
+                    recommended: true,
+                    desc: 'Maximální FPS a nejnižší input lag v Mesa.'
                 });
                 list.push({
+                    title: '4 GB shader cache Mesa',
                     key: 'MESA_SHADER_CACHE_MAX_SIZE',
                     value: '4G',
-                    desc: 'Rozšíří diskovou cache Vulkan shaderů Mesa na 4 GB.'
+                    recommended: true,
+                    desc: 'Větší cache pro rychlejší načítání světa.'
                 });
             }
         } else {
             if (hasAmdOrIntel || !info?.hasNvidiaProprietary) {
                 list.push({
+                    title: 'Vícevláknový OpenGL',
                     key: 'mesa_glthread',
                     value: 'true',
-                    desc: 'Vícevláknový OpenGL v ovladači Mesa (vyšší FPS na multi-core CPU).'
+                    recommended: true,
+                    desc: 'Vyšší FPS na vícejádrovém procesoru.'
                 });
                 list.push({
+                    title: '2 GB shader cache Mesa',
                     key: 'MESA_SHADER_CACHE_MAX_SIZE',
                     value: '2G',
-                    desc: 'Rozšíří diskovou cache shaderů Mesa pro plynulejší načítání chunků.'
+                    recommended: true,
+                    desc: 'Plynulejší načítání chunků.'
                 });
             }
             if (info?.hasNvidiaProprietary) {
                 list.push({
+                    title: 'Trvalá shader cache NVIDIA',
                     key: '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP',
                     value: '1',
-                    desc: 'Zabrání ořezávání NVIDIA shader cache mezi spuštěními.'
+                    recommended: true,
+                    desc: 'Shadery zůstanou uložené mezi spuštěními.'
                 });
                 list.push({
+                    title: 'Nižší input lag NVIDIA',
                     key: '__GL_MaxFramesAllowed',
                     value: '1',
-                    desc: 'Omezí frontu předrenderovaných snímků v OpenGL ovladači NVIDIA (nižší input lag).'
+                    recommended: true,
+                    desc: 'Zmenší frontu předrenderovaných snímků.'
                 });
             }
         }
 
         list.push({
+            title: 'Rychlejší odezva zvuku',
             key: 'PULSE_LATENCY_MSEC',
             value: '30',
-            desc: 'Nižší latence zvuku v PipeWire/PulseAudio bez praskání.'
+            recommended: true,
+            desc: 'Nižší latence zvuku bez praskání.'
         });
         list.push({
+            title: 'FPS a frametime graf (MangoHud)',
             key: 'MANGOHUD',
             value: '1',
+            recommended: false,
             desc: isVulkan
-                ? 'Zapne MangoHud překryv s FPS a frametime grafem (nativní Vulkan vrstva).'
-                : 'Zapne MangoHud překryv s FPS a frametime grafem (je-li nainstalován).'
+                ? 'Volitelný překryv FPS ve hře (Vulkan vrstva).'
+                : 'Volitelný překryv FPS ve hře (je-li nainstalován).'
         });
         return list;
     }
@@ -735,6 +787,50 @@
         }
 
         const activeMap = parseEnvLinesMap(input ? input.value : '');
+        const rawCountEl = document.getElementById('envRawCount');
+        if (rawCountEl) {
+            rawCountEl.textContent = activeMap.size > 0 ? `(${activeMap.size} aktivních)` : '';
+        }
+
+        const applyAllBtn = document.getElementById('btnApplyRecommendedEnvVars');
+        const recommendedItems = suggestions.filter(item => item.recommended !== false);
+        const allRecommendedApplied = recommendedItems.length > 0
+            && recommendedItems.every(item => activeMap.has(item.key) && activeMap.get(item.key) === item.value);
+        if (applyAllBtn) {
+            if (recommendedItems.length === 0) {
+                applyAllBtn.style.display = 'none';
+            } else {
+                applyAllBtn.style.display = 'inline-flex';
+                applyAllBtn.disabled = allRecommendedApplied;
+                applyAllBtn.classList.toggle('is-complete', allRecommendedApplied);
+                applyAllBtn.textContent = allRecommendedApplied ? '✓ Doporučené zapnuty' : 'Zapnout doporučené';
+                applyAllBtn.onclick = () => {
+                    if (!input) return;
+                    const lines = String(input.value || '').split(/\r?\n/).filter(l => l.trim().length > 0);
+                    for (const item of recommendedItems) {
+                        let foundIdx = -1;
+                        for (let i = 0; i < lines.length; i++) {
+                            const t = lines[i].trim();
+                            if (!t || t.startsWith('#')) continue;
+                            const eq = t.indexOf('=');
+                            if (eq > 0 && t.slice(0, eq).trim() === item.key) {
+                                foundIdx = i;
+                                break;
+                            }
+                        }
+                        if (foundIdx >= 0) {
+                            lines[foundIdx] = `${item.key}=${item.value}`;
+                        } else {
+                            lines.push(`${item.key}=${item.value}`);
+                        }
+                    }
+                    input.value = lines.join('\n');
+                    renderEnvVarSuggestions(cachedSystemInfo);
+                    autoSaveSettings(true);
+                };
+            }
+        }
+
         const blockedGlKeys = isVulkan
             ? Array.from(activeMap.keys()).filter(k => OPENGL_ONLY_ENV_KEYS.has(k.replace(/^export\s+/i, '').trim()))
             : [];
@@ -747,14 +843,16 @@
             : '';
 
         if (suggestions.length === 0) {
-            grid.innerHTML = blockedNoticeHtml + '<div class="env-suggestions-empty">Vlastní KEY=VALUE můžete přidat ručně do pole výše.</div>';
+            grid.innerHTML = blockedNoticeHtml + '<div class="env-suggestions-empty">Vlastní KEY=VALUE můžete přidat ručně v pokročilé úpravě níže.</div>';
         } else {
             grid.innerHTML = blockedNoticeHtml + suggestions.map(item => {
+                const kv = `${item.key}=${item.value}`;
                 const isApplied = activeMap.has(item.key) && activeMap.get(item.key) === item.value;
                 const iconSvg = isApplied
                     ? '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
                     : '<svg class="env-suggest-action" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-                return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}"><div class="env-suggest-body"><div class="env-suggest-kv">${escapeHtml(item.key)}=${escapeHtml(item.value)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div></div>${iconSvg}</button>`;
+                const labelTitle = item.title || kv;
+                return `<button type="button" class="env-suggest-card${isApplied ? ' is-applied' : ''}" data-env-key="${escapeHtml(item.key)}" data-env-val="${escapeHtml(item.value)}" title="${escapeHtml(kv)}"><div class="env-suggest-body"><div class="env-suggest-title">${escapeHtml(labelTitle)}</div><div class="env-suggest-desc">${escapeHtml(item.desc)}</div><div class="env-suggest-code">${escapeHtml(kv)}</div></div>${iconSvg}</button>`;
             }).join('');
         }
 
@@ -879,13 +977,17 @@
                 setCacheBusy(true, '', 1);
                 if (cacheCleanerSummary) {
                     const parts = [`${res.fileCount} souborů`, res.formattedSize];
-                    if (res.breakdown?.aot?.count > 0) parts.push(`AOT ${res.breakdown.aot.formatted}`);
                     if (res.breakdown?.shaders?.count > 0) parts.push(`shadery ${res.breakdown.shaders.formatted}`);
                     if (res.breakdown?.logs?.count > 0) parts.push(`logy ${res.breakdown.logs.formatted}`);
                     if (res.breakdown?.crashes?.count > 0) parts.push(`crashe ${res.breakdown.crashes.formatted}`);
                     if (res.breakdown?.temps?.count > 0) parts.push(`dočasné ${res.breakdown.temps.formatted}`);
                     if (res.breakdown?.oldJars?.count > 0) parts.push(`staré verze ${res.breakdown.oldJars.formatted}`);
                     cacheCleanerSummary.textContent = parts.join(' · ');
+                }
+                const aotSizeHint = document.getElementById('aotCacheSizeHint');
+                if (aotSizeHint) {
+                    const aotFormatted = res.breakdown?.aot?.formatted || '0 B';
+                    aotSizeHint.textContent = `AOT: ${aotFormatted}`;
                 }
                 setTimeout(() => setCacheBusy(false, '', 0), 380);
             } catch (err) {
@@ -934,6 +1036,36 @@
             } finally {
                 btnCleanCache.disabled = false;
                 if (btnScanCache) btnScanCache.disabled = false;
+            }
+        });
+    }
+
+    const btnCleanAotCache = document.getElementById('btnCleanAotCache');
+    if (btnCleanAotCache) {
+        btnCleanAotCache.addEventListener('click', async () => {
+            const confirmed = await showConfirmModal({
+                title: 'Smazat AOT cache?',
+                message: 'Opravdu chceš smazat předkompilovanou AOT cache?',
+                detail: 'Příští spuštění Minecraftu bude výrazně pomalejší, než se optimalizační cache vytvoří znovu.',
+                confirmText: 'Smazat AOT cache',
+                danger: true
+            });
+            if (!confirmed) return;
+
+            btnCleanAotCache.disabled = true;
+            try {
+                const res = await window.api.cleanAotCache();
+                const aotSizeHint = document.getElementById('aotCacheSizeHint');
+                if (aotSizeHint) aotSizeHint.textContent = 'AOT: 0 B';
+                const msg = (res && res.message) || 'AOT cache byla smazána.';
+                showToast(msg, 'success');
+                appendLog(`[AOT CACHE] ${msg}`);
+                const aotDetails = document.getElementById('aotCleanDetails');
+                if (aotDetails) aotDetails.open = false;
+            } catch (err) {
+                showToast(`Chyba mazání AOT cache: ${err.message}`, 'error');
+            } finally {
+                btnCleanAotCache.disabled = false;
             }
         });
     }
@@ -2370,7 +2502,14 @@
                 showToast('Nelze smazat profil během stahování nebo spouštění.', 'warning');
                 return;
             }
-            if (!confirm(`Opravdu chceš smazat a odinstalovat profil "${pName}"?\n\nTato akce profil trvale odstraní a odinstaluje soubory verze, které nepoužívá žádný jiný profil.`)) return;
+            const confirmed = await showConfirmModal({
+                title: 'Smazat profil?',
+                message: `Opravdu chceš trvale smazat profil "${pName}"?`,
+                detail: 'Odstraní se konfigurace profilu i soubory verze, které nepoužívá žádný jiný profil.',
+                confirmText: 'Smazat profil',
+                danger: true
+            });
+            if (!confirmed) return;
 
             btnDeleteCurrentProfile.disabled = true;
             btnDeleteCurrentProfile.innerHTML = '<span>Probíhá mazání...</span>';
@@ -2414,10 +2553,13 @@
     const btnResetLauncherData = document.getElementById('btnResetLauncherData');
     if (btnResetLauncherData) {
         btnResetLauncherData.addEventListener('click', async () => {
-            const confirmReset = confirm(
-                'VAROVÁNÍ: Opravdu chceš smazat veškerá data launcheru?\n\n' +
-                'Tato akce vymaže všechny stažené verze, instance, konfigurace a vrátí launcher do výchozího stavu.'
-            );
+            const confirmReset = await showConfirmModal({
+                title: 'Resetovat data launcheru?',
+                message: 'Opravdu chceš smazat veškerá data launcheru?',
+                detail: 'Trvale se vymažou všechny stažené verze, profily, módy a nastavení a launcher se vrátí do výchozího stavu.',
+                confirmText: 'Smazat vše',
+                danger: true
+            });
             if (!confirmReset) return;
 
             btnResetLauncherData.disabled = true;
@@ -2434,13 +2576,12 @@
                         renderProfilesList();
                         renderModsProfileDropdown();
                         refreshVersionStatuses();
-                        alert('Data launcheru byla smazána.');
                     }, 500);
                 } else {
-                    alert('Chyba při mazání dat: ' + (res.error || 'Neznámá chyba'));
+                    showToast('Chyba při mazání dat: ' + (res?.error || 'Neznámá chyba'), 'error');
                 }
             } catch (e) {
-                alert('Chyba: ' + e.message);
+                showToast('Chyba: ' + e.message, 'error');
             } finally {
                 btnResetLauncherData.disabled = false;
                 btnResetLauncherData.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--red" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> <span>Smazat data launcheru</span>';
