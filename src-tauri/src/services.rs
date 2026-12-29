@@ -1449,6 +1449,13 @@ fn detect_linux_vulkan() -> bool {
 }
 
 pub fn detect_system_capabilities() -> SystemCapabilities {
+    static SYSTEM_CAPS_CACHE: std::sync::OnceLock<SystemCapabilities> = std::sync::OnceLock::new();
+    SYSTEM_CAPS_CACHE
+        .get_or_init(detect_system_capabilities_uncached)
+        .clone()
+}
+
+fn detect_system_capabilities_uncached() -> SystemCapabilities {
     let platform = std::env::consts::OS.to_string();
     let arch = std::env::consts::ARCH.to_string();
     let cpu_cores = std::thread::available_parallelism()

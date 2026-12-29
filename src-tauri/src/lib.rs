@@ -599,46 +599,70 @@ async fn execute_game_launch(
             .unwrap_or(false);
 
         let tl_mods = std::time::Instant::now();
-        if is_mychal_srv {
-            let _ = app_clone.emit(
-                "launch-progress",
-                json!({ "percent": 65, "text": "Warden kontrola modifikací..." }),
-            );
-            let pid_warden = pid_clone.clone();
-            let warden_scan = tokio::task::spawn_blocking(move || {
-                crate::warden::scan_profile_mods_warden(Some(&pid_warden))
-            })
-            .await
-            .unwrap_or_else(|_| json!({ "violations": [] }));
-            if let Some(violations) = warden_scan.get("violations").and_then(|v| v.as_array()) {
-                if !violations.is_empty() {
-                    let _ = crate::warden::disable_all_illegal_mods(Some(&pid_clone));
-                }
-            }
-        }
-
         let is_external_modpack = profile
             .get("modpackProjectId")
             .and_then(|v| v.as_str())
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
-        if loader_type.eq_ignore_ascii_case("vanilla") {
-            if let Err(e) = crate::mods::ensure_smpclient_vanilla_brand_jar(Some(&app_clone), &base_dir) {
-                eprintln!("[MODS] Varování při instalaci smpclient-brand.jar: {}", e);
-            }
-        } else {
-            if !is_external_modpack || mc_ver_owned.starts_with("26.") {
+        let mods_dir = prof_dir.join("mods");
+        let pre_mods_fp = crate::launcher::compute_mods_dir_fingerprint(&mods_dir);
+        let scan_key = format!("{}|{}|{}", pid_clone, loader_type, is_mychal_srv);
+
+        if !crate::launcher::is_mods_scan_cached_clean(&scan_key, &pre_mods_fp) {
+            if loader_type.eq_ignore_ascii_case("vanilla") {
+                if let Err(e) = crate::mods::ensure_smpclient_vanilla_brand_jar(Some(&app_clone), &base_dir) {
+                    eprintln!("[MODS] Varování při instalaci smpclient-brand.jar: {}", e);
+                }
+            } else if !is_external_modpack || mc_ver_owned.starts_with("26.") {
                 if let Err(e) = crate::mods::ensure_core_smpclient_mods(Some(&app_clone), &prof_dir, loader_type) {
                     eprintln!("[MODS] Varování při instalaci smpclient.jar do {}: {}", prof_dir.display(), e);
                 }
             }
-            let pid_col = pid_clone.clone();
-            let prof_compat = prof_dir.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = crate::mods::resolve_profile_mod_collisions(Some(&pid_col));
-                let _ = crate::launcher::resolve_mod_compatibility(&prof_compat.join("mods"));
-            })
-            .await;
+
+            if is_mychal_srv {
+                let _ = app_clone.emit(
+                    "launch-progress",
+                    json!({ "percent": 65, "text": "Warden kontrola modifikací..." }),
+                );
+            }
+
+            let warden_fut = {
+                let pid_warden = pid_clone.clone();
+                let run_warden = is_mychal_srv;
+                tokio::task::spawn_blocking(move || {
+                    if run_warden {
+                        Some(crate::warden::scan_profile_mods_warden(Some(&pid_warden)))
+                    } else {
+                        None
+                    }
+                })
+            };
+            let compat_fut = {
+                let pid_col = pid_clone.clone();
+                let prof_compat = prof_dir.clone();
+                let run_compat = !loader_type.eq_ignore_ascii_case("vanilla");
+                tokio::task::spawn_blocking(move || {
+                    if run_compat {
+                        let _ = crate::mods::resolve_profile_mod_collisions(Some(&pid_col));
+                        let _ = crate::launcher::resolve_mod_compatibility(&prof_compat.join("mods"));
+                    }
+                })
+            };
+
+            let (warden_res, _) = tokio::join!(warden_fut, compat_fut);
+            let mut has_violations = false;
+            if let Ok(Some(warden_scan)) = warden_res {
+                if let Some(violations) = warden_scan.get("violations").and_then(|v| v.as_array()) {
+                    if !violations.is_empty() {
+                        has_violations = true;
+                        let _ = crate::warden::disable_all_illegal_mods(Some(&pid_clone));
+                    }
+                }
+            }
+            if !has_violations {
+                let post_fp = crate::launcher::compute_mods_dir_fingerprint(&mods_dir);
+                crate::launcher::mark_mods_scan_cached_clean(&scan_key, &post_fp);
+            }
         }
         crate::mods::ensure_default_options_and_servers(&prof_dir);
         if !is_shadow {
@@ -2597,7 +2621,7 @@ pub fn run() {
                     .unwrap_or("")
                     .trim();
                 let base_dir = crate::config::get_default_game_dir();
-                let _ = crate::launcher::prewarm_launch_environment_full(
+                if let Ok((entry, _)) = crate::launcher::prewarm_launch_environment_full(
                     &boot_cfg,
                     &pid,
                     mc_ver,
@@ -2605,7 +2629,40 @@ pub fn run() {
                     custom_java,
                     &base_dir,
                 )
-                .await;
+                .await
+                {
+                    let warm_java = entry.java_path.clone();
+                    let warm_pid = pid.clone();
+                    let warm_loader = loader.to_string();
+                    let warm_prof_dir = crate::config::resolve_profile_dir(&boot_cfg, Some(&pid));
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = crate::services::detect_system_capabilities();
+                        let _ = crate::launcher::detect_gpu_vram_mb(crate::launcher::TargetOs::current());
+                        let _ = crate::launcher::get_java_major_version(&warm_java);
+                        if !warm_loader.eq_ignore_ascii_case("vanilla") {
+                            let _ = crate::mods::resolve_profile_mod_collisions(Some(&warm_pid));
+                            let _ = crate::launcher::resolve_mod_compatibility(&warm_prof_dir.join("mods"));
+                            let warden_scan = crate::warden::scan_profile_mods_warden(Some(&warm_pid));
+                            let has_violations = warden_scan
+                                .get("violations")
+                                .and_then(|v| v.as_array())
+                                .map(|a| !a.is_empty())
+                                .unwrap_or(false);
+                            if !has_violations {
+                                let fp = crate::launcher::compute_mods_dir_fingerprint(&warm_prof_dir.join("mods"));
+                                crate::launcher::mark_mods_scan_cached_clean(
+                                    &format!("{}|{}|true", warm_pid, warm_loader),
+                                    &fp,
+                                );
+                                crate::launcher::mark_mods_scan_cached_clean(
+                                    &format!("{}|{}|false", warm_pid, warm_loader),
+                                    &fp,
+                                );
+                            }
+                        }
+                    })
+                    .await;
+                }
             });
 
             // Setup Native System Tray (SMPClient)

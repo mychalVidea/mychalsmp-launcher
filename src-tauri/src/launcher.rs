@@ -1079,39 +1079,42 @@ pub fn detect_gpu_vram_mb(target_os: TargetOs) -> Option<u64> {
     if target_os != TargetOs::Linux {
         return None;
     }
-    let mut best_mb: u64 = 0;
-    if let Ok(entries) = fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let p = entry.path().join("device").join("mem_info_vram_total");
-            if let Ok(raw) = fs::read_to_string(p) {
-                if let Ok(bytes) = raw.trim().parse::<u64>() {
-                    let mb = bytes / (1024 * 1024);
-                    if mb > best_mb {
-                        best_mb = mb;
+    static GPU_VRAM_MB_CACHE: OnceLock<Option<u64>> = OnceLock::new();
+    *GPU_VRAM_MB_CACHE.get_or_init(|| {
+        let mut best_mb: u64 = 0;
+        if let Ok(entries) = fs::read_dir("/sys/class/drm") {
+            for entry in entries.flatten() {
+                let p = entry.path().join("device").join("mem_info_vram_total");
+                if let Ok(raw) = fs::read_to_string(p) {
+                    if let Ok(bytes) = raw.trim().parse::<u64>() {
+                        let mb = bytes / (1024 * 1024);
+                        if mb > best_mb {
+                            best_mb = mb;
+                        }
                     }
                 }
             }
         }
-    }
-    if best_mb > 0 {
-        return Some(best_mb);
-    }
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-    {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                if let Ok(mb) = line.trim().parse::<u64>() {
-                    if mb > best_mb {
-                        best_mb = mb;
+        if best_mb > 0 {
+            return Some(best_mb);
+        }
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    if let Ok(mb) = line.trim().parse::<u64>() {
+                        if mb > best_mb {
+                            best_mb = mb;
+                        }
                     }
                 }
             }
         }
-    }
-    if best_mb > 0 { Some(best_mb) } else { None }
+        if best_mb > 0 { Some(best_mb) } else { None }
+    })
 }
 
 /// Returns true for <= 1.5 GB VRAM GPUs and known legacy 1 GB / low-VRAM chips.
@@ -2439,6 +2442,25 @@ pub fn get_java_major_version(bin_path: &Path) -> u32 {
     if !bin_path.exists() {
         return 0;
     }
+    static JAVA_MAJOR_CACHE: OnceLock<Mutex<HashMap<(PathBuf, u64, u128), u32>>> = OnceLock::new();
+    let cache_key = fs::metadata(bin_path).ok().map(|meta| {
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        (bin_path.to_path_buf(), meta.len(), mtime_nanos)
+    });
+    if let Some(ref key) = cache_key {
+        if let Ok(guard) = JAVA_MAJOR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+            if let Some(&major) = guard.get(key) {
+                if major > 0 {
+                    return major;
+                }
+            }
+        }
+    }
     let test_bin = resolve_java_console_binary(bin_path);
     let mut cmd = std::process::Command::new(&test_bin);
     cmd.arg("-version");
@@ -2460,7 +2482,15 @@ pub fn get_java_major_version(bin_path: &Path) -> u32 {
         Err(_) => return 0,
     };
 
-    parse_java_version_output(&output)
+    let major = parse_java_version_output(&output);
+    if major > 0 {
+        if let Some(key) = cache_key {
+            if let Ok(mut guard) = JAVA_MAJOR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+                guard.insert(key, major);
+            }
+        }
+    }
+    major
 }
 
 pub fn test_java_executable(bin_path: &Path, min_major: u32) -> bool {
@@ -4999,10 +5029,76 @@ pub fn recommended_ram_gb_for_total_gb(total_ram_gb: u32) -> u32 {
 }
 
 fn detect_recommended_ram_gb() -> u32 {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_memory();
-    let total_gb = (sys.total_memory() / (1024 * 1024 * 1024)).max(1) as u32;
-    recommended_ram_gb_for_total_gb(total_gb)
+    static RECOMMENDED_RAM_GB_CACHE: OnceLock<u32> = OnceLock::new();
+    *RECOMMENDED_RAM_GB_CACHE.get_or_init(|| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let total_gb = (sys.total_memory() / (1024 * 1024 * 1024)).max(1) as u32;
+        recommended_ram_gb_for_total_gb(total_gb)
+    })
+}
+
+fn clean_mods_scan_cache_slot() -> &'static Mutex<HashMap<String, String>> {
+    static CLEAN_MODS_SCAN_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CLEAN_MODS_SCAN_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn compute_mods_dir_fingerprint(mods_dir: &Path) -> String {
+    let Ok(entries) = fs::read_dir(mods_dir) else {
+        return String::new();
+    };
+    let mut items: Vec<(String, u64, u128)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("jar")) != Some(true) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        items.push((name, meta.len(), mtime_nanos));
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::with_capacity(items.len() * 48);
+    for (name, len, mtime) in items {
+        out.push_str(&name);
+        out.push(':');
+        out.push_str(&len.to_string());
+        out.push(':');
+        out.push_str(&mtime.to_string());
+        out.push(';');
+    }
+    out
+}
+
+pub fn is_mods_scan_cached_clean(cache_key: &str, fingerprint: &str) -> bool {
+    if fingerprint.is_empty() {
+        return false;
+    }
+    clean_mods_scan_cache_slot()
+        .lock()
+        .ok()
+        .and_then(|g| g.get(cache_key).map(|v| v == fingerprint))
+        .unwrap_or(false)
+}
+
+pub fn mark_mods_scan_cached_clean(cache_key: &str, fingerprint: &str) {
+    if fingerprint.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = clean_mods_scan_cache_slot().lock() {
+        g.insert(cache_key.to_string(), fingerprint.to_string());
+    }
 }
 
 fn is_stock_zgc_default(custom_jvm: &str) -> bool {

@@ -11063,6 +11063,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-shrink: 0;
     padding: 12px 18px;
     gap: 12px;
     background: rgba(18, 20, 31, 0.6);
@@ -11078,7 +11079,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 
 /* Pre-Launch Doctor — Zdraví profilu (Matte Obsidian Hairline Bar) */
 .profile-health-bar {
-    margin: 10px 16px 2px;
+    flex-shrink: 0;
+    margin: 10px 16px 4px;
     background: #121215;
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 10px;
@@ -11323,7 +11325,8 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     flex-direction: column;
     gap: 4px;
     padding: 10px 16px;
-    max-height: calc(100vh - 210px);
+    flex: 1 1 0;
+    min-height: 0;
     overflow-y: auto;
 }
 
@@ -15027,7 +15030,8 @@ summary:focus-visible,
 
 /* ── Automatic Mod Bisect Bar (Matte Obsidian) ── */
 .mod-bisect-bar {
-    margin: 0 0 10px;
+    flex-shrink: 0;
+    margin: 6px 16px 4px;
     padding: 9px 12px;
     background: #121215;
     border: 1px solid rgba(10, 103, 229, 0.35);
