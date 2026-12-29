@@ -2580,6 +2580,42 @@ pub fn cancel_launch() -> bool {
     true
 }
 
+async fn terminate_pid_gracefully_then_kill(target_pid: u32, exited_flag: &AtomicBool) {
+    if exited_flag.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        if is_process_alive(target_pid) {
+            unsafe {
+                libc::kill(target_pid as libc::pid_t, libc::SIGTERM);
+            }
+        }
+        for _ in 0..15 {
+            if exited_flag.load(Ordering::SeqCst) || !is_process_alive(target_pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        if !exited_flag.load(Ordering::SeqCst) && is_process_alive(target_pid) {
+            unsafe {
+                libc::kill(target_pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if !exited_flag.load(Ordering::SeqCst) {
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes();
+            let s_pid = sysinfo::Pid::from_u32(target_pid);
+            if let Some(proc) = sys.process(s_pid) {
+                proc.kill();
+            }
+        }
+    }
+}
+
 pub fn kill_game() -> bool {
     mark_intentional_termination();
     clear_aot_saving_state();
@@ -7263,6 +7299,8 @@ async fn spawn_game_process_internal<R: Runtime>(
     let promoted_out = shadow_promoted.clone();
     let stopping_flag = std::sync::Arc::new(AtomicBool::new(false));
     let stopping_out = stopping_flag.clone();
+    let exited_stop = process_exited.clone();
+    let watchdog_pid = pid;
     let has_aot_output = spec.aot_output_tmp.is_some();
 
     if let Some(out) = stdout {
@@ -7365,6 +7403,38 @@ async fn spawn_game_process_internal<R: Runtime>(
                             "text": "Ukládám…"
                         }),
                     );
+                    if let Some(target_pid) = watchdog_pid {
+                        let app_wd = app_out.clone();
+                        let exited_wd = exited_stop.clone();
+                        let timeout_secs = if has_aot_output { 90 } else { 25 };
+                        tokio::spawn(async move {
+                            let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+                            while tokio::time::Instant::now() < deadline {
+                                if exited_wd.load(Ordering::SeqCst) {
+                                    return;
+                                }
+                                tokio::time::sleep(Duration::from_millis(500)).await;
+                            }
+                            if exited_wd.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            mark_intentional_termination();
+                            let msg = if has_aot_output {
+                                format!(
+                                    "[AOT] Shutdown watchdog timed out after {}s — force-stopping hung JVM (pid={}).",
+                                    timeout_secs, target_pid
+                                )
+                            } else {
+                                format!(
+                                    "[Launch] Shutdown watchdog timed out after {}s — force-stopping hung JVM (pid={}).",
+                                    timeout_secs, target_pid
+                                )
+                            };
+                            eprintln!("{}", msg);
+                            let _ = app_wd.emit("launch-log", msg);
+                            terminate_pid_gracefully_then_kill(target_pid, &exited_wd).await;
+                        });
+                    }
                 }
             }
         });
