@@ -17632,19 +17632,21 @@ summary:focus-visible,
 /* Layered GPU-composited morph stage */
 .launch-morph-stage {
     position: relative;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     pointer-events: none;
 }
 
+#tab-play #profileCardsList .profile-actions .btn-launch-profile .launch-morph-stage .morph-glyph,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile .launch-morph-stage .morph-glyph,
 .launch-morph-stage .morph-glyph {
     position: absolute;
     inset: 0;
-    width: 18px !important;
-    height: 18px !important;
+    width: 20px !important;
+    height: 20px !important;
     display: block;
     transform-origin: center;
     opacity: 0;
@@ -17674,21 +17676,21 @@ summary:focus-visible,
 .btn-launch-profile[data-morph-state="play"] .morph-glyph-play,
 .btn-launch-profile[data-morph-state="blocked"] .morph-glyph-play {
     opacity: 1;
-    transform: translateX(1px) scale(0.92) rotate(0deg);
+    transform: translateX(1px) scale(0.95) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="play"]:hover:not(:disabled) .morph-glyph-play {
-    transform: translateX(2.5px) scale(0.96) rotate(0deg);
+    transform: translateX(2.5px) scale(1) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="download"] .morph-glyph-download,
 .btn-launch-profile[data-morph-state="blocked-download"] .morph-glyph-download {
     opacity: 1;
-    transform: translateY(0) scale(0.92);
+    transform: translateY(0) scale(0.95);
 }
 
 .btn-launch-profile[data-morph-state="download"]:hover:not(:disabled) .morph-glyph-download {
-    transform: translateY(1.5px) scale(0.94);
+    transform: translateY(1.5px) scale(0.98);
 }
 
 .btn-launch-profile[data-morph-state="launching"] .morph-glyph-launch {
@@ -17718,16 +17720,16 @@ summary:focus-visible,
 
 .btn-launch-profile[data-morph-state="running"] .morph-glyph-stop {
     opacity: 1;
-    transform: scale(0.88) rotate(0deg);
+    transform: scale(0.96) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="running"]:hover .morph-glyph-stop {
-    transform: scale(0.76) rotate(0deg);
+    transform: scale(0.86) rotate(0deg);
 }
 
 .btn-launch-profile[data-morph-state="soon"] .morph-glyph-soon {
     opacity: 1;
-    transform: scale(0.92) rotate(0deg);
+    transform: scale(0.95) rotate(0deg);
 }
 
 /* Subtle 2px bottom status hairline on launching / running profile card */

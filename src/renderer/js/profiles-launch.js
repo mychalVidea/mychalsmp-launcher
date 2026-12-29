@@ -654,7 +654,7 @@
                 <svg class="morph-glyph morph-glyph-play" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>
                 <svg class="morph-glyph morph-glyph-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 <svg class="morph-glyph morph-glyph-launch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle class="morph-orbit-track" cx="12" cy="12" r="8.5"></circle><circle class="morph-orbit-arc" cx="12" cy="12" r="8.5"></circle></svg>
-                <svg class="morph-glyph morph-glyph-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2.5"></rect></svg>
+                <svg class="morph-glyph morph-glyph-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="4.5" y="4.5" width="15" height="15" rx="3.2"></rect></svg>
                 <svg class="morph-glyph morph-glyph-soon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
             </span>
         `;
