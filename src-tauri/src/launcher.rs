@@ -1634,6 +1634,106 @@ pub fn prepare_profile_aot_cache(
     )
 }
 
+pub fn sanitize_profile_id_for_aot(profile_id: &str) -> String {
+    profile_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+/// Strictly matches `{safe_pid}_<12 lowercase hex chars>.(aot|jsa)(.tmp(.config)?)?`
+/// so profile `smp` never matches or deletes `smp_pvp_<12hex>.aot`.
+pub fn is_profile_aot_cache_file(name: &str, safe_pid: &str) -> bool {
+    if safe_pid.is_empty() {
+        return false;
+    }
+    let Some(rest) = name.strip_prefix(safe_pid).and_then(|s| s.strip_prefix('_')) else {
+        return false;
+    };
+    let Some(hash_bytes) = rest.as_bytes().get(..12) else {
+        return false;
+    };
+    if !hash_bytes
+        .iter()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+    {
+        return false;
+    }
+    let suffix = &rest[12..];
+    matches!(
+        suffix,
+        ".aot" | ".jsa" | ".aot.tmp" | ".jsa.tmp" | ".aot.tmp.config" | ".jsa.tmp.config"
+    )
+}
+
+/// Removes stale AOT/AppCDS cache files (including leftover `.tmp` / `.tmp.config`)
+/// belonging strictly to `safe_pid`, preserving `keep_path`.
+pub fn prune_stale_profile_aot_caches(aot_dir: &Path, safe_pid: &str, keep_path: &Path) -> usize {
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(aot_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p == keep_path {
+                continue;
+            }
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                if is_profile_aot_cache_file(name, safe_pid) && fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    removed
+}
+
+/// Fast deterministic content fingerprint for a mod JAR:
+/// - Full SHA-256 when `len <= 128 KB`.
+/// - SHA-256 of first 64 KB + last 64 KB when `len > 128 KB`.
+fn fingerprint_jar_file(path: &Path, len: u64) -> Option<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::{Read, Seek, SeekFrom};
+
+    const CHUNK_SIZE: usize = 64 * 1024;
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 8192];
+
+    if len <= (CHUNK_SIZE * 2) as u64 {
+        loop {
+            let n = file.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+    } else {
+        let mut remaining = CHUNK_SIZE;
+        while remaining > 0 {
+            let to_read = remaining.min(buf.len());
+            let n = file.read(&mut buf[..to_read]).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            remaining -= n;
+        }
+        let tail_start = len.saturating_sub(CHUNK_SIZE as u64);
+        file.seek(SeekFrom::Start(tail_start)).ok()?;
+        let mut remaining = CHUNK_SIZE;
+        while remaining > 0 {
+            let to_read = remaining.min(buf.len());
+            let n = file.read(&mut buf[..to_read]).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            remaining -= n;
+        }
+    }
+
+    Some(hex::encode(hasher.finalize()))
+}
+
 /// Hardware-aware variant of `prepare_profile_aot_cache`:
 /// - Always loads an existing warm `.aot`/`.jsa` cache (>= 512 KB) regardless of hardware.
 /// - Skips first-time AOT training on low-spec hosts (`total_ram_gb <= 8 || cpu_cores <= 4`)
@@ -1654,6 +1754,12 @@ pub fn prepare_profile_aot_cache_with_hardware(
     cpu_cores: usize,
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     if java_major < 21 || !is_aot_cache_enabled(config) {
+        eprintln!(
+            "[AOT] Skipped for profile '{}' (java_major={}, enabled={})",
+            profile_id,
+            java_major,
+            is_aot_cache_enabled(config)
+        );
         return (None, None, None);
     }
     let has_manual_aot = jvm_args.iter().any(|a| {
@@ -1663,13 +1769,17 @@ pub fn prepare_profile_aot_cache_with_hardware(
             || a.starts_with("-XX:ArchiveClassesAtExit")
     });
     if has_manual_aot {
+        eprintln!(
+            "[AOT] Skipped for profile '{}' (manual AOT/AppCDS JVM flags present)",
+            profile_id
+        );
         return (None, None, None);
     }
 
     let use_leyden = java_major >= 25;
     let ext = if use_leyden { "aot" } else { "jsa" };
 
-    // Build deterministic fingerprint from Java path + MC version + loader + mods/*.jar + GC flags
+    // Build deterministic fingerprint from Java path + MC version + loader + mods/*.jar content + GC flags
     use sha2::{Digest as _, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(java_path.to_string_lossy().as_bytes());
@@ -1695,14 +1805,13 @@ pub fn prepare_profile_aot_cache_with_hardware(
                     return None;
                 }
                 let meta = e.metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
                 let len = meta.len();
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                Some(format!("{}:{}:{}", name, len, mtime))
+                let content_hash = fingerprint_jar_file(&p, len)
+                    .unwrap_or_else(|| "unreadable".to_string());
+                Some(format!("{}:{}:{}", name, len, content_hash))
             })
             .collect();
         mod_sigs.sort();
@@ -1714,49 +1823,48 @@ pub fn prepare_profile_aot_cache_with_hardware(
     let hash_hex = hex::encode(hasher.finalize());
     let short_hash = &hash_hex[..12];
 
-    let safe_pid: String = profile_id
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
+    let safe_pid = sanitize_profile_id_for_aot(profile_id);
     let aot_dir = base_dir.join("cache").join("aot");
     let final_path = aot_dir.join(format!("{}_{}.{}", safe_pid, short_hash, ext));
     let tmp_path = aot_dir.join(format!("{}_{}.{}.tmp", safe_pid, short_hash, ext));
-    let prefix = format!("{}_", safe_pid);
+    let final_name = final_path.file_name().and_then(|n| n.to_str()).unwrap_or("cache");
+    let tmp_name = tmp_path.file_name().and_then(|n| n.to_str()).unwrap_or("cache.tmp");
 
-    // Prune stale AOT/AppCDS caches belonging to this profile so disk usage never grows unbounded
-    if let Ok(entries) = fs::read_dir(&aot_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with(&prefix) && p != final_path {
-                    let _ = fs::remove_file(&p);
-                }
-            }
-        }
-    }
-
-    // Warm start if valid AOT/AppCDS cache already exists (>= 512 KB) — always allowed even on low-spec hosts
+    // Warm start if valid AOT/AppCDS cache already exists (>= 512 KB) — always allowed even on low-spec hosts.
+    // Note: stale caches for older hashes are intentionally kept until a new cache promotes cleanly on exit.
     if let Ok(meta) = fs::metadata(&final_path) {
         if meta.is_file() && meta.len() >= 512 * 1024 {
+            let size_mb = meta.len() as f64 / (1024.0 * 1024.0);
             let warm_flag = if use_leyden {
                 format!("-XX:AOTCache={}", final_path.to_string_lossy())
             } else {
                 format!("-XX:SharedArchiveFile={}", final_path.to_string_lossy())
             };
             jvm_args.push(warm_flag);
+            eprintln!("[AOT] Warm start ({}): {} ({:.1} MB)", ext, final_name, size_mb);
             return (Some(final_path), None, None);
         }
+        let corrupt_len = meta.len();
         let _ = fs::remove_file(&final_path);
+        eprintln!(
+            "[AOT] Removed undersized/corrupt cache {} ({} bytes < 512 KB)",
+            final_name, corrupt_len
+        );
     }
 
     // Smart AOT Training Hardware Gate: skip writing/compiling a 150–300 MB archive on low-spec PCs
     // unless the user explicitly enabled AOT cache in config.
     let is_low_spec_host = total_ram_gb <= 8 || cpu_cores <= 4;
     if is_low_spec_host && !is_aot_cache_explicitly_forced(config) {
+        eprintln!(
+            "[AOT] Skipped training for profile '{}' (low-spec host: {} GB RAM, {} cores)",
+            safe_pid, total_ram_gb, cpu_cores
+        );
         return (None, None, None);
     }
 
-    if fs::create_dir_all(&aot_dir).is_err() {
+    if let Err(e) = fs::create_dir_all(&aot_dir) {
+        eprintln!("[AOT] Skipped training for profile '{}' (mkdir failed: {})", safe_pid, e);
         return (None, None, None);
     }
 
@@ -1767,6 +1875,7 @@ pub fn prepare_profile_aot_cache_with_hardware(
         format!("-XX:ArchiveClassesAtExit={}", tmp_path.to_string_lossy())
     };
     jvm_args.push(train_flag);
+    eprintln!("[AOT] Training ({}) for profile '{}' -> {}", ext, safe_pid, tmp_name);
     (None, Some(tmp_path), Some(final_path))
 }
 
@@ -6849,12 +6958,28 @@ async fn spawn_game_process_internal<R: Runtime>(
 
     // Shadow handoff launches run concurrently alongside the old JVM: never write AOT/AppCDS output concurrently
     if is_shadow {
+        let had_training = spec.aot_output_tmp.is_some();
         spec.jvm_args.retain(|a| {
             !a.starts_with("-XX:AOTCacheOutput=")
                 && !a.starts_with("-XX:ArchiveClassesAtExit=")
         });
         spec.aot_output_tmp = None;
         spec.aot_output_final = None;
+        if had_training {
+            let msg = "[AOT] Skipped training for shadow handoff launch.".to_string();
+            eprintln!("{}", msg);
+            let _ = app.emit("launch-log", msg);
+        }
+    }
+    if let Some(ref in_p) = spec.aot_cache_in {
+        let name = in_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache");
+        let size_mb = fs::metadata(in_p)
+            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+            .unwrap_or(0.0);
+        let _ = app.emit("launch-log", format!("[AOT] Warm start: {} ({:.1} MB)", name, size_mb));
+    } else if let Some(ref tmp_p) = spec.aot_output_tmp {
+        let name = tmp_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache.tmp");
+        let _ = app.emit("launch-log", format!("[AOT] Training cache on exit -> {}", name));
     }
 
     let full_args = spec.build_full_args();
@@ -7423,23 +7548,91 @@ async fn spawn_game_process_internal<R: Runtime>(
             tmp_p.file_name().and_then(|n| n.to_str()).unwrap_or_default()
         ));
         let _ = fs::remove_file(&tmp_cfg);
+        let tmp_name = tmp_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache.tmp");
+        let final_name = final_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache");
         if exit_code == 0 {
-            if let Ok(meta) = fs::metadata(tmp_p) {
-                if meta.is_file() && meta.len() >= 512 * 1024 {
-                    if fs::rename(tmp_p, final_p).is_err() {
-                        let _ = fs::remove_file(tmp_p);
+            match fs::metadata(tmp_p) {
+                Ok(meta) if meta.is_file() && meta.len() >= 512 * 1024 => {
+                    let size_mb = meta.len() as f64 / (1024.0 * 1024.0);
+                    match fs::rename(tmp_p, final_p) {
+                        Ok(()) => {
+                            let safe_pid = sanitize_profile_id_for_aot(&profile_id);
+                            let pruned = if let Some(aot_dir) = final_p.parent() {
+                                prune_stale_profile_aot_caches(aot_dir, &safe_pid, final_p)
+                            } else {
+                                0
+                            };
+                            let msg = format!(
+                                "[AOT] Promoted {} ({:.1} MB, pruned {} stale file(s))",
+                                final_name, size_mb, pruned
+                            );
+                            eprintln!("{}", msg);
+                            let _ = app.emit("launch-log", msg);
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(tmp_p);
+                            let msg = format!(
+                                "[AOT] Discarded {} after rename error: {} (exit_code={})",
+                                tmp_name, e, exit_code
+                            );
+                            eprintln!("{}", msg);
+                            let _ = app.emit("launch-log", msg);
+                        }
                     }
-                } else {
+                }
+                Ok(meta) => {
+                    let len = meta.len();
                     let _ = fs::remove_file(tmp_p);
+                    let msg = format!(
+                        "[AOT] Discarded undersized {} ({} bytes < 512 KB, exit_code={})",
+                        tmp_name, len, exit_code
+                    );
+                    eprintln!("{}", msg);
+                    let _ = app.emit("launch-log", msg);
+                }
+                Err(e) => {
+                    let msg = format!(
+                        "[AOT] Training output {} missing on clean exit: {} (exit_code={})",
+                        tmp_name, e, exit_code
+                    );
+                    eprintln!("{}", msg);
+                    let _ = app.emit("launch-log", msg);
                 }
             }
         } else {
+            let size_info = fs::metadata(tmp_p)
+                .map(|m| format!("{} bytes", m.len()))
+                .unwrap_or_else(|_| "missing".to_string());
             let _ = fs::remove_file(tmp_p);
+            let msg = format!(
+                "[AOT] Discarded {} after non-zero exit (exit_code={}, size={})",
+                tmp_name, exit_code, size_info
+            );
+            eprintln!("{}", msg);
+            let _ = app.emit("launch-log", msg);
         }
     } else if let Some(ref in_p) = spec.aot_cache_in {
         // Fast startup crash with AOT/AppCDS cache -> automatically purge cache so next launch recovers cleanly
         if exit_code != 0 && total_session_secs < 12 && !was_termination_intentional() {
-            let _ = fs::remove_file(in_p);
+            let in_name = in_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache");
+            match fs::remove_file(in_p) {
+                Ok(()) => {
+                    let msg = format!(
+                        "[AOT] Purged warm cache {} after fast startup crash (exit_code={}, session={}s)",
+                        in_name, exit_code, total_session_secs
+                    );
+                    eprintln!("{}", msg);
+                    let _ = app.emit("launch-log", msg);
+                }
+                Err(e) => {
+                    let msg = format!(
+                        "[AOT] Failed to purge warm cache {} after fast startup crash (exit_code={}, session={}s): {}",
+                        in_name, exit_code, total_session_secs, e
+                    );
+                    eprintln!("{}", msg);
+                    let _ = app.emit("launch-log", msg);
+                }
+            }
         }
     }
 
@@ -8761,11 +8954,15 @@ mod tests {
         assert!(tmp21_p.to_string_lossy().ends_with(".jsa.tmp"));
         assert!(fin21_p.to_string_lossy().ends_with(".jsa"));
         assert!(jvm21_t.iter().any(|a| a.starts_with("-XX:ArchiveClassesAtExit=")));
-        // Previous Stage 1 .aot for same profile should have been pruned
-        assert!(!fin1.exists());
+        // Previous Stage 1 .aot for same profile MUST remain until new cache promotes cleanly on exit
+        assert!(fin1.exists());
 
-        // Simulate successful Stage 2 training run (>= 512 KB cache written)
+        // Simulate successful Stage 2 training run (>= 512 KB cache written) and exit promotion pruning
         fs::write(&fin21_p, vec![0u8; 600 * 1024]).unwrap();
+        let pruned = prune_stale_profile_aot_caches(fin21_p.parent().unwrap(), "p1", &fin21_p);
+        assert_eq!(pruned, 1);
+        assert!(!fin1.exists());
+        assert!(fin21_p.exists());
 
         // 4. Stage 2 warm launch -> emits -XX:SharedArchiveFile=...jsa
         let mut jvm21_w = vec!["-XX:+UseZGC".to_string()];
@@ -8784,6 +8981,155 @@ mod tests {
         assert!(tmp24.unwrap().to_string_lossy().ends_with(".jsa.tmp"));
         assert!(fin24.unwrap().to_string_lossy().ends_with(".jsa"));
         assert!(jvm24.iter().any(|a| a.starts_with("-XX:ArchiveClassesAtExit=")));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_aot_hash_ignores_mtime_and_tracks_jar_bytes() {
+        let tmp = std::env::temp_dir().join(format!("smp_aot_fp_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let prof_dir = tmp.join("profiles").join("smp");
+        let mods_dir = prof_dir.join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+        let java25 = PathBuf::from("/opt/jdk25/bin/java");
+        let cfg = serde_json::json!({});
+
+        // 1. Small JAR (<= 128 KB): mtime change keeps exact same hash/path
+        let jar_path = mods_dir.join("alpha.jar");
+        let data_a = vec![0x41u8; 4096];
+        fs::write(&jar_path, &data_a).unwrap();
+        let f = fs::OpenOptions::new().write(true).open(&jar_path).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        drop(f);
+
+        let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
+        let (_, _, fin1) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm1, 16, 8,
+        );
+        let fin1 = fin1.unwrap();
+
+        let f = fs::OpenOptions::new().write(true).open(&jar_path).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_750_000_000))
+            .unwrap();
+        drop(f);
+
+        let mut jvm2 = vec!["-XX:+UseZGC".to_string()];
+        let (_, _, fin2) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm2, 16, 8,
+        );
+        assert_eq!(fin1, fin2.unwrap());
+
+        // 2. Same length, different bytes -> different hash/path
+        let data_b = vec![0x42u8; 4096];
+        fs::write(&jar_path, &data_b).unwrap();
+        let mut jvm3 = vec!["-XX:+UseZGC".to_string()];
+        let (_, _, fin3) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm3, 16, 8,
+        );
+        assert_ne!(fin1, fin3.unwrap());
+
+        // 3. Large JAR (> 128 KB): tail byte change with identical length & head -> different hash/path
+        let mut large_a = vec![0x11u8; 160 * 1024];
+        fs::write(&jar_path, &large_a).unwrap();
+        let mut jvm_la = vec!["-XX:+UseZGC".to_string()];
+        let (_, _, fin_la) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm_la, 16, 8,
+        );
+        let fin_la = fin_la.unwrap();
+        *large_a.last_mut().unwrap() = 0x99;
+        fs::write(&jar_path, &large_a).unwrap();
+        let mut jvm_lb = vec!["-XX:+UseZGC".to_string()];
+        let (_, _, fin_lb) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm_lb, 16, 8,
+        );
+        let fin_lb = fin_lb.unwrap();
+        assert_ne!(fin_la, fin_lb);
+
+        // 4. Different -XX: GC flag -> different hash/path
+        let mut jvm_gc = vec!["-XX:+UseG1GC".to_string()];
+        let (_, _, fin_gc) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm_gc, 16, 8,
+        );
+        assert_ne!(fin_lb, fin_gc.unwrap());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_is_profile_aot_cache_file_strict_matching() {
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.aot", "smp"));
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.jsa.tmp", "smp"));
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.aot.tmp.config", "smp"));
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.jsa", "smp"));
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.aot.tmp", "smp"));
+        assert!(is_profile_aot_cache_file("smp_0123456789ab.jsa.tmp.config", "smp"));
+
+        assert!(!is_profile_aot_cache_file("smp_pvp_0123456789ab.aot", "smp"));
+        assert!(!is_profile_aot_cache_file("smp_abc.aot", "smp"));
+        assert!(!is_profile_aot_cache_file("smp_0123456789ab.txt", "smp"));
+        assert!(!is_profile_aot_cache_file("smp_0123456789AB.aot", "smp"));
+        assert!(!is_profile_aot_cache_file("smp_0123456789ab.aot.bak", "smp"));
+        assert!(!is_profile_aot_cache_file("_0123456789ab.aot", ""));
+    }
+
+    #[test]
+    fn test_aot_deferred_pruning_and_cross_profile_isolation() {
+        let tmp = std::env::temp_dir().join(format!("smp_aot_prune_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let prof_dir = tmp.join("profiles").join("smp");
+        fs::create_dir_all(prof_dir.join("mods")).unwrap();
+        let aot_dir = tmp.join("cache").join("aot");
+        fs::create_dir_all(&aot_dir).unwrap();
+        let java25 = PathBuf::from("/opt/jdk25/bin/java");
+        let cfg = serde_json::json!({});
+
+        // Seed an old warm cache for `smp`, leftover sidecars, and unrelated profiles (`smp_pvp`, `other`)
+        let old_smp = aot_dir.join("smp_aaaaaaaaaaaa.aot");
+        let old_smp_tmp = aot_dir.join("smp_bbbbbbbbbbbb.aot.tmp");
+        let old_smp_cfg = aot_dir.join("smp_bbbbbbbbbbbb.aot.tmp.config");
+        let other_smp_pvp = aot_dir.join("smp_pvp_cccccccccccc.aot");
+        let other_profile = aot_dir.join("other_dddddddddddd.aot");
+        for p in [&old_smp, &other_smp_pvp, &other_profile] {
+            fs::write(p, vec![0u8; 600 * 1024]).unwrap();
+        }
+        fs::write(&old_smp_tmp, b"partial").unwrap();
+        fs::write(&old_smp_cfg, b"cfg").unwrap();
+
+        // Preparing a new hash must NOT delete the old valid cache (or other profiles)
+        let mut jvm = vec!["-XX:+UseZGC".to_string()];
+        let (in_p, tmp_p, fin_p) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
+        );
+        assert!(in_p.is_none());
+        let tmp_p = tmp_p.unwrap();
+        let fin_p = fin_p.unwrap();
+        assert!(old_smp.exists(), "old warm cache must remain until promotion");
+        assert!(other_smp_pvp.exists());
+        assert!(other_profile.exists());
+
+        // Simulate undersized corrupt file matching `fin_p` itself: must still be pruned on prepare
+        fs::write(&fin_p, vec![0u8; 1024]).unwrap();
+        let mut jvm_retry = vec!["-XX:+UseZGC".to_string()];
+        let (in_r, tmp_r, fin_r) = prepare_profile_aot_cache_with_hardware(
+            &cfg, 25, &tmp, "smp", &prof_dir, &java25, "26.3", "fabric", &mut jvm_retry, 16, 8,
+        );
+        assert!(in_r.is_none() && tmp_r.is_some() && fin_r.is_some());
+        assert!(!fin_p.exists(), "corrupt/undersized target cache should be removed");
+        assert!(old_smp.exists(), "old valid cache must still remain");
+
+        // Simulate clean exit promotion + pruning
+        fs::write(&tmp_p, vec![0u8; 600 * 1024]).unwrap();
+        fs::rename(&tmp_p, &fin_p).unwrap();
+        let pruned = prune_stale_profile_aot_caches(&aot_dir, "smp", &fin_p);
+        assert_eq!(pruned, 3);
+        assert!(fin_p.exists());
+        assert!(!old_smp.exists());
+        assert!(!old_smp_tmp.exists());
+        assert!(!old_smp_cfg.exists());
+        assert!(other_smp_pvp.exists(), "smp_pvp must never be deleted by smp");
+        assert!(other_profile.exists(), "other profile must never be deleted by smp");
 
         let _ = fs::remove_dir_all(&tmp);
     }
