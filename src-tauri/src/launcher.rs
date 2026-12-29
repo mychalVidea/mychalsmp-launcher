@@ -228,6 +228,9 @@ fn finish_launch_timeline_window_ready<R: Runtime>(app: &AppHandle<R>) {
         let Some(ref mut st) = *guard else {
             return;
         };
+        if st.completed {
+            return;
+        }
         let now = Instant::now();
         if st.jvm_subphase_recorded {
             if let Some(prev) = st.last_jvm_mark.take() {
@@ -6285,6 +6288,7 @@ fn signal_game_window_ready<R: Runtime>(
     target_progress: &std::sync::atomic::AtomicU32,
     current_progress: &std::sync::atomic::AtomicU32,
     presence: &Arc<Mutex<GamePresenceTracker>>,
+    complete_timeline: bool,
 ) {
     if !window_ready.swap(true, Ordering::SeqCst) {
         finished.store(true, Ordering::SeqCst);
@@ -6295,10 +6299,12 @@ fn signal_game_window_ready<R: Runtime>(
             json!({ "percent": 100, "text": "Minecraft běží" }),
         );
         let _ = app.emit("game-window-ready", json!({ "profileId": profile_id }));
-        finish_launch_timeline_window_ready(app);
         if let Ok(mut tracker) = presence.lock() {
             tracker.on_window_ready();
         }
+    }
+    if complete_timeline {
+        finish_launch_timeline_window_ready(app);
     }
 }
 
@@ -7207,6 +7213,7 @@ async fn spawn_game_process_internal<R: Runtime>(
                             &tp_out,
                             &cp_out,
                             &presence_out,
+                            true,
                         );
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
                     }
@@ -7282,6 +7289,7 @@ async fn spawn_game_process_internal<R: Runtime>(
                 &tp_timer,
                 &cp_timer,
                 &presence_timer,
+                false,
             );
             hide_main_window_to_tray_once(&app_tray_timer, &th_timer);
         }

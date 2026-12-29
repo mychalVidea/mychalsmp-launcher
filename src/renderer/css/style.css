@@ -17641,7 +17641,11 @@ summary:focus-visible,
 }
 
 #tab-play #profileCardsList .profile-actions .btn-launch-profile .launch-morph-stage .morph-glyph,
-#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile .launch-morph-stage .morph-glyph,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile .launch-morph-stage .morph-glyph {
+    width: 20px !important;
+    height: 20px !important;
+}
+
 .launch-morph-stage .morph-glyph {
     position: absolute;
     inset: 0;
