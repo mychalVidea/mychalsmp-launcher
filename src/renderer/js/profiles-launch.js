@@ -3,6 +3,9 @@
  */
 
     let hasUserManuallySelectedProfile = false;
+    let isStopping = false;
+    let stoppingAotSaving = false;
+    let stoppingProfileId = null;
 
     function resolveLaunchProfileId(preferredId) {
         const profiles = currentConfig.profiles || [];
@@ -646,6 +649,84 @@
         };
         lastResolveProfileIcon = resolveProfile3DIcon;
 
+        const LAUNCH_MORPH_GLYPHS_HTML = `
+            <span class="launch-morph-stage" aria-hidden="true">
+                <svg class="morph-glyph morph-glyph-play" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>
+                <svg class="morph-glyph morph-glyph-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <svg class="morph-glyph morph-glyph-launch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle class="morph-orbit-track" cx="12" cy="12" r="8.5"></circle><circle class="morph-orbit-arc" cx="12" cy="12" r="8.5"></circle></svg>
+                <svg class="morph-glyph morph-glyph-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2.5"></rect></svg>
+                <svg class="morph-glyph morph-glyph-soon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+            </span>
+        `;
+
+        const computeLaunchButtonMeta = (p, isComingSoon, isInst) => {
+            const isThisRunning = !isComingSoon && isRunning && runningProfileId && (p.id === runningProfileId);
+            const isThisStopping = !isComingSoon && isStopping && (stoppingProfileId ? p.id === stoppingProfileId : p.id === runningProfileId);
+            const isThisLaunching = !isComingSoon && isLaunching && launchingProfileId && (p.id === launchingProfileId);
+            const isBlocked = !isComingSoon && (isRunning || isLaunching || isStopping) && !isThisRunning && !isThisStopping && !isThisLaunching;
+
+            let morphState = isInst ? 'play' : 'download';
+            let btnClass = 'mc-btn btn-launch-profile';
+            let disabled = false;
+            let title = isInst ? 'Hrát' : 'Stáhnout';
+            let ariaLabel = title;
+
+            if (isComingSoon) {
+                morphState = 'soon';
+                btnClass += ' is-coming-soon-btn mc-btn-disabled';
+                disabled = true;
+                title = 'Minecraft 26.4 zatím není vydaný.';
+                ariaLabel = 'Coming Soon';
+            } else if (isThisStopping) {
+                morphState = 'saving';
+                btnClass += ' is-saving-btn';
+                title = 'Ukládám…';
+                ariaLabel = 'Ukládám';
+            } else if (isThisRunning) {
+                morphState = 'running';
+                btnClass += ' mc-btn-red btn-stop-running';
+                title = 'Ukončit hru';
+                ariaLabel = 'Ukončit hru';
+            } else if (isThisLaunching) {
+                morphState = 'launching';
+                btnClass += ' mc-btn-primary is-launching-btn';
+                disabled = true;
+                title = 'Probíhá spouštění / stahování hry...';
+                ariaLabel = 'Spouštím';
+            } else if (isBlocked) {
+                morphState = isInst ? 'blocked' : 'blocked-download';
+                btnClass += ' mc-btn-primary mc-btn-disabled';
+                disabled = true;
+                title = isRunning || isStopping
+                    ? 'Hra již běží. Před spuštěním nebo stažením jiné verze nejprve ukonči běžící instanci.'
+                    : 'Probíhá spouštění nebo stahování jiné verze. Počkej prosím na dokončení.';
+                ariaLabel = isInst ? 'Hrát' : 'Stáhnout';
+            } else {
+                btnClass += ' mc-btn-primary';
+            }
+
+            return { isThisRunning, isThisStopping, isThisLaunching, morphState, btnClass, disabled, title, ariaLabel };
+        };
+
+        const computeProfileCardSig = (p, isProfilesTab, isComingSoon, isInst, canUpgrade, playtimeStr, lastPlayedStr) => {
+            return [
+                p.id,
+                p.name || '',
+                p.version || '',
+                p.loader || '',
+                p.ramMax || currentConfig.ramMax || 4,
+                p.icon || '',
+                p.iconUrl || '',
+                p.keyart || '',
+                isProfilesTab ? '1' : '0',
+                isComingSoon ? '1' : '0',
+                isInst ? '1' : '0',
+                canUpgrade ? '1' : '0',
+                isProfilesTab ? playtimeStr : '',
+                isProfilesTab ? (lastPlayedStr || '') : ''
+            ].join('|');
+        };
+
         const buildCardsHtml = (isProfilesTab) => sortedProfiles.map(p => {
             const isActive = p.id === activeId;
             const pKeyart = resolveCardKeyartUrl(p.keyart || p.version);
@@ -664,6 +745,10 @@
             const pVerStr = String(p.version || '');
             const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4.1');
 
+            const isInst = !isComingSoon && Array.isArray(installedVersions) && installedVersions.includes(p.version);
+            const meta = computeLaunchButtonMeta(p, isComingSoon, isInst);
+            const savingLabel = 'Ukládám…';
+
             const specBarHtml = isProfilesTab ? `
                 <div class="profile-spec-bar">
                     <span class="spec-item spec-loader">${escapeHtml(loaderTag)}</span>
@@ -676,6 +761,8 @@
                     <span class="spec-item spec-playtime">${escapeHtml(playtimeStr)}</span>
                     ${lastPlayedStr ? `<span class="spec-divider"></span><span class="spec-item spec-last">${escapeHtml(lastPlayedStr)}</span>` : ''}
                     ${canUpgrade ? `<span class="spec-divider"></span><span class="spec-item spec-upgrade-hint" data-upgrade-pid="${escapeHtml(p.id)}">Upgrade → 26.4.1</span>` : ''}`}
+                    <span class="spec-divider spec-saving-divider" aria-hidden="true"></span>
+                    <span class="spec-item spec-saving-status" aria-live="polite">${meta.isThisStopping ? escapeHtml(savingLabel) : ''}</span>
                 </div>
             ` : `
                 <div class="profile-spec-bar">
@@ -683,48 +770,13 @@
                     <span class="spec-divider"></span>
                     <span class="spec-item spec-version">v${escapeHtml(p.version || '26.3')}</span>
                     ${isComingSoon ? '<span class="spec-divider"></span><span class="spec-item spec-coming-soon">Coming Soon</span>' : ''}
+                    <span class="spec-divider spec-saving-divider" aria-hidden="true"></span>
+                    <span class="spec-item spec-saving-status" aria-live="polite">${meta.isThisStopping ? escapeHtml(savingLabel) : ''}</span>
                 </div>
             `;
 
-            const isThisRunning = !isComingSoon && isRunning && runningProfileId && (p.id === runningProfileId);
-            const isThisLaunching = !isComingSoon && isLaunching && launchingProfileId && (p.id === launchingProfileId);
-            const isBlocked = !isComingSoon && (isRunning || isLaunching) && !isThisRunning && !isThisLaunching;
-
-            const isInst = !isComingSoon && Array.isArray(installedVersions) && installedVersions.includes(p.version);
-            let launchBtnClass = 'mc-btn btn-launch-profile';
-            let launchBtnAttrs = `data-profile-id="${escapeHtml(p.id)}"`;
-            let launchBtnContent = '';
-
-            if (isComingSoon) {
-                launchBtnClass += ' is-coming-soon-btn mc-btn-disabled';
-                launchBtnAttrs += ' disabled title="Minecraft 26.4 zatím není vydaný." aria-label="Coming Soon"';
-                launchBtnContent = '<svg class="ui-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
-            } else if (isThisRunning) {
-                launchBtnClass += ' mc-btn-red btn-stop-running';
-                launchBtnAttrs += ' title="Ukončit hru" aria-label="Ukončit hru"';
-                launchBtnContent = '<svg class="ui-icon-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"></rect></svg>';
-            } else if (isThisLaunching) {
-                launchBtnClass += ' mc-btn-primary';
-                launchBtnAttrs += ' disabled title="Probíhá spouštění / stahování hry..." aria-label="Spouštím"';
-                launchBtnContent = '<svg class="ui-icon-svg ui-icon-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg>';
-            } else if (isBlocked) {
-                launchBtnClass += ' mc-btn-primary mc-btn-disabled';
-                const blockedTooltip = isRunning
-                    ? 'Hra již běží. Před spuštěním nebo stažením jiné verze nejprve ukonči běžící instanci.'
-                    : 'Probíhá spouštění nebo stahování jiné verze. Počkej prosím na dokončení.';
-                launchBtnAttrs += ` disabled title="${escapeHtml(blockedTooltip)}" aria-label="${isInst ? 'Hrát' : 'Stáhnout'}"`;
-                launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>'
-                    : '<svg class="ui-icon-svg mod-dl-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
-            } else {
-                launchBtnClass += ' mc-btn-primary';
-                launchBtnAttrs += isInst
-                    ? ' title="Hrát" aria-label="Hrát"'
-                    : ' title="Stáhnout" aria-label="Stáhnout"';
-                launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>'
-                    : '<svg class="ui-icon-svg mod-dl-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
-            }
+            const launchBtnAttrs = `data-profile-id="${escapeHtml(p.id)}" data-morph-state="${meta.morphState}"${meta.disabled ? ' disabled' : ''} title="${escapeHtml(meta.title)}" aria-label="${escapeHtml(meta.ariaLabel)}"`;
+            const cardSig = computeProfileCardSig(p, isProfilesTab, isComingSoon, isInst, canUpgrade, playtimeStr, lastPlayedStr);
 
             const actionsHtml = isProfilesTab ? `
                 <div class="profile-actions">
@@ -737,8 +789,8 @@
                     <button class="profile-tool-btn btn-profile-settings" data-profile-id="${escapeHtml(p.id)}" title="Nastavení profilu">
                         <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                     </button>
-                    <button class="${launchBtnClass}" ${launchBtnAttrs}>
-                        <span>${launchBtnContent}</span>
+                    <button class="${meta.btnClass}" ${launchBtnAttrs}>
+                        ${LAUNCH_MORPH_GLYPHS_HTML}
                     </button>
                 </div>
             ` : `
@@ -746,8 +798,8 @@
                     ${!isComingSoon ? `<button class="profile-tool-btn btn-profile-settings btn-play-row-settings" data-profile-id="${escapeHtml(p.id)}" title="Správa profilu (nebo dvojklik na kartu)" aria-label="Správa profilu">
                         <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                     </button>` : ''}
-                    <button class="${launchBtnClass}" ${launchBtnAttrs}>
-                        <span>${launchBtnContent}</span>
+                    <button class="${meta.btnClass}" ${launchBtnAttrs}>
+                        ${LAUNCH_MORPH_GLYPHS_HTML}
                     </button>
                 </div>
             `;
@@ -756,8 +808,16 @@
                 ? '<span class="profile-drag-handle" title="Změnit pořadí" aria-hidden="true"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="2.5" cy="3" r="1.2"></circle><circle cx="7.5" cy="3" r="1.2"></circle><circle cx="2.5" cy="8" r="1.2"></circle><circle cx="7.5" cy="8" r="1.2"></circle><circle cx="2.5" cy="13" r="1.2"></circle><circle cx="7.5" cy="13" r="1.2"></circle></svg></span>'
                 : '';
 
+            const stateClasses = [
+                isActive ? 'active-profile' : '',
+                isComingSoon ? 'is-coming-soon' : '',
+                meta.isThisLaunching ? 'is-launching-profile' : '',
+                meta.isThisRunning && !meta.isThisStopping ? 'is-running-profile' : '',
+                meta.isThisStopping ? 'is-saving-profile' : ''
+            ].filter(Boolean).join(' ');
+
             return `
-                <div class="profile-row-card ${isActive ? 'active-profile' : ''} ${isComingSoon ? 'is-coming-soon' : ''}" data-profile-id="${escapeHtml(p.id)}">
+                <div class="profile-row-card ${stateClasses}" data-profile-id="${escapeHtml(p.id)}" data-card-sig="${escapeHtml(cardSig)}">
                     ${pKeyart ? `<div class="profile-card-keyart-bg" style="${keyartBgStyle}"></div><div class="profile-card-keyart-overlay"></div>` : ''}
                     ${dragHandleHtml}
                     ${iconHtml}
@@ -776,6 +836,52 @@
 
         function attachProfileEvents(container, isProfilesTab) {
             if (!container) return;
+
+            // Patch in place when card order & static metadata match so Play→Launching→Stop morph transitions animate smoothly
+            const existingCards = Array.from(container.querySelectorAll(':scope > .profile-row-card'));
+            const canPatchInPlace = existingCards.length === sortedProfiles.length && existingCards.every((el, idx) => {
+                const p = sortedProfiles[idx];
+                const isComingSoon = isComingSoonProfile(p);
+                const isInst = !isComingSoon && Array.isArray(installedVersions) && installedVersions.includes(p.version);
+                const playtimeStr = (p.playtimeSeconds && p.playtimeSeconds > 0) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
+                const lastPlayedStr = p.lastPlayed ? formatLastPlayed(p.lastPlayed) : null;
+                const pVerStr = String(p.version || '');
+                const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4.1');
+                const expectedSig = computeProfileCardSig(p, isProfilesTab, isComingSoon, isInst, canUpgrade, playtimeStr, lastPlayedStr);
+                return el.dataset.profileId === p.id && el.dataset.cardSig === expectedSig && !!el.querySelector('.btn-launch-profile .launch-morph-stage');
+            });
+
+            if (canPatchInPlace) {
+                sortedProfiles.forEach((p, idx) => {
+                    const card = existingCards[idx];
+                    const isComingSoon = isComingSoonProfile(p);
+                    const isInst = !isComingSoon && Array.isArray(installedVersions) && installedVersions.includes(p.version);
+                    const meta = computeLaunchButtonMeta(p, isComingSoon, isInst);
+
+                    card.classList.toggle('active-profile', p.id === activeId);
+                    card.classList.toggle('is-launching-profile', meta.isThisLaunching);
+                    card.classList.toggle('is-running-profile', meta.isThisRunning && !meta.isThisStopping);
+                    card.classList.toggle('is-saving-profile', meta.isThisStopping);
+                    const savingSlot = card.querySelector('.spec-saving-status');
+                    if (savingSlot) {
+                        savingSlot.textContent = meta.isThisStopping ? 'Ukládám…' : '';
+                    }
+                    if (isProfilesTab) {
+                        card.classList.toggle('is-inspected', Boolean(inspectedProfileId && p.id === inspectedProfileId));
+                    }
+
+                    const btn = card.querySelector('.btn-launch-profile');
+                    if (btn) {
+                        btn.className = meta.btnClass;
+                        btn.disabled = meta.disabled;
+                        btn.title = meta.title;
+                        btn.setAttribute('aria-label', meta.ariaLabel);
+                        btn.dataset.morphState = meta.morphState;
+                    }
+                });
+                return;
+            }
+
             container.innerHTML = buildCardsHtml(isProfilesTab);
             bindProfileDragReorder(container);
 
@@ -835,7 +941,24 @@
                         return;
                     }
                     if (btn.disabled) return;
+                    const isThisStopping = isStopping && (stoppingProfileId ? pid === stoppingProfileId : pid === runningProfileId);
                     const isThisRunning = isRunning && (runningProfileId ? pid === runningProfileId : pid === currentConfig.activeProfileId);
+                    if (isThisStopping) {
+                        const killConfirmed = await showConfirmModal({
+                            title: 'Ukončit hned?',
+                            message: 'Ukládání ještě nedoběhlo. Opravdu chceš proces okamžitě ukončit?',
+                            confirmText: 'Ukončit',
+                            danger: true
+                        });
+                        if (killConfirmed) {
+                            markUserRequestedStop();
+                            try {
+                                await window.api.killGame();
+                            } catch (err) { }
+                            resetPlayState();
+                        }
+                        return;
+                    }
                     if (isThisRunning) {
                         const killConfirmed = await showConfirmModal({
                             title: 'Ukončit hru?',
@@ -2083,6 +2206,9 @@
         document.body.classList.remove('launch-handoff');
         isRunning = false;
         runningProfileId = null;
+        isStopping = false;
+        stoppingAotSaving = false;
+        stoppingProfileId = null;
         isLaunching = false;
         launchingProfileId = null;
         setHeroLaunchCelebration(false);
@@ -2349,8 +2475,13 @@
 
     if (window.api && typeof window.api.onGameStopping === 'function') {
         window.api.onGameStopping((data) => {
-            const text = data && data.aotSaving ? 'Ukládám AOT cache...' : 'Ukončuji Minecraft...';
+            isStopping = true;
+            stoppingAotSaving = Boolean(data && data.aotSaving);
+            stoppingProfileId = (data && data.profileId) ? data.profileId : (runningProfileId || currentConfig.activeProfileId);
+            const text = 'Ukládám…';
             updateLaunchProgressUI(100, text);
+            if (sideConsoleStatus) sideConsoleStatus.textContent = text;
+            renderProfilesList();
         });
     }
 
@@ -2467,6 +2598,9 @@
             }, 400);
             stopClientProgressTicker();
             isRunning = true;
+            isStopping = false;
+            stoppingAotSaving = false;
+            stoppingProfileId = null;
             autoRelaunchAttempts = 0;
             isLaunching = false;
             launchingProfileId = null;
@@ -2495,15 +2629,6 @@
                 sidebarPlayBtn.style.opacity = '1';
                 sidebarPlayBtn.style.background = '#ef4444';
                 sidebarPlayBtn.querySelector('span').innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg> Stop';
-            }
-            const activeCard = document.querySelector(`.profile-row-card[data-profile-id="${activePid}"]`);
-            if (activeCard) {
-                const btn = activeCard.querySelector('.btn-launch-profile');
-                if (btn) {
-                    btn.innerHTML = '<span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg> Stop</span>';
-                    btn.classList.remove('mc-btn-green', 'mc-btn-primary');
-                    btn.classList.add('mc-btn-red');
-                }
             }
             if (sideConsoleStatus) sideConsoleStatus.textContent = 'Hra běží.';
             if (btnCancelDownload) {

@@ -36,6 +36,21 @@ pub const FABRIC_META_BASE: &str = "https://meta.fabricmc.net/v2/versions/loader
 pub const MOJANG_LIBRARIES_BASE: &str = "https://libraries.minecraft.net";
 
 static IS_LAUNCHING: AtomicBool = AtomicBool::new(false);
+static AOT_SAVING_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static DEFERRED_EXIT_AFTER_AOT: AtomicBool = AtomicBool::new(false);
+
+pub fn is_aot_saving_in_progress() -> bool {
+    AOT_SAVING_IN_PROGRESS.load(Ordering::SeqCst)
+}
+
+pub fn arm_deferred_exit_after_aot() -> bool {
+    !DEFERRED_EXIT_AFTER_AOT.swap(true, Ordering::SeqCst)
+}
+
+pub fn clear_aot_saving_state() {
+    AOT_SAVING_IN_PROGRESS.store(false, Ordering::SeqCst);
+    DEFERRED_EXIT_AFTER_AOT.store(false, Ordering::SeqCst);
+}
 static IS_CANCELLED: AtomicBool = AtomicBool::new(false);
 static INTENTIONAL_TERMINATION: AtomicBool = AtomicBool::new(false);
 static AUDIO_DLC_CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -1740,6 +1755,8 @@ mod capability_gating_tests {
             has_vulkan: true,
             has_mimalloc: false,
             mimalloc_path: None,
+            audio_server: "pipewire".to_string(),
+            audio_latency_ms: Some(21),
         }
     }
 
@@ -2404,6 +2421,7 @@ pub fn cancel_launch() -> bool {
 
 pub fn kill_game() -> bool {
     mark_intentional_termination();
+    clear_aot_saving_state();
     let (pid, shadow_pid) = {
         let mut session = ACTIVE_SESSION.lock().unwrap();
         let pid = session.as_ref().and_then(|s| s.pid);
@@ -7141,11 +7159,9 @@ async fn spawn_game_process_internal<R: Runtime>(
                     && !stopping_out.swap(true, Ordering::SeqCst)
                 {
                     ff_out.store(true, Ordering::SeqCst);
-                    let status_text = if has_aot_output {
-                        "Ukládám AOT cache..."
-                    } else {
-                        "Ukončuji Minecraft..."
-                    };
+                    if has_aot_output {
+                        AOT_SAVING_IN_PROGRESS.store(true, Ordering::SeqCst);
+                    }
                     let _ = app_out.emit(
                         "game-stopping",
                         json!({
@@ -7157,7 +7173,7 @@ async fn spawn_game_process_internal<R: Runtime>(
                         "launch-progress",
                         json!({
                             "percent": 100,
-                            "text": status_text
+                            "text": "Ukládám…"
                         }),
                     );
                 }
@@ -7360,6 +7376,19 @@ async fn spawn_game_process_internal<R: Runtime>(
         if exit_code != 0 && total_session_secs < 12 && !was_termination_intentional() {
             let _ = fs::remove_file(in_p);
         }
+    }
+
+    AOT_SAVING_IN_PROGRESS.store(false, Ordering::SeqCst);
+    if DEFERRED_EXIT_AFTER_AOT.swap(false, Ordering::SeqCst) {
+        IS_LAUNCHING.store(false, Ordering::SeqCst);
+        {
+            let mut session = ACTIVE_SESSION.lock().unwrap();
+            if session.as_ref().and_then(|s| s.pid) == pid {
+                *session = None;
+            }
+        }
+        crate::finish_deferred_app_exit(app);
+        return Ok(());
     }
 
     // 1. Old instance killed cleanly during Shadow Handoff swap: leave the new active session untouched!

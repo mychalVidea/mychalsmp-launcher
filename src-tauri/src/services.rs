@@ -945,7 +945,9 @@ pub fn get_system_info() -> Value {
         "systemGlfwWayland": caps.system_glfw_wayland,
         "hasVulkan": caps.has_vulkan,
         "hasMimalloc": caps.has_mimalloc,
-        "mimallocPath": caps.mimalloc_path
+        "mimallocPath": caps.mimalloc_path,
+        "audioServer": caps.audio_server,
+        "audioLatencyMs": caps.audio_latency_ms
     })
 }
 
@@ -986,6 +988,8 @@ pub struct SystemCapabilities {
     pub has_vulkan: bool,
     pub has_mimalloc: bool,
     pub mimalloc_path: Option<String>,
+    pub audio_server: String,
+    pub audio_latency_ms: Option<u32>,
 }
 
 impl Default for SystemCapabilities {
@@ -1015,6 +1019,8 @@ impl Default for SystemCapabilities {
             has_vulkan: false,
             has_mimalloc: false,
             mimalloc_path: None,
+            audio_server: "unknown".to_string(),
+            audio_latency_ms: None,
         }
     }
 }
@@ -1503,6 +1509,80 @@ fn detect_linux_vulkan() -> bool {
     has_hardware_vulkan_icd_names(&refs)
 }
 
+pub fn parse_pipewire_latency_ms(output: &str) -> Option<u32> {
+    let mut rate: Option<u32> = None;
+    let mut force_rate: Option<u32> = None;
+    let mut quantum: Option<u32> = None;
+    let mut force_quantum: Option<u32> = None;
+
+    for line in output.lines() {
+        let Some(key_rest) = line.split("key:'").nth(1) else {
+            continue;
+        };
+        let Some(key) = key_rest.split('\'').next() else {
+            continue;
+        };
+        let Some(val_rest) = key_rest.split("value:'").nth(1) else {
+            continue;
+        };
+        let Some(val_str) = val_rest.split('\'').next() else {
+            continue;
+        };
+        let Ok(val) = val_str.trim().parse::<u32>() else {
+            continue;
+        };
+        match key {
+            "clock.rate" if val > 0 => rate = Some(val),
+            "clock.force-rate" if val > 0 => force_rate = Some(val),
+            "clock.quantum" if val > 0 => quantum = Some(val),
+            "clock.force-quantum" if val > 0 => force_quantum = Some(val),
+            _ => {}
+        }
+    }
+
+    let eff_rate = force_rate.or(rate)?;
+    let eff_quantum = force_quantum.or(quantum)?;
+    if eff_rate == 0 || eff_quantum == 0 {
+        return None;
+    }
+    Some(((eff_quantum as f64 * 1000.0) / (eff_rate as f64)).round() as u32)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_audio(path_env: Option<&str>) -> (String, Option<u32>) {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find(|l| l.starts_with("Uid:"))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .map(|uid| std::path::PathBuf::from(format!("/run/user/{}", uid)))
+                })
+        });
+
+    if let Some(ref dir) = runtime_dir {
+        if dir.join("pipewire-0").exists() {
+            let latency_ms = find_executable_in_paths(
+                "pw-metadata",
+                path_env,
+                &["/usr/bin", "/usr/local/bin"],
+            )
+            .and_then(|bin| std::process::Command::new(bin).args(["-n", "settings"]).output().ok())
+            .filter(|out| out.status.success())
+            .and_then(|out| parse_pipewire_latency_ms(&String::from_utf8_lossy(&out.stdout)));
+            return ("pipewire".to_string(), latency_ms);
+        }
+        if dir.join("pulse").join("native").exists() {
+            return ("pulseaudio".to_string(), None);
+        }
+    }
+
+    ("alsa".to_string(), None)
+}
+
 pub fn detect_system_capabilities() -> SystemCapabilities {
     static SYSTEM_CAPS_CACHE: std::sync::OnceLock<SystemCapabilities> = std::sync::OnceLock::new();
     SYSTEM_CAPS_CACHE
@@ -1625,10 +1705,15 @@ fn detect_system_capabilities_uncached() -> SystemCapabilities {
         let mimalloc_path = detect_linux_mimalloc_path();
         caps.has_mimalloc = mimalloc_path.is_some();
         caps.mimalloc_path = mimalloc_path;
+
+        let (audio_server, audio_latency_ms) = detect_linux_audio(path_env.as_deref());
+        caps.audio_server = audio_server;
+        caps.audio_latency_ms = audio_latency_ms;
     }
 
     #[cfg(target_os = "windows")]
     {
+        caps.audio_server = "wasapi".to_string();
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut ps_cmd = std::process::Command::new("powershell");
@@ -3306,6 +3391,28 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_parse_pipewire_latency_ms() {
+        let forced = r#"
+Found "settings" metadata 31
+update: id:0 key:'clock.rate' value:'48000' type:''
+update: id:0 key:'clock.quantum' value:'1024' type:''
+update: id:0 key:'clock.force-rate' value:'96000' type:''
+update: id:0 key:'clock.force-quantum' value:'512' type:''
+"#;
+        assert_eq!(parse_pipewire_latency_ms(forced), Some(5));
+
+        let defaults = r#"
+update: id:0 key:'clock.rate' value:'48000' type:''
+update: id:0 key:'clock.quantum' value:'1024' type:''
+update: id:0 key:'clock.force-rate' value:'0' type:''
+update: id:0 key:'clock.force-quantum' value:'0' type:''
+"#;
+        assert_eq!(parse_pipewire_latency_ms(defaults), Some(21));
+
+        assert_eq!(parse_pipewire_latency_ms(""), None);
     }
 }
 

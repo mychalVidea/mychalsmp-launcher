@@ -727,13 +727,29 @@
             }
         }
 
-        list.push({
-            title: 'Rychlejší odezva zvuku',
-            key: 'PULSE_LATENCY_MSEC',
-            value: '30',
-            recommended: true,
-            desc: 'Nižší latence zvuku bez praskání.'
-        });
+        const audioServer = String(info?.audioServer || '').toLowerCase();
+        const audioLatencyMs = typeof info?.audioLatencyMs === 'number' && info.audioLatencyMs > 0
+            ? info.audioLatencyMs
+            : null;
+        if (audioServer === 'pipewire') {
+            list.push({
+                title: 'Nativní zvuk PipeWire',
+                key: 'ALSOFT_DRIVERS',
+                value: 'pipewire,pulse',
+                recommended: true,
+                desc: audioLatencyMs
+                    ? `Přímý výstup bez PulseAudio vrstvy (~${audioLatencyMs} ms).`
+                    : 'Přímý výstup bez mezivrstvy PulseAudio.'
+            });
+        } else if (audioServer !== 'alsa') {
+            list.push({
+                title: 'Rychlejší odezva zvuku',
+                key: 'PULSE_LATENCY_MSEC',
+                value: '30',
+                recommended: true,
+                desc: 'Nižší latence zvuku v PulseAudio bez praskání.'
+            });
+        }
         list.push({
             title: 'FPS a frametime graf (MangoHud)',
             key: 'MANGOHUD',

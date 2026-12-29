@@ -1405,6 +1405,28 @@ fn open_keyarts_folder() -> Value {
 
 pub static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 static ALLOW_APP_EXIT: AtomicBool = AtomicBool::new(false);
+
+pub fn finish_deferred_app_exit<R: Runtime>(app: &AppHandle<R>) {
+    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+fn defer_quit_until_aot_finishes(app_handle: &AppHandle) {
+    hibernate_main_window(app_handle);
+    if let Some(tray) = app_handle.tray_by_id("smpclient-tray") {
+        let _ = tray.set_visible(false);
+    }
+    if crate::launcher::arm_deferred_exit_after_aot() {
+        let app_h = app_handle.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(90));
+            if crate::launcher::is_aot_saving_in_progress() {
+                crate::launcher::clear_aot_saving_state();
+                finish_deferred_app_exit(&app_h);
+            }
+        });
+    }
+}
 static HIBERNATED_RESTORE: AtomicBool = AtomicBool::new(false);
 static WAKE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static MINIMIZE_HIBERNATE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -2712,9 +2734,13 @@ pub fn run() {
                                     }
                                 }
                                 "quit" => {
-                                    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
-                                    let _ = crate::launcher::kill_game();
-                                    app_handle.exit(0);
+                                    if crate::launcher::is_aot_saving_in_progress() {
+                                        defer_quit_until_aot_finishes(app_handle);
+                                    } else {
+                                        ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+                                        let _ = crate::launcher::kill_game();
+                                        app_handle.exit(0);
+                                    }
                                 }
                                 _ => {}
                             })
@@ -2777,6 +2803,9 @@ pub fn run() {
                         if should_hide_to_tray_on_close() {
                             api.prevent_close();
                             hibernate_main_window(window.app_handle());
+                        } else if crate::launcher::is_aot_saving_in_progress() {
+                            api.prevent_close();
+                            defer_quit_until_aot_finishes(window.app_handle());
                         } else {
                             ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                         }

@@ -17544,3 +17544,320 @@ summary:focus-visible,
         transition-duration: 0.01ms !important;
     }
 }
+
+/* ── Play / Download / Launching / Stop Morph Animation ── */
+#tab-play #profileCardsList .profile-actions .btn-launch-profile,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile {
+    position: relative;
+    overflow: visible;
+    border-radius: 11px !important;
+    corner-shape: squircle;
+    transition:
+        border-radius 320ms cubic-bezier(0.16, 1, 0.3, 1),
+        background-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 200ms ease !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile:active:not(:disabled),
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile:active:not(:disabled) {
+    transform: scale(0.92) !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="play"],
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="play"],
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="download"],
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="download"] {
+    background: #0a67e5 !important;
+    border-color: rgba(255, 255, 255, 0.16) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 14px rgba(10, 103, 229, 0.24) !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="play"]:hover:not(:disabled),
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="play"]:hover:not(:disabled),
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="download"]:hover:not(:disabled),
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="download"]:hover:not(:disabled) {
+    background: #1673f0 !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="launching"],
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="launching"] {
+    opacity: 1 !important;
+    filter: none !important;
+    cursor: progress !important;
+    border-radius: 19px !important;
+    background: rgba(10, 103, 229, 0.16) !important;
+    border: 1px solid rgba(10, 103, 229, 0.55) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.16) !important;
+    color: #ffffff !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="launching"]::after,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="launching"]::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: 19px;
+    border: 1px solid rgba(10, 103, 229, 0.65);
+    pointer-events: none;
+    animation: launchRippleOnce 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="running"],
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="running"] {
+    border-radius: 11px !important;
+    background: #f51515 !important;
+    border-color: rgba(255, 255, 255, 0.18) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24), 0 4px 12px rgba(245, 21, 21, 0.22) !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="running"]:hover,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="running"]:hover {
+    background: #ff2c2c !important;
+}
+
+@keyframes launchRippleOnce {
+    0% {
+        transform: scale(0.95);
+        opacity: 0.9;
+    }
+    100% {
+        transform: scale(1.55);
+        opacity: 0;
+    }
+}
+
+/* Layered GPU-composited morph stage */
+.launch-morph-stage {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.launch-morph-stage .morph-glyph {
+    position: absolute;
+    inset: 0;
+    width: 18px !important;
+    height: 18px !important;
+    display: block;
+    transform-origin: center;
+    opacity: 0;
+    transform: scale(0.45) rotate(-18deg);
+    transition:
+        opacity 210ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: transform, opacity;
+}
+
+.launch-morph-stage .morph-glyph-play {
+    transform: translateX(1px) scale(0.45) rotate(-16deg);
+}
+
+.launch-morph-stage .morph-glyph-stop {
+    transform: scale(0.35) rotate(-90deg);
+}
+
+.launch-morph-stage .morph-glyph-download {
+    transform: translateY(-4px) scale(0.5);
+}
+
+.launch-morph-stage .morph-glyph-launch {
+    transform: scale(0.55) rotate(-60deg);
+}
+
+.btn-launch-profile[data-morph-state="play"] .morph-glyph-play,
+.btn-launch-profile[data-morph-state="blocked"] .morph-glyph-play {
+    opacity: 1;
+    transform: translateX(1px) scale(0.92) rotate(0deg);
+}
+
+.btn-launch-profile[data-morph-state="play"]:hover:not(:disabled) .morph-glyph-play {
+    transform: translateX(2.5px) scale(0.96) rotate(0deg);
+}
+
+.btn-launch-profile[data-morph-state="download"] .morph-glyph-download,
+.btn-launch-profile[data-morph-state="blocked-download"] .morph-glyph-download {
+    opacity: 1;
+    transform: translateY(0) scale(0.92);
+}
+
+.btn-launch-profile[data-morph-state="download"]:hover:not(:disabled) .morph-glyph-download {
+    transform: translateY(1.5px) scale(0.94);
+}
+
+.btn-launch-profile[data-morph-state="launching"] .morph-glyph-launch {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    animation: launchOrbitSpin 850ms linear infinite;
+}
+
+.morph-orbit-track {
+    stroke: rgba(147, 197, 253, 0.25);
+}
+
+.morph-orbit-arc {
+    stroke: #60a5fa;
+    stroke-dasharray: 22 40;
+    stroke-dashoffset: 0;
+}
+
+@keyframes launchOrbitSpin {
+    from {
+        transform: scale(1) rotate(0deg);
+    }
+    to {
+        transform: scale(1) rotate(360deg);
+    }
+}
+
+.btn-launch-profile[data-morph-state="running"] .morph-glyph-stop {
+    opacity: 1;
+    transform: scale(0.88) rotate(0deg);
+}
+
+.btn-launch-profile[data-morph-state="running"]:hover .morph-glyph-stop {
+    transform: scale(0.76) rotate(0deg);
+}
+
+.btn-launch-profile[data-morph-state="soon"] .morph-glyph-soon {
+    opacity: 1;
+    transform: scale(0.92) rotate(0deg);
+}
+
+/* Subtle 2px bottom status hairline on launching / running profile card */
+#tab-play #profileCardsList .profile-row-card.is-launching-profile::after,
+#tab-profiles #profilesTabCardsList .profile-row-card.is-launching-profile::after,
+#tab-play #profileCardsList .profile-row-card.is-running-profile::after,
+#tab-profiles #profilesTabCardsList .profile-row-card.is-running-profile::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    pointer-events: none;
+    z-index: 4;
+}
+
+#tab-play #profileCardsList .profile-row-card.is-launching-profile::after,
+#tab-profiles #profilesTabCardsList .profile-row-card.is-launching-profile::after {
+    background: linear-gradient(90deg, transparent 0%, #0a67e5 45%, #60a5fa 55%, transparent 100%);
+    background-size: 55% 100%;
+    background-repeat: no-repeat;
+    animation: launchCardShimmer 1.35s cubic-bezier(.05, 1, 1, .55) infinite;
+}
+
+#tab-play #profileCardsList .profile-row-card.is-running-profile::after,
+#tab-profiles #profilesTabCardsList .profile-row-card.is-running-profile::after {
+    background: linear-gradient(90deg, rgba(33, 222, 0, 0.15) 0%, rgba(33, 222, 0, 0.72) 50%, rgba(33, 222, 0, 0.15) 100%);
+}
+
+@keyframes launchCardShimmer {
+    0% {
+        background-position: -60% 0;
+    }
+    100% {
+        background-position: 160% 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #tab-play #profileCardsList .profile-actions .btn-launch-profile,
+    #tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile,
+    .launch-morph-stage .morph-glyph,
+    .btn-launch-profile[data-morph-state="launching"]::after,
+    .btn-launch-profile[data-morph-state="launching"] .morph-glyph-launch,
+    .btn-launch-profile[data-morph-state="saving"] .morph-glyph-launch,
+    #tab-play #profileCardsList .profile-row-card.is-launching-profile::after,
+    #tab-profiles #profilesTabCardsList .profile-row-card.is-launching-profile::after,
+    #tab-play #profileCardsList .profile-row-card.is-saving-profile::after,
+    #tab-profiles #profilesTabCardsList .profile-row-card.is-saving-profile::after {
+        animation: none !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ── Saving / Finalizing Morph State (Matte Obsidian, zero pills) ── */
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="saving"],
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="saving"] {
+    opacity: 1 !important;
+    filter: none !important;
+    cursor: pointer !important;
+    border-radius: 19px !important;
+    background: #18181c !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.35) !important;
+    color: #e2e8f0 !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile[data-morph-state="saving"]:hover,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile[data-morph-state="saving"]:hover {
+    border-color: rgba(245, 21, 21, 0.45) !important;
+    background: rgba(245, 21, 21, 0.10) !important;
+    color: #ffffff !important;
+}
+
+.btn-launch-profile[data-morph-state="saving"] .morph-glyph-launch {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    animation: launchOrbitSpin 1050ms linear infinite;
+}
+
+.btn-launch-profile[data-morph-state="saving"] .morph-orbit-track {
+    stroke: rgba(255, 255, 255, 0.14);
+}
+
+.btn-launch-profile[data-morph-state="saving"] .morph-orbit-arc {
+    stroke: #e2e8f0;
+}
+
+/* Inline spec-bar status text revealed cleanly when saving */
+.profile-row-card .spec-saving-divider,
+.profile-row-card .spec-saving-status {
+    display: none;
+}
+
+.profile-row-card.is-saving-profile .spec-saving-divider,
+.profile-row-card.is-saving-profile .spec-saving-status {
+    display: inline-flex;
+    animation: savingSpecReveal 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.profile-row-card.is-saving-profile .spec-saving-status {
+    color: #cbd5e1;
+    font-weight: 500;
+}
+
+@keyframes savingSpecReveal {
+    from {
+        opacity: 0;
+        transform: translateX(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+/* Calm silver/white 2px bottom hairline shimmer during saving */
+#tab-play #profileCardsList .profile-row-card.is-saving-profile::after,
+#tab-profiles #profilesTabCardsList .profile-row-card.is-saving-profile::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    pointer-events: none;
+    z-index: 4;
+    background: linear-gradient(90deg, transparent 0%, rgba(226, 232, 240, 0.55) 50%, transparent 100%);
+    background-size: 55% 100%;
+    background-repeat: no-repeat;
+    animation: launchCardShimmer 1.6s cubic-bezier(.05, 1, 1, .55) infinite;
+}
