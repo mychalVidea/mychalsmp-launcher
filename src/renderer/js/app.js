@@ -841,6 +841,9 @@
         });
 
         // Udržet vždy maximálně jeden aktivní WebGL kontext (prevence černých skinů na WebKitGTK/NVIDIA)
+        if (tabId !== 'profiles' && typeof closeProfileSideDrawer === 'function') {
+            closeProfileSideDrawer();
+        }
         if (tabId !== 'play') {
             cancelHeroReturn();
             if (typeof resetServerHoverState === 'function') {
@@ -2552,6 +2555,12 @@
         const screenshotsModal = document.getElementById('modalScreenshotsGallery');
         if (isOverlayVisible(screenshotsModal)) {
             screenshotsModal.style.display = 'none';
+            return true;
+        }
+
+        const profileDrawer = document.getElementById('profileSideDrawer');
+        if (profileDrawer && profileDrawer.classList.contains('is-open')) {
+            if (typeof closeProfileSideDrawer === 'function') closeProfileSideDrawer();
             return true;
         }
 

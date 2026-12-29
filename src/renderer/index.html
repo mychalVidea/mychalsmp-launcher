@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.35">
+    <link rel="stylesheet" href="css/style.css?v=1.9.38">
 </head>
 
 <body>
@@ -433,10 +433,133 @@
                     </div>
                 </div>
 
-                <div class="profiles-tab-scroll-container">
-                    <div class="profile-cards-list profile-cards-list--full" id="profilesTabCardsList">
-                        <!-- Profile cards rendered dynamically -->
+                <div class="profiles-workspace" id="profilesWorkspace">
+                    <div class="profiles-tab-scroll-container">
+                        <div class="profile-cards-list profile-cards-list--full" id="profilesTabCardsList">
+                            <!-- Profile cards rendered dynamically -->
+                        </div>
                     </div>
+
+                    <div class="profile-drawer-backdrop" id="profileDrawerBackdrop" aria-hidden="true"></div>
+                    <aside class="profile-side-drawer" id="profileSideDrawer" role="complementary" aria-label="Detail profilu" aria-hidden="true">
+                        <div class="profile-drawer-cover" id="profileDrawerCover">
+                            <div class="profile-drawer-cover-img" id="profileDrawerCoverImg"></div>
+                            <div class="profile-drawer-cover-scrim"></div>
+                            <button type="button" class="profile-drawer-close" id="btnCloseProfileDrawer" aria-label="Zavřít panel profilu">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                                </svg>
+                            </button>
+                            <div class="profile-drawer-identity">
+                                <div class="profile-drawer-icon" id="profileDrawerIcon"></div>
+                                <div class="profile-drawer-title-group">
+                                    <h3 class="profile-drawer-title" id="profileDrawerTitle">Profil</h3>
+                                    <p class="profile-drawer-subtitle" id="profileDrawerSubtitle">Fabric · v26.3</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="profile-drawer-content" id="profileDrawerContent">
+                            <div class="profile-drawer-primary">
+                                <button type="button" class="mc-btn mc-btn-primary profile-drawer-launch-btn" id="btnDrawerLaunch">
+                                    <span>Hrát</span>
+                                </button>
+                            </div>
+
+                            <div class="profile-drawer-specs" aria-label="Parametry profilu">
+                                <div class="profile-drawer-spec-cell">
+                                    <span class="profile-drawer-spec-label">Verze</span>
+                                    <span class="profile-drawer-spec-value" id="drawerSpecVersion">v26.3</span>
+                                </div>
+                                <div class="profile-drawer-spec-cell">
+                                    <span class="profile-drawer-spec-label">Paměť RAM</span>
+                                    <span class="profile-drawer-spec-value" id="drawerSpecRam">8 GB</span>
+                                </div>
+                                <div class="profile-drawer-spec-cell">
+                                    <span class="profile-drawer-spec-label">Odehráno</span>
+                                    <span class="profile-drawer-spec-value" id="drawerSpecPlaytime">Zatím nehráno</span>
+                                </div>
+                                <div class="profile-drawer-spec-cell">
+                                    <span class="profile-drawer-spec-label">Naposledy</span>
+                                    <span class="profile-drawer-spec-value" id="drawerSpecLastPlayed">—</span>
+                                </div>
+                            </div>
+
+                            <nav class="profile-drawer-actions" aria-label="Správa profilu">
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerMods">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                            <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                            <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                                        </svg>
+                                        <span>Módy a balíčky</span>
+                                    </span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                                </button>
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerSettings">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <circle cx="12" cy="12" r="3"></circle>
+                                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                        </svg>
+                                        <span>Nastavení profilu</span>
+                                    </span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                                </button>
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerUpgrade">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue" viewBox="0 0 24 24" aria-hidden="true">
+                                            <line x1="12" y1="19" x2="12" y2="5"></line>
+                                            <polyline points="5 12 12 5 19 12"></polyline>
+                                        </svg>
+                                        <span>Upgradovat na 26.4.1</span>
+                                    </span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                                </button>
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerFolder">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                                        </svg>
+                                        <span>Otevřít složku</span>
+                                    </span>
+                                </button>
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerDuplicate">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                        </svg>
+                                        <span>Duplikovat profil</span>
+                                    </span>
+                                </button>
+                                <button type="button" class="profile-drawer-action-row" id="btnDrawerShare">
+                                    <span class="profile-drawer-action-left">
+                                        <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                            <circle cx="18" cy="5" r="3"></circle>
+                                            <circle cx="6" cy="12" r="3"></circle>
+                                            <circle cx="18" cy="19" r="3"></circle>
+                                            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                                            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+                                        </svg>
+                                        <span>Sdílet kód profilu</span>
+                                    </span>
+                                </button>
+                            </nav>
+
+                            <div class="profile-drawer-footer">
+                                <button type="button" class="profile-drawer-delete-btn" id="btnDrawerDelete">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" aria-hidden="true">
+                                        <polyline points="3 6 5 6 21 6"></polyline>
+                                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                    </svg>
+                                    <span>Smazat profil</span>
+                                </button>
+                            </div>
+                        </div>
+                    </aside>
                 </div>
             </section>
 
@@ -2334,57 +2457,73 @@
 
                 <div class="form-group cp-section-group">
                     <label>Mod Loader</label>
-                    <div class="cp-option-grid cp-loader-grid" id="createLoaderGrid" role="radiogroup"
-                        aria-label="Mod Loader">
-                        <button type="button" class="cp-choice-card cp-loader-card active" data-loader="fabric">
-                            <span class="cp-choice-icon" aria-hidden="true">
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-                                    <polyline points="2 17 12 22 22 17"></polyline>
-                                    <polyline points="2 12 12 17 22 12"></polyline>
-                                </svg>
-                            </span>
-                            <span class="cp-choice-title">Fabric</span>
-                            <span class="cp-choice-meta cp-choice-meta--recommended">Doporučeno</span>
-                        </button>
-                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="vanilla">
-                            <span class="cp-choice-icon" aria-hidden="true">
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <rect x="3" y="3" width="18" height="18" rx="3"></rect>
-                                </svg>
-                            </span>
-                            <span class="cp-choice-title">Vanilla</span>
-                            <span class="cp-choice-meta">Čistá hra</span>
-                        </button>
-                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="forge">
-                            <span class="cp-choice-icon" aria-hidden="true">
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <path
-                                        d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
-                                    </path>
-                                </svg>
-                            </span>
-                            <span class="cp-choice-title">Forge</span>
-                            <span class="cp-choice-meta">Klasický</span>
-                        </button>
-                        <button type="button" class="cp-choice-card cp-loader-card" data-loader="neoforge">
-                            <span class="cp-choice-icon" aria-hidden="true">
-                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
-                                    <path
-                                        d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z">
-                                    </path>
-                                </svg>
-                            </span>
-                            <span class="cp-choice-title">NeoForge</span>
-                            <span class="cp-choice-meta">Moderní</span>
-                        </button>
+                    <div class="cp-loader-stack" id="createLoaderGrid" role="radiogroup" aria-label="Mod Loader">
+                        <div class="cp-option-grid cp-loader-grid cp-loader-grid--primary">
+                            <button type="button" class="cp-choice-card cp-loader-card active" data-loader="fabric">
+                                <span class="cp-choice-icon" aria-hidden="true">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                        <polyline points="2 17 12 22 22 17"></polyline>
+                                        <polyline points="2 12 12 17 22 12"></polyline>
+                                    </svg>
+                                </span>
+                                <span class="cp-choice-title">Fabric</span>
+                                <span class="cp-choice-meta cp-choice-meta--recommended">Doporučeno</span>
+                            </button>
+                            <button type="button" class="cp-choice-card cp-loader-card" data-loader="vanilla">
+                                <span class="cp-choice-icon" aria-hidden="true">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                        <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                                    </svg>
+                                </span>
+                                <span class="cp-choice-title">Vanilla</span>
+                                <span class="cp-choice-meta">Čistá hra</span>
+                            </button>
+                        </div>
+                        <details class="loader-more-details cp-loader-more-details" id="createOtherLoadersDetails">
+                            <summary class="loader-more-summary">
+                                <span>Další loadery</span>
+                                <span class="loader-more-summary-right">
+                                    <span class="loader-more-hint" id="createOtherLoadersHint">NeoForge, Forge</span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs loader-more-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                        <polyline points="6 9 12 15 18 9"></polyline>
+                                    </svg>
+                                </span>
+                            </summary>
+                            <div class="loader-more-body">
+                                <div class="cp-option-grid cp-loader-grid cp-loader-grid--secondary">
+                                    <button type="button" class="cp-choice-card cp-loader-card" data-loader="neoforge">
+                                        <span class="cp-choice-icon" aria-hidden="true">
+                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                                <path
+                                                    d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z">
+                                                </path>
+                                            </svg>
+                                        </span>
+                                        <span class="cp-choice-title">NeoForge</span>
+                                        <span class="cp-choice-meta">Moderní</span>
+                                    </button>
+                                    <button type="button" class="cp-choice-card cp-loader-card" data-loader="forge">
+                                        <span class="cp-choice-icon" aria-hidden="true">
+                                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
+                                                <path
+                                                    d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
+                                                </path>
+                                            </svg>
+                                        </span>
+                                        <span class="cp-choice-title">Forge</span>
+                                        <span class="cp-choice-meta">Klasický</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 </div>
 
                 <label class="cp-optimized-row" id="newProfileOptimizedRow">
                     <span class="cp-optimized-copy">
                         <span class="cp-optimized-title">Doporučený balíček</span>
-                        <span class="cp-optimized-desc">Předinstaluje Sodium, Lithium, Iris, FerriteCore a Voice Chat. Bez zaškrtnutí zůstane čistý Fabric.</span>
+                        <span class="cp-optimized-desc">Předinstaluje Sodium, Lithium, FerriteCore a Voice Chat. Bez zaškrtnutí zůstane čistý Fabric.</span>
                     </span>
                     <input type="checkbox" id="newProfileOptimizedCheck" class="cp-optimized-checkbox" checked>
                 </label>
@@ -2707,67 +2846,93 @@
                 </div>
 
                 <div class="form-group" id="profileSettingsLoaderGroup">
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <label style="margin-bottom: 0;">Mod Loader</label>
-                    </div>
                     <input type="hidden" id="profileSettingsLoaderSelect" value="fabric">
-                    <div class="loader-cards-grid" id="loaderCardsContainer">
-                        <div class="loader-card active" data-loader="fabric">
-                            <div class="loader-card-icon">
-                                <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor">
-                                    </polygon>
+                    <details class="loader-collapse-details" id="profileSettingsLoaderDetails">
+                        <summary class="loader-collapse-summary">
+                            <span class="loader-collapse-title">Mod Loader</span>
+                            <span class="loader-collapse-right">
+                                <span class="loader-collapse-current" id="profileSettingsLoaderCurrentLabel">Fabric</span>
+                                <svg class="ui-icon-svg ui-icon-svg--xs loader-collapse-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                    <polyline points="6 9 12 15 18 9"></polyline>
                                 </svg>
+                            </span>
+                        </summary>
+                        <div class="loader-collapse-body">
+                            <div class="loader-cards-stack" id="loaderCardsContainer">
+                                <div class="loader-cards-grid loader-cards-grid--primary">
+                                    <div class="loader-card active" data-loader="fabric">
+                                        <div class="loader-card-icon">
+                                            <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
+                                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                stroke-linejoin="round">
+                                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor">
+                                                </polygon>
+                                            </svg>
+                                        </div>
+                                        <div class="loader-card-title">Fabric</div>
+                                        <div class="loader-card-desc">Nejvyšší FPS, Sodium a optimalizační módy.</div>
+                                    </div>
+                                    <div class="loader-card" data-loader="vanilla">
+                                        <div class="loader-card-icon">
+                                            <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
+                                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                stroke-linejoin="round">
+                                                <path
+                                                    d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z">
+                                                </path>
+                                                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                                <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                                            </svg>
+                                        </div>
+                                        <div class="loader-card-title">Vanilla</div>
+                                        <div class="loader-card-desc">Čistý Minecraft bez módů a vylepšení.</div>
+                                    </div>
+                                </div>
+                                <details class="loader-more-details" id="profileSettingsOtherLoadersDetails">
+                                    <summary class="loader-more-summary">
+                                        <span>Další loadery</span>
+                                        <span class="loader-more-summary-right">
+                                            <span class="loader-more-hint" id="profileSettingsOtherLoadersHint">NeoForge, Forge</span>
+                                            <svg class="ui-icon-svg ui-icon-svg--xs loader-more-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                                <polyline points="6 9 12 15 18 9"></polyline>
+                                            </svg>
+                                        </span>
+                                    </summary>
+                                    <div class="loader-more-body">
+                                        <div class="loader-cards-grid loader-cards-grid--secondary">
+                                            <div class="loader-card" data-loader="neoforge">
+                                                <div class="loader-card-icon">
+                                                    <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
+                                                        stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                        stroke-linejoin="round">
+                                                        <circle cx="12" cy="12" r="3"></circle>
+                                                        <path
+                                                            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+                                                        </path>
+                                                    </svg>
+                                                </div>
+                                                <div class="loader-card-title">NeoForge</div>
+                                                <div class="loader-card-desc">Moderní platforma pro velké modpacky.</div>
+                                            </div>
+                                            <div class="loader-card" data-loader="forge">
+                                                <div class="loader-card-icon">
+                                                    <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
+                                                        stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                        stroke-linejoin="round">
+                                                        <path
+                                                            d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
+                                                        </path>
+                                                    </svg>
+                                                </div>
+                                                <div class="loader-card-title">Forge</div>
+                                                <div class="loader-card-desc">Tradiční loader pro starší modpacky.</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </details>
                             </div>
-                            <div class="loader-card-title">Fabric</div>
-                            <div class="loader-card-desc">Nejvyšší FPS, Sodium, Iris shadery a plynulost.</div>
                         </div>
-                        <div class="loader-card" data-loader="vanilla">
-                            <div class="loader-card-icon">
-                                <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <path
-                                        d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z">
-                                    </path>
-                                    <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                                    <line x1="12" y1="22.08" x2="12" y2="12"></line>
-                                </svg>
-                            </div>
-                            <div class="loader-card-title">Vanilla</div>
-                            <div class="loader-card-desc">Čistý Minecraft bez módů a vylepšení.</div>
-                        </div>
-                        <div class="loader-card" data-loader="neoforge">
-                            <div class="loader-card-icon">
-                                <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="3"></circle>
-                                    <path
-                                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-                                    </path>
-                                </svg>
-                            </div>
-                            <div class="loader-card-title">NeoForge</div>
-                            <div class="loader-card-desc">Moderní platforma pro velké modpacky.</div>
-                        </div>
-                        <div class="loader-card" data-loader="forge">
-                            <div class="loader-card-icon">
-                                <svg class="ui-icon-svg loader-svg-icon" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <path
-                                        d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z">
-                                    </path>
-                                </svg>
-                            </div>
-                            <div class="loader-card-title">Forge</div>
-                            <div class="loader-card-desc">Tradiční loader pro starší modpacky.</div>
-                        </div>
-                    </div>
+                    </details>
                     <div id="profileImportedLoaderNotice" class="profile-imported-loader-notice" style="display: none;">
                         <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -3574,12 +3739,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.11"></script>
-    <script src="js/app.js?v=1.9.17"></script>
+    <script src="js/app.js?v=1.9.18"></script>
     <script src="js/servers-warden.js?v=1.0.7"></script>
-    <script src="js/profiles-launch.js?v=1.0.10"></script>
+    <script src="js/profiles-launch.js?v=1.0.11"></script>
     <script src="js/mods-catalog.js?v=1.0.13"></script>
     <script src="js/skin-auth.js?v=1.0.2"></script>
-    <script src="js/settings-modals.js?v=1.0.17"></script>
+    <script src="js/settings-modals.js?v=1.0.18"></script>
     <script src="js/plasma-updater.js?v=1.0.6"></script>
 </body>
 

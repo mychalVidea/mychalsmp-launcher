@@ -1163,6 +1163,18 @@
     let selectedCreateVersion = '26.4.1';
     let selectedCreateLoader = 'fabric';
 
+    function formatLoaderDisplayName(loader) {
+        const key = String(loader || 'fabric').trim().toLowerCase();
+        const map = {
+            fabric: 'Fabric',
+            vanilla: 'Vanilla',
+            neoforge: 'NeoForge',
+            forge: 'Forge',
+            quilt: 'Quilt'
+        };
+        return map[key] || loader;
+    }
+
     function setCreateProfileLoader(loader) {
         selectedCreateLoader = loader || 'fabric';
         if (createLoaderGrid) {
@@ -1171,6 +1183,17 @@
                 card.classList.toggle('active', isActive);
                 card.setAttribute('aria-checked', isActive ? 'true' : 'false');
             });
+        }
+        const otherDetails = document.getElementById('createOtherLoadersDetails');
+        const otherHint = document.getElementById('createOtherLoadersHint');
+        const isOther = selectedCreateLoader === 'neoforge' || selectedCreateLoader === 'forge';
+        if (otherHint) {
+            otherHint.textContent = isOther
+                ? `Vybráno: ${formatLoaderDisplayName(selectedCreateLoader)}`
+                : 'NeoForge, Forge';
+        }
+        if (otherDetails && isOther) {
+            otherDetails.open = true;
         }
         const optRow = document.getElementById('newProfileOptimizedRow');
         if (optRow) {
@@ -1267,6 +1290,8 @@
         }
         setCreateProfileVersion('26.4.1');
         setCreateProfileLoader('fabric');
+        const createOtherLoadersDetails = document.getElementById('createOtherLoadersDetails');
+        if (createOtherLoadersDetails) createOtherLoadersDetails.open = false;
         const newJvmInput = document.getElementById('newProfileJvmArgsInput');
         if (newJvmInput) newJvmInput.value = '';
         if (createProfileAdvancedDetails) {
@@ -2176,20 +2201,31 @@
         if (loaderSelect) loaderSelect.value = curLoader;
 
         // U importovaných a Coming Soon profilů nezobrazujeme přepínač loaderů,
-        // ale čistou uzamčenou informaci o zavaděči
+        // ale čistou uzamčenou informaci o zavaděči. U běžných vytvořených profilů
+        // necháváme přepínač defaultně sbalený v <details>.
+        const loaderDetailsEl = document.getElementById('profileSettingsLoaderDetails');
+        const loaderCurrentLabel = document.getElementById('profileSettingsLoaderCurrentLabel');
+        const otherLoadersDetailsEl = document.getElementById('profileSettingsOtherLoadersDetails');
+        const otherLoadersHintEl = document.getElementById('profileSettingsOtherLoadersHint');
+        const curLoaderLower = String(curLoader).toLowerCase();
+        const isOtherLoader = curLoaderLower === 'neoforge' || curLoaderLower === 'forge';
+
+        if (loaderCurrentLabel) {
+            loaderCurrentLabel.textContent = formatLoaderDisplayName(curLoader);
+        }
+        if (otherLoadersHintEl) {
+            otherLoadersHintEl.textContent = isOtherLoader
+                ? `Vybráno: ${formatLoaderDisplayName(curLoader)}`
+                : 'NeoForge, Forge';
+        }
+
         if (isImported || isComingSoon) {
+            if (loaderDetailsEl) loaderDetailsEl.style.display = 'none';
             if (loaderCardsContainer) loaderCardsContainer.style.display = 'none';
             if (importedLoaderNotice) {
                 importedLoaderNotice.style.display = 'flex';
                 if (importedLoaderLabel) {
-                    const loaderNames = {
-                        fabric: 'Fabric',
-                        vanilla: 'Vanilla',
-                        neoforge: 'NeoForge',
-                        forge: 'Forge',
-                        quilt: 'Quilt'
-                    };
-                    importedLoaderLabel.textContent = loaderNames[curLoader.toLowerCase()] || curLoader;
+                    importedLoaderLabel.textContent = formatLoaderDisplayName(curLoader);
                 }
                 if (loaderLockReasonEl) {
                     loaderLockReasonEl.textContent = isComingSoon
@@ -2198,7 +2234,12 @@
                 }
             }
         } else {
-            if (loaderCardsContainer) loaderCardsContainer.style.display = 'grid';
+            if (loaderDetailsEl) {
+                loaderDetailsEl.style.display = '';
+                loaderDetailsEl.open = false;
+            }
+            if (loaderCardsContainer) loaderCardsContainer.style.display = '';
+            if (otherLoadersDetailsEl) otherLoadersDetailsEl.open = isOtherLoader;
             if (importedLoaderNotice) importedLoaderNotice.style.display = 'none';
 
             // Synchronizace vizuálních karet loaderů
@@ -2282,7 +2323,7 @@
                         btnApplyOpt.title = 'Nainstaluje doporučené optimalizační módy';
                     }
                     if (profileQuickOptDesc) {
-                        profileQuickOptDesc.textContent = 'Nainstaluje Sodium, Lithium a Iris pro maximální FPS a plynulost.';
+                        profileQuickOptDesc.textContent = 'Nainstaluje Sodium, Lithium a optimalizační módy pro maximální FPS.';
                     }
                 }
             } catch (e) {
@@ -2300,6 +2341,15 @@
             card.classList.add('active');
             const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
             if (loaderSelect) loaderSelect.value = ldr;
+            const loaderCurrentLabel = document.getElementById('profileSettingsLoaderCurrentLabel');
+            if (loaderCurrentLabel) loaderCurrentLabel.textContent = formatLoaderDisplayName(ldr);
+            const otherHintEl = document.getElementById('profileSettingsOtherLoadersHint');
+            if (otherHintEl) {
+                const isOther = ldr === 'neoforge' || ldr === 'forge';
+                otherHintEl.textContent = isOther
+                    ? `Vybráno: ${formatLoaderDisplayName(ldr)}`
+                    : 'NeoForge, Forge';
+            }
         });
     });
 
@@ -2317,6 +2367,10 @@
                     showToast('Profil byl úspěšně optimalizován.', 'success');
                     const loaderSelect = document.getElementById('profileSettingsLoaderSelect');
                     if (loaderSelect) loaderSelect.value = 'fabric';
+                    const loaderCurrentLabel = document.getElementById('profileSettingsLoaderCurrentLabel');
+                    if (loaderCurrentLabel) loaderCurrentLabel.textContent = 'Fabric';
+                    const otherHintEl = document.getElementById('profileSettingsOtherLoadersHint');
+                    if (otherHintEl) otherHintEl.textContent = 'NeoForge, Forge';
                     document.querySelectorAll('#loaderCardsContainer .loader-card').forEach(c => {
                         if (c.dataset.loader === 'fabric') c.classList.add('active');
                         else c.classList.remove('active');
