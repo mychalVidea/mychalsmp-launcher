@@ -1497,14 +1497,37 @@ fn apply_windows_game_process_tuning(pid: u32) {
 /// Returns whether Automatic „Silent 2-Stage AOT“ is enabled by config.
 /// Accepts `"auto"`, `"on"`, `"true"`, `true`, or missing as enabled; only `"off"`, `"false"`, or `false` disables it.
 pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
-    match config.get("enableAotCache") {
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::String(s)) => {
-            let trimmed = s.trim();
-            !trimmed.eq_ignore_ascii_case("off") && !trimmed.eq_ignore_ascii_case("false")
+    for key in ["enableAotCache", "aotCacheEnabled"] {
+        match config.get(key) {
+            Some(serde_json::Value::Bool(false)) => return false,
+            Some(serde_json::Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("false") {
+                    return false;
+                }
+            }
+            _ => {}
         }
-        _ => true,
     }
+    true
+}
+
+/// Returns whether the user explicitly forced AOT cache on (`aotCacheEnabled: true` or `enableAotCache: true` / `"on"` / `"true"`).
+/// Used to override the low-spec hardware gate (`total_ram_gb <= 8 || cpu_cores <= 4`) on first-time AOT training.
+pub fn is_aot_cache_explicitly_forced(config: &serde_json::Value) -> bool {
+    for key in ["aotCacheEnabled", "enableAotCache"] {
+        match config.get(key) {
+            Some(serde_json::Value::Bool(true)) => return true,
+            Some(serde_json::Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.eq_ignore_ascii_case("on") || trimmed.eq_ignore_ascii_case("true") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Computes a deterministic per-profile cache path for Automatic „Silent 2-Stage AOT“:
@@ -1524,6 +1547,44 @@ pub fn prepare_profile_aot_cache(
     mc_version: &str,
     loader: &str,
     jvm_args: &mut Vec<String>,
+) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    let total_ram_gb = detect_total_ram_gb();
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    prepare_profile_aot_cache_with_hardware(
+        config,
+        java_major,
+        base_dir,
+        profile_id,
+        game_instance_dir,
+        java_path,
+        mc_version,
+        loader,
+        jvm_args,
+        total_ram_gb,
+        cpu_cores,
+    )
+}
+
+/// Hardware-aware variant of `prepare_profile_aot_cache`:
+/// - Always loads an existing warm `.aot`/`.jsa` cache (>= 512 KB) regardless of hardware.
+/// - Skips first-time AOT training on low-spec hosts (`total_ram_gb <= 8 || cpu_cores <= 4`)
+///   unless the user explicitly opted in (`aotCacheEnabled: true` or `enableAotCache: true`/`"on"`),
+///   preventing 1–3 minute startup/exit stalls from writing/scanning a 150–300 MB archive.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_profile_aot_cache_with_hardware(
+    config: &serde_json::Value,
+    java_major: u32,
+    base_dir: &Path,
+    profile_id: &str,
+    game_instance_dir: &Path,
+    java_path: &Path,
+    mc_version: &str,
+    loader: &str,
+    jvm_args: &mut Vec<String>,
+    total_ram_gb: u32,
+    cpu_cores: usize,
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     if java_major < 21 || !is_aot_cache_enabled(config) {
         return (None, None, None);
@@ -1591,10 +1652,6 @@ pub fn prepare_profile_aot_cache(
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
     let aot_dir = base_dir.join("cache").join("aot");
-    if fs::create_dir_all(&aot_dir).is_err() {
-        return (None, None, None);
-    }
-
     let final_path = aot_dir.join(format!("{}_{}.{}", safe_pid, short_hash, ext));
     let tmp_path = aot_dir.join(format!("{}_{}.{}.tmp", safe_pid, short_hash, ext));
     let prefix = format!("{}_", safe_pid);
@@ -1611,7 +1668,7 @@ pub fn prepare_profile_aot_cache(
         }
     }
 
-    // Warm start if valid AOT/AppCDS cache already exists (>= 512 KB)
+    // Warm start if valid AOT/AppCDS cache already exists (>= 512 KB) — always allowed even on low-spec hosts
     if let Ok(meta) = fs::metadata(&final_path) {
         if meta.is_file() && meta.len() >= 512 * 1024 {
             let warm_flag = if use_leyden {
@@ -1623,6 +1680,17 @@ pub fn prepare_profile_aot_cache(
             return (Some(final_path), None, None);
         }
         let _ = fs::remove_file(&final_path);
+    }
+
+    // Smart AOT Training Hardware Gate: skip writing/compiling a 150–300 MB archive on low-spec PCs
+    // unless the user explicitly enabled AOT cache in config.
+    let is_low_spec_host = total_ram_gb <= 8 || cpu_cores <= 4;
+    if is_low_spec_host && !is_aot_cache_explicitly_forced(config) {
+        return (None, None, None);
+    }
+
+    if fs::create_dir_all(&aot_dir).is_err() {
+        return (None, None, None);
     }
 
     // Training run: record cache to .tmp and promote atomically on clean game exit
@@ -4901,6 +4969,49 @@ where
     let total_asset_bytes: u64 = tasks.iter().map(|(_, s)| *s).sum();
     set_download_progress_bytes(0, total_asset_bytes);
 
+    let index_file_len = content.len() as u64;
+    let safe_asset_id: String = asset_ref
+        .id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let audio_flag = if download_audio_dlc { "audio" } else { "noaudio" };
+    let stamp_path = assets_dir.join(format!(".verified-{}-{}.stamp", safe_asset_id, audio_flag));
+    let expected_stamp = format!("{}:{}:{}", total_files, total_asset_bytes, index_file_len);
+
+    // Fast-path: if the verification stamp matches AND 3 spot-check files (first, middle, last)
+    // exist with their expected sizes on disk, skip the ~4,000 fs::metadata() scan (< 2 ms).
+    if total_files > 0 {
+        if let Ok(existing_stamp) = fs::read_to_string(&stamp_path) {
+            if existing_stamp.trim() == expected_stamp {
+                let spot_indices = [0, total_files / 2, total_files - 1];
+                let spot_ok = spot_indices.iter().all(|&idx| {
+                    let (ref hash, obj_size) = tasks[idx];
+                    let sub = &hash[0..2];
+                    let obj_dest = objects_dir.join(sub).join(hash);
+                    fs::metadata(&obj_dest)
+                        .map(|m| {
+                            m.is_file()
+                                && ((obj_size > 0 && m.len() == obj_size)
+                                    || (obj_size == 0 && m.len() > 0))
+                        })
+                        .unwrap_or(false)
+                });
+                if spot_ok {
+                    set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
+                    on_progress(62, "Herní assety ověřeny.");
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     // Batch-stat all asset files on a blocking thread so ~4,000 fs::metadata() calls never stall
     // Tokio async worker threads (especially noticeable on HDDs / Windows Defender).
     let objects_dir_check = objects_dir.clone();
@@ -4930,6 +5041,7 @@ where
         let pct = 48 + ((cached_files as f64 / total_files as f64) * 14.0) as u32;
         set_download_progress_bytes(cached_bytes.min(total_asset_bytes), total_asset_bytes);
         if missing_tasks.is_empty() {
+            let _ = fs::write(&stamp_path, &expected_stamp);
             on_progress(pct, "Herní assety ověřeny.");
             set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
             return Ok(());
@@ -4939,6 +5051,7 @@ where
 
     let done_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(cached_files));
     let done_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(cached_bytes));
+    let failed_downloads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let last_emit = std::sync::Arc::new(std::sync::Mutex::new(Instant::now()));
     let client_shared = std::sync::Arc::new(client);
     let objects_dir_shared = std::sync::Arc::new(objects_dir);
@@ -4950,6 +5063,7 @@ where
             let objects_dir = std::sync::Arc::clone(&objects_dir_shared);
             let done_files = std::sync::Arc::clone(&done_files);
             let done_bytes = std::sync::Arc::clone(&done_bytes);
+            let failed_downloads = std::sync::Arc::clone(&failed_downloads);
             let last_emit = std::sync::Arc::clone(&last_emit);
             let on_progress = std::sync::Arc::clone(&on_progress_shared);
 
@@ -4960,6 +5074,7 @@ where
                     let _ = fs::create_dir_all(parent);
                 }
                 let dl_url = format!("https://resources.download.minecraft.net/{}/{}", sub, hash);
+                let mut downloaded = false;
                 for attempt in 0..2 {
                     if let Ok(res) = client.get(&dl_url).send().await {
                         if res.status().is_success() {
@@ -4967,8 +5082,10 @@ where
                                 let tmp = obj_dest.with_extension("part");
                                 if fs::write(&tmp, &bytes).is_ok() {
                                     if verify_file_sha1(&tmp, &hash) {
-                                        let _ = fs::rename(&tmp, &obj_dest);
-                                        break;
+                                        if fs::rename(&tmp, &obj_dest).is_ok() {
+                                            downloaded = true;
+                                            break;
+                                        }
                                     }
                                     let _ = fs::remove_file(&tmp);
                                 }
@@ -4978,6 +5095,9 @@ where
                     if attempt == 0 {
                         tokio::time::sleep(Duration::from_millis(250)).await;
                     }
+                }
+                if !downloaded {
+                    failed_downloads.fetch_add(1, Ordering::Relaxed);
                 }
 
                 let cur_files = done_files.fetch_add(1, Ordering::Relaxed) + 1;
@@ -5005,6 +5125,12 @@ where
         .collect()
         .await;
 
+    if total_files > 0 && failed_downloads.load(Ordering::Relaxed) == 0 {
+        let _ = fs::write(&stamp_path, &expected_stamp);
+    } else if failed_downloads.load(Ordering::Relaxed) > 0 {
+        let _ = fs::remove_file(&stamp_path);
+    }
+
     set_download_progress_bytes(total_asset_bytes, total_asset_bytes);
 
     Ok(())
@@ -5028,14 +5154,18 @@ pub fn recommended_ram_gb_for_total_gb(total_ram_gb: u32) -> u32 {
     }
 }
 
-fn detect_recommended_ram_gb() -> u32 {
-    static RECOMMENDED_RAM_GB_CACHE: OnceLock<u32> = OnceLock::new();
-    *RECOMMENDED_RAM_GB_CACHE.get_or_init(|| {
+fn detect_total_ram_gb() -> u32 {
+    static TOTAL_RAM_GB_CACHE: OnceLock<u32> = OnceLock::new();
+    *TOTAL_RAM_GB_CACHE.get_or_init(|| {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
-        let total_gb = (sys.total_memory() / (1024 * 1024 * 1024)).max(1) as u32;
-        recommended_ram_gb_for_total_gb(total_gb)
+        (sys.total_memory() / (1024 * 1024 * 1024)).max(1) as u32
     })
+}
+
+fn detect_recommended_ram_gb() -> u32 {
+    static RECOMMENDED_RAM_GB_CACHE: OnceLock<u32> = OnceLock::new();
+    *RECOMMENDED_RAM_GB_CACHE.get_or_init(|| recommended_ram_gb_for_total_gb(detect_total_ram_gb()))
 }
 
 fn clean_mods_scan_cache_slot() -> &'static Mutex<HashMap<String, String>> {
@@ -5758,7 +5888,7 @@ pub fn construct_launch_spec(
     );
     apply_persistent_shader_cache_env(config, target_os, &caps, base_dir, &mut env_vars);
 
-    let (aot_cache_in, aot_output_tmp, aot_output_final) = prepare_profile_aot_cache(
+    let (aot_cache_in, aot_output_tmp, aot_output_final) = prepare_profile_aot_cache_with_hardware(
         config,
         java_major,
         base_dir,
@@ -5768,6 +5898,8 @@ pub fn construct_launch_spec(
         version,
         loader,
         &mut deduped_jvm,
+        detect_total_ram_gb(),
+        caps.cpu_cores,
     );
 
     Ok(LaunchSpec {
@@ -6789,8 +6921,10 @@ async fn spawn_game_process_internal<R: Runtime>(
         Ok(c) => c,
         Err(e) => {
             process_exited.store(true, Ordering::SeqCst);
-            if let Some(ref p) = transient_core_jar {
-                let _ = fs::remove_file(p);
+            if is_shadow {
+                if let Some(ref p) = transient_core_jar {
+                    let _ = fs::remove_file(p);
+                }
             }
             return Err(e.into());
         }
@@ -7161,8 +7295,12 @@ async fn spawn_game_process_internal<R: Runtime>(
     process_exited.store(true, Ordering::SeqCst);
     crate::mods::apply_pending_mod_toggles(&game_instance_dir);
     crate::mods::sync_shared_servers_after_exit(&game_instance_dir);
-    if let Some(ref p) = transient_core_jar {
-        let _ = fs::remove_file(p);
+    // Keep the deterministic non-shadow core JAR cached in temp so Windows Defender only scans it
+    // once per update; only remove transient `-shadow.jar` copies after handoff exits.
+    if is_shadow {
+        if let Some(ref p) = transient_core_jar {
+            let _ = fs::remove_file(p);
+        }
     }
 
     let total_session_secs = launch_started_at.elapsed().as_secs();
@@ -8442,15 +8580,15 @@ mod tests {
         // 0. Explicit "off" / false disables AOT cache; Java < 21 is also disabled
         for disabled_cfg in [&cfg_off_str, &cfg_off_upper, &cfg_off_bool] {
             let mut jvm = vec!["-XX:+UseZGC".to_string()];
-            let (in0, tmp0, fin0) = prepare_profile_aot_cache(
-                disabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            let (in0, tmp0, fin0) = prepare_profile_aot_cache_with_hardware(
+                disabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
             );
             assert!(in0.is_none() && tmp0.is_none() && fin0.is_none());
             assert_eq!(jvm.len(), 1);
         }
         let mut jvm17 = vec!["-XX:+UseZGC".to_string()];
-        let (in17, tmp17, fin17) = prepare_profile_aot_cache(
-            &cfg_auto, 17, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm17,
+        let (in17, tmp17, fin17) = prepare_profile_aot_cache_with_hardware(
+            &cfg_auto, 17, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm17, 16, 8,
         );
         assert!(in17.is_none() && tmp17.is_none() && fin17.is_none());
 
@@ -8462,18 +8600,36 @@ mod tests {
             "-XX:ArchiveClassesAtExit=/custom.jsa",
         ] {
             let mut jvm = vec!["-XX:+UseZGC".to_string(), manual.to_string()];
-            let (inm, tmpm, finm) = prepare_profile_aot_cache(
-                &cfg_auto, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            let (inm, tmpm, finm) = prepare_profile_aot_cache_with_hardware(
+                &cfg_auto, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
             );
             assert!(inm.is_none() && tmpm.is_none() && finm.is_none());
             assert_eq!(jvm.len(), 2);
         }
 
-        // 1. Default-on without deepOptimizations (missing / "auto" / "on" / true) -> Stage 1 Java 25 training
+        // 0c. Low-spec hardware gate: skips AOT training on <= 8 GB RAM or <= 4 cores unless explicitly forced
+        for (ram_gb, cores) in [(8u32, 8usize), (16u32, 4usize), (4u32, 2usize)] {
+            let mut jvm_auto = vec!["-XX:+UseZGC".to_string()];
+            let (in_low, tmp_low, fin_low) = prepare_profile_aot_cache_with_hardware(
+                &cfg_auto, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm_auto, ram_gb, cores,
+            );
+            assert!(in_low.is_none() && tmp_low.is_none() && fin_low.is_none());
+            assert_eq!(jvm_auto.len(), 1);
+
+            let cfg_forced = serde_json::json!({ "aotCacheEnabled": true });
+            let mut jvm_forced = vec!["-XX:+UseZGC".to_string()];
+            let (in_f, tmp_f, fin_f) = prepare_profile_aot_cache_with_hardware(
+                &cfg_forced, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm_forced, ram_gb, cores,
+            );
+            assert!(in_f.is_none() && tmp_f.is_some() && fin_f.is_some());
+            assert!(jvm_forced.iter().any(|a| a.starts_with("-XX:AOTCacheOutput=")));
+        }
+
+        // 1. Default-on without deepOptimizations (missing / "auto" / "on" / true) -> Stage 1 Java 25 training on normal/strong PCs
         for enabled_cfg in [&cfg_empty, &cfg_auto, &cfg_on, &cfg_true] {
             let mut jvm = vec!["-XX:+UseZGC".to_string()];
-            let (in1, tmp1, fin1) = prepare_profile_aot_cache(
-                enabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm,
+            let (in1, tmp1, fin1) = prepare_profile_aot_cache_with_hardware(
+                enabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
             );
             assert!(in1.is_none());
             let tmp_p = tmp1.expect("expected .aot.tmp training output");
@@ -8485,16 +8641,16 @@ mod tests {
 
         // Simulate successful Stage 1 training run (>= 512 KB cache written)
         let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
-        let (_, _, fin1) = prepare_profile_aot_cache(
-            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm1,
+        let (_, _, fin1) = prepare_profile_aot_cache_with_hardware(
+            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm1, 16, 8,
         );
         let fin1 = fin1.unwrap();
         fs::write(&fin1, vec![0u8; 600 * 1024]).unwrap();
 
-        // 2. Stage 1 warm launch -> emits -XX:AOTCache=...
+        // 2. Stage 1 warm launch -> emits -XX:AOTCache=... (even on low-spec hosts!)
         let mut jvm2 = vec!["-XX:+UseZGC".to_string()];
-        let (in2, tmp2, fin2) = prepare_profile_aot_cache(
-            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm2,
+        let (in2, tmp2, fin2) = prepare_profile_aot_cache_with_hardware(
+            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm2, 8, 4,
         );
         assert_eq!(in2, Some(fin1.clone()));
         assert!(tmp2.is_none() && fin2.is_none());
@@ -8502,8 +8658,8 @@ mod tests {
 
         // 3. Stage 2 Java 21 (and 24) AppCDS fallback training -> emits -XX:ArchiveClassesAtExit=...jsa.tmp
         let mut jvm21_t = vec!["-XX:+UseZGC".to_string()];
-        let (in21_t, tmp21_t, fin21_t) = prepare_profile_aot_cache(
-            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_t,
+        let (in21_t, tmp21_t, fin21_t) = prepare_profile_aot_cache_with_hardware(
+            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_t, 16, 8,
         );
         assert!(in21_t.is_none());
         let tmp21_p = tmp21_t.expect("expected .jsa.tmp training output");
@@ -8519,8 +8675,8 @@ mod tests {
 
         // 4. Stage 2 warm launch -> emits -XX:SharedArchiveFile=...jsa
         let mut jvm21_w = vec!["-XX:+UseZGC".to_string()];
-        let (in21_w, tmp21_w, fin21_w) = prepare_profile_aot_cache(
-            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_w,
+        let (in21_w, tmp21_w, fin21_w) = prepare_profile_aot_cache_with_hardware(
+            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_w, 8, 4,
         );
         assert_eq!(in21_w, Some(fin21_p.clone()));
         assert!(tmp21_w.is_none() && fin21_w.is_none());
@@ -8528,12 +8684,74 @@ mod tests {
 
         // 5. Java 24 also uses safe AppCDS fallback (JDK 24 lacks JEP 514 -XX:AOTCacheOutput)
         let mut jvm24 = vec!["-XX:+UseZGC".to_string()];
-        let (_, tmp24, fin24) = prepare_profile_aot_cache(
-            &cfg_empty, 24, &tmp, "p1", &prof_dir, &PathBuf::from("/opt/jdk24/bin/java"), "26.3", "fabric", &mut jvm24,
+        let (_, tmp24, fin24) = prepare_profile_aot_cache_with_hardware(
+            &cfg_empty, 24, &tmp, "p1", &prof_dir, &PathBuf::from("/opt/jdk24/bin/java"), "26.3", "fabric", &mut jvm24, 16, 8,
         );
         assert!(tmp24.unwrap().to_string_lossy().ends_with(".jsa.tmp"));
         assert!(fin24.unwrap().to_string_lossy().ends_with(".jsa"));
         assert!(jvm24.iter().any(|a| a.starts_with("-XX:ArchiveClassesAtExit=")));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_ensure_assets_verified_stamp_fast_path() {
+        let tmp = std::env::temp_dir().join(format!("smp_assets_stamp_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let assets_dir = tmp.join("assets");
+        let indexes_dir = assets_dir.join("indexes");
+        let objects_dir = assets_dir.join("objects");
+        fs::create_dir_all(&indexes_dir).unwrap();
+        fs::create_dir_all(&objects_dir).unwrap();
+
+        let h1 = "aa11111111111111111111111111111111111111";
+        let h2 = "bb22222222222222222222222222222222222222";
+        let h3 = "cc33333333333333333333333333333333333333";
+        for (h, bytes) in [(h1, b"asset-one-data".as_slice()), (h2, b"asset-two-data!!".as_slice()), (h3, b"asset-three".as_slice())] {
+            let dir = objects_dir.join(&h[0..2]);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(h), bytes).unwrap();
+        }
+
+        let index_json = serde_json::json!({
+            "objects": {
+                "minecraft/textures/a.png": { "hash": h1, "size": 14 },
+                "minecraft/textures/b.png": { "hash": h2, "size": 16 },
+                "minecraft/textures/c.png": { "hash": h3, "size": 11 }
+            }
+        });
+        let index_str = serde_json::to_string(&index_json).unwrap();
+        let index_path = indexes_dir.join("26.json");
+        fs::write(&index_path, &index_str).unwrap();
+
+        let asset_ref = AssetIndexRef {
+            id: "26".to_string(),
+            sha1: None,
+            size: None,
+            url: "http://127.0.0.1:9/unused".to_string(),
+            total_size: None,
+        };
+
+        // First run: scans all 3 objects and writes `.verified-26-audio.stamp`
+        ensure_assets(&tmp, &asset_ref, true, |_, _| {}).await.unwrap();
+        let stamp_path = assets_dir.join(".verified-26-audio.stamp");
+        assert!(stamp_path.exists());
+        assert_eq!(
+            fs::read_to_string(&stamp_path).unwrap().trim(),
+            format!("3:41:{}", index_str.len())
+        );
+
+        // Second run: hits fast-path with matching stamp and 3 spot-check files
+        let progress_hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let progress_hit_clone = std::sync::Arc::clone(&progress_hit);
+        ensure_assets(&tmp, &asset_ref, true, move |pct, _| {
+            if pct == 62 {
+                progress_hit_clone.store(true, Ordering::SeqCst);
+            }
+        })
+        .await
+        .unwrap();
+        assert!(progress_hit.load(Ordering::SeqCst));
 
         let _ = fs::remove_dir_all(&tmp);
     }

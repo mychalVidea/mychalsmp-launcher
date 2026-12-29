@@ -33,15 +33,29 @@ pub fn resolve_core_mod_for_version(mc_version: &str) -> (&'static str, &'static
     }
 }
 
-fn resolve_bundled_asset_bytes_from_res(
+fn file_mtime_secs(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn resolve_bundled_asset_with_mtime_from_res(
     resource_dir: Option<&Path>,
     rel_subpath: &str,
     embedded: &'static [u8],
-) -> Vec<u8> {
+) -> (Vec<u8>, u64) {
+    let exe_mtime = std::env::current_exe()
+        .ok()
+        .map(|p| file_mtime_secs(&p))
+        .unwrap_or(0);
+
     #[cfg(not(debug_assertions))]
     {
         if embedded.len() >= 128 && embedded.starts_with(b"PK\x03\x04") {
-            return embedded.to_vec();
+            return (embedded.to_vec(), exe_mtime);
         }
     }
 
@@ -65,7 +79,7 @@ fn resolve_bundled_asset_bytes_from_res(
         if candidate.is_file() {
             if let Ok(bytes) = fs::read(&candidate) {
                 if bytes.len() >= 128 && bytes.starts_with(b"PK\x03\x04") {
-                    return bytes;
+                    return (bytes, file_mtime_secs(&candidate));
                 }
             }
         }
@@ -77,12 +91,20 @@ fn resolve_bundled_asset_bytes_from_res(
         if local_mod.is_file() {
             if let Ok(bytes) = fs::read(&local_mod) {
                 if bytes.len() >= 128 && bytes.starts_with(b"PK\x03\x04") {
-                    return bytes;
+                    return (bytes, file_mtime_secs(&local_mod));
                 }
             }
         }
     }
-    embedded.to_vec()
+    (embedded.to_vec(), exe_mtime)
+}
+
+fn resolve_bundled_asset_bytes_from_res(
+    resource_dir: Option<&Path>,
+    rel_subpath: &str,
+    embedded: &'static [u8],
+) -> Vec<u8> {
+    resolve_bundled_asset_with_mtime_from_res(resource_dir, rel_subpath, embedded).0
 }
 
 fn resolve_bundled_asset_bytes(
@@ -162,11 +184,18 @@ pub fn ensure_core_selfnametag_in_mods_dir(mods_dir: &Path, _jar_bytes: &[u8]) -
 }
 
 pub fn cleanup_stale_transient_core_mods() {
+    cleanup_stale_transient_core_mods_except(None);
+}
+
+fn cleanup_stale_transient_core_mods_except(keep_filename: Option<&str>) {
     let tmp_dir = std::env::temp_dir();
     if let Ok(entries) = fs::read_dir(&tmp_dir) {
         for entry in entries.flatten() {
             let fname = entry.file_name().to_string_lossy().to_string();
             if fname.starts_with("mychalsmp-core-") && fname.ends_with(".jar") {
+                if keep_filename == Some(fname.as_str()) {
+                    continue;
+                }
                 let _ = resilient_remove_file(&entry.path());
             }
         }
@@ -185,23 +214,54 @@ pub fn prepare_transient_core_mod_jar_with_options(
     mc_version: &str,
     cleanup_stale: bool,
 ) -> Result<std::path::PathBuf, String> {
-    if cleanup_stale {
-        cleanup_stale_transient_core_mods();
-    }
     let (rel_subpath, embedded) = resolve_core_mod_for_version(mc_version);
-    let jar_bytes = resolve_bundled_asset_bytes_from_res(resource_dir, rel_subpath, embedded);
-    let mut rnd = [0u8; 8];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut rnd);
-    let fname = format!("mychalsmp-core-{}-{}.jar", std::process::id(), hex::encode(rnd));
-    let target = std::env::temp_dir().join(fname);
+    let (jar_bytes, source_mtime_secs) =
+        resolve_bundled_asset_with_mtime_from_res(resource_dir, rel_subpath, embedded);
+    let source_len = jar_bytes.len() as u64;
 
-    fs::write(&target, &jar_bytes)
-        .map_err(|e| format!("Nelze připravit runtime jádro {}: {}", target.display(), e))?;
+    let safe_ver: String = {
+        let s: String = mc_version
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if s.is_empty() {
+            "default".to_string()
+        } else {
+            s
+        }
+    };
+    let is_shadow = !cleanup_stale;
+    let suffix = if is_shadow { "-shadow.jar" } else { ".jar" };
+    let fname = format!(
+        "mychalsmp-core-{}-{}-{}{}",
+        safe_ver, source_len, source_mtime_secs, suffix
+    );
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+    if cleanup_stale {
+        cleanup_stale_transient_core_mods_except(Some(&fname));
+    }
+
+    let target = std::env::temp_dir().join(&fname);
+    let already_valid = fs::metadata(&target)
+        .map(|m| m.is_file() && m.len() == source_len)
+        .unwrap_or(false);
+
+    if !already_valid {
+        fs::write(&target, &jar_bytes)
+            .map_err(|e| format!("Nelze připravit runtime jádro {}: {}", target.display(), e))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+        }
     }
 
     Ok(target)
@@ -5595,6 +5655,20 @@ mod tests {
         let transient = prepare_transient_core_mod_jar(None, "26.3").unwrap();
         assert!(transient.exists());
         assert_eq!(fs::read(&transient).unwrap(), BUNDLED_SELFNAMETAG_26_3);
+
+        // Deterministic filename reuse: second call returns the exact same path without rewriting
+        let transient_again = prepare_transient_core_mod_jar(None, "26.3").unwrap();
+        assert_eq!(transient, transient_again);
+        let fname = transient.file_name().unwrap().to_string_lossy();
+        assert!(fname.starts_with("mychalsmp-core-26.3-"));
+        assert!(fname.ends_with(".jar") && !fname.ends_with("-shadow.jar"));
+
+        // Shadow launch uses `-shadow.jar` suffix and does not delete the primary cached jar
+        let shadow = prepare_transient_core_mod_jar_with_options(None, "26.3", false).unwrap();
+        assert!(shadow.exists());
+        assert!(transient.exists());
+        assert!(shadow.file_name().unwrap().to_string_lossy().ends_with("-shadow.jar"));
+        let _ = fs::remove_file(&shadow);
         let _ = fs::remove_file(&transient);
 
         assert_eq!(resolve_core_mod_for_version("26.1.2").0, "mods/smpclient-26.1.2.jar");
