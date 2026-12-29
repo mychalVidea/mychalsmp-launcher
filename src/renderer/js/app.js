@@ -888,6 +888,9 @@
             renderProfilesList();
         } else if (tabId === 'servers') {
             renderServersFullTab();
+            if (typeof syncRadioSegIndicator === 'function') {
+                syncRadioSegIndicator('#serversFilterSeg', 'serversFilterIndicator');
+            }
             pingAllServersLive();
         } else if (tabId === 'character') {
             scheduleCharacterTabWebGL();
@@ -1152,7 +1155,9 @@
         if (sysInfo.cpuCores) {
             items.push(['CPU', `${sysInfo.cpuCores} vláken`]);
         }
-        items.push(['Vulkan', sysInfo.hasVulkan ? 'Dostupný' : 'Nedostupný']);
+        if (!sysInfo.hasVulkan) {
+            items.push(['Vulkan', 'Nedostupný']);
+        }
         if (sysInfo.platform !== 'windows') {
             items.push(['GameMode', sysInfo.hasGamemodeRun ? 'Připraven' : 'Chybí']);
         }
@@ -1193,8 +1198,10 @@
             labelBackendVulkan.style.display = hasVulkan ? '' : 'none';
         }
         if (graphicsBackendHint) {
-            graphicsBackendHint.textContent = hasVulkan ? 'Minecraft 26.2+' : 'Vulkan ICD nenalezen (použije se Výchozí)';
+            graphicsBackendHint.textContent = hasVulkan ? 'Doporučeno: Vulkan' : 'Doporučeno: Výchozí';
+            graphicsBackendHint.classList.toggle('is-recommended', hasVulkan);
         }
+        syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
 
         const checkedBackend = document.querySelector('input[name="graphicsBackend"]:checked')?.value || 'default';
         const isVulkanActive = checkedBackend === 'vulkan' && hasVulkan;
@@ -1517,6 +1524,8 @@
             const currentBackend = currentConfig.graphicsBackend || 'default';
             const backendRadio = document.querySelector(`input[name="graphicsBackend"][value="${currentBackend}"]`);
             if (backendRadio) backendRadio.checked = true;
+            syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+            syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
 
             // Platform detection & OS Accordion setup
             const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
@@ -1633,6 +1642,9 @@
                 : 'obsidian';
             const loadingThemeRadio = document.querySelector(`input[name="loadingTheme"][value="${loadingThemeVal}"]`);
             if (loadingThemeRadio) loadingThemeRadio.checked = true;
+            if (typeof syncLoadingThemeCurrentLabel === 'function') {
+                syncLoadingThemeCurrentLabel(loadingThemeVal);
+            }
 
             const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
             if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
@@ -1726,6 +1738,49 @@
         }
     }
 
+    function syncRadioSegIndicator(groupSelector, indicatorId, retry = true) {
+        const group = document.querySelector(groupSelector);
+        const indicator = document.getElementById(indicatorId);
+        if (!group || !indicator) return;
+        const checked = group.querySelector('input[type="radio"]:checked');
+        const activeLabel = checked ? checked.closest('label') : null;
+        if (!activeLabel || activeLabel.style.display === 'none') {
+            indicator.style.opacity = '0';
+            return;
+        }
+        if (activeLabel.offsetWidth === 0) {
+            indicator.style.opacity = '0';
+            if (retry) {
+                requestAnimationFrame(() => syncRadioSegIndicator(groupSelector, indicatorId, false));
+            }
+            return;
+        }
+        indicator.style.transform = `translate3d(${activeLabel.offsetLeft}px, 0, 0)`;
+        indicator.style.width = `${activeLabel.offsetWidth}px`;
+        indicator.style.opacity = '1';
+    }
+
+    function syncRamPresetIndicator(retry = true) {
+        const indicator = document.getElementById('ramPresetIndicator');
+        const group = indicator ? indicator.parentElement : null;
+        if (!indicator || !group) return;
+        const activeBtn = group.querySelector('.btn-ram-preset.is-active');
+        if (!activeBtn || activeBtn.style.display === 'none') {
+            indicator.style.opacity = '0';
+            return;
+        }
+        if (activeBtn.offsetWidth === 0) {
+            indicator.style.opacity = '0';
+            if (retry) {
+                requestAnimationFrame(() => syncRamPresetIndicator(false));
+            }
+            return;
+        }
+        indicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+        indicator.style.width = `${activeBtn.offsetWidth}px`;
+        indicator.style.opacity = '1';
+    }
+
     function updateSliderVisuals(slider, badgeEl, forceSnap = false) {
         if (!slider) return;
         const min = parseFloat(slider.min) !== undefined && !isNaN(parseFloat(slider.min)) ? parseFloat(slider.min) : 2;
@@ -1753,6 +1808,7 @@
                 const target = parseInt(btn.getAttribute('data-ram'), 10);
                 btn.classList.toggle('is-active', !isNaN(target) && target === intRam);
             });
+            syncRamPresetIndicator();
         }
 
         if (badgeEl) {

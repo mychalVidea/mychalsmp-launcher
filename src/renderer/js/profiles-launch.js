@@ -322,6 +322,9 @@
         if (!container || container.dataset.dragReorderBound === '1') return;
         container.dataset.dragReorderBound = '1';
 
+        // Zabrání nativnímu drag-ghost obrázku (např. při tažení ikony karty)
+        container.addEventListener('dragstart', (ev) => ev.preventDefault());
+
         container.addEventListener('pointerdown', (e) => {
             if (e.button !== 0) return;
             if (e.target.closest('button, a, input, select, textarea, .profile-tool-btn, .spec-upgrade-hint')) return;
@@ -358,15 +361,16 @@
                 const dy = Math.max(minDy, Math.min(maxDy, rawDy));
                 card.style.transform = `translate3d(0, ${dy}px, 0) scale(1.008)`;
 
-                const draggedCenter = (rects[startIndex].top + draggedHeight / 2) + dy;
                 let nextTarget = startIndex;
                 if (dy < 0) {
+                    const draggedTop = rects[startIndex].top + dy;
                     for (let i = startIndex - 1; i >= 0; i--) {
-                        if (draggedCenter < rects[i].top + rects[i].height / 2) nextTarget = i;
+                        if (draggedTop < rects[i].top + rects[i].height * 0.5) nextTarget = i;
                     }
                 } else if (dy > 0) {
+                    const draggedBottom = rects[startIndex].bottom + dy;
                     for (let i = startIndex + 1; i < rects.length; i++) {
-                        if (draggedCenter > rects[i].top + rects[i].height / 2) nextTarget = i;
+                        if (draggedBottom > rects[i].top + rects[i].height * 0.5) nextTarget = i;
                     }
                 }
                 targetIndex = nextTarget;
@@ -423,19 +427,21 @@
                     rects = cards.map(c => c.getBoundingClientRect());
                     draggedHeight = rects[startIndex].height;
                     gap = cards.length > 1 ? Math.max(0, rects[1].top - rects[0].bottom) : 8;
-                    minDy = rects[0].top - rects[startIndex].top;
-                    maxDy = rects[rects.length - 1].bottom - rects[startIndex].bottom;
+                    minDy = (rects[0].top - rects[startIndex].top) - 16;
+                    maxDy = (rects[rects.length - 1].bottom - rects[startIndex].bottom) + 16;
                     startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
                     if (scrollEl) {
                         prevScrollBehavior = scrollEl.style.scrollBehavior;
                         scrollEl.style.scrollBehavior = 'auto';
                     }
+                    try { container.setPointerCapture(pointerId); } catch (_) { }
                     container.classList.add('is-reordering-profiles');
                     card.classList.add('is-dragging');
                     window.getSelection()?.removeAllRanges();
                     autoScrollRaf = requestAnimationFrame(stepAutoScroll);
                 }
 
+                moveEvt.preventDefault();
                 applyDragLayout();
             };
 
@@ -448,6 +454,7 @@
                     autoScrollRaf = null;
                 }
                 if (isDragging) {
+                    try { container.releasePointerCapture(pointerId); } catch (_) { }
                     if (scrollEl) scrollEl.style.scrollBehavior = prevScrollBehavior;
                     container.classList.remove('is-reordering-profiles');
                     card.classList.remove('is-dragging');
@@ -690,30 +697,33 @@
 
             if (isComingSoon) {
                 launchBtnClass += ' is-coming-soon-btn mc-btn-disabled';
-                launchBtnAttrs += ' disabled title="Minecraft 26.4 zatím není vydaný."';
-                launchBtnContent = '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> Coming Soon';
+                launchBtnAttrs += ' disabled title="Minecraft 26.4 zatím není vydaný." aria-label="Coming Soon"';
+                launchBtnContent = '<svg class="ui-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
             } else if (isThisRunning) {
                 launchBtnClass += ' mc-btn-red btn-stop-running';
-                launchBtnAttrs += ' title="Ukončit hru"';
-                launchBtnContent = '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg> Stop';
+                launchBtnAttrs += ' title="Ukončit hru" aria-label="Ukončit hru"';
+                launchBtnContent = '<svg class="ui-icon-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"></rect></svg>';
             } else if (isThisLaunching) {
                 launchBtnClass += ' mc-btn-primary';
-                launchBtnAttrs += ' disabled title="Probíhá spouštění / stahování hry..."';
-                launchBtnContent = '<svg class="ui-icon-svg ui-icon-svg--sm ui-icon-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg> Spouštím...';
+                launchBtnAttrs += ' disabled title="Probíhá spouštění / stahování hry..." aria-label="Spouštím"';
+                launchBtnContent = '<svg class="ui-icon-svg ui-icon-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"></circle></svg>';
             } else if (isBlocked) {
                 launchBtnClass += ' mc-btn-primary mc-btn-disabled';
                 const blockedTooltip = isRunning
                     ? 'Hra již běží. Před spuštěním nebo stažením jiné verze nejprve ukonči běžící instanci.'
                     : 'Probíhá spouštění nebo stahování jiné verze. Počkej prosím na dokončení.';
-                launchBtnAttrs += ` disabled title="${escapeHtml(blockedTooltip)}"`;
+                launchBtnAttrs += ` disabled title="${escapeHtml(blockedTooltip)}" aria-label="${isInst ? 'Hrát' : 'Stáhnout'}"`;
                 launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg ui-icon-svg--xs play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg> Hrát'
-                    : '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout';
+                    ? '<svg class="ui-icon-svg play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>'
+                    : '<svg class="ui-icon-svg mod-dl-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
             } else {
                 launchBtnClass += ' mc-btn-primary';
+                launchBtnAttrs += isInst
+                    ? ' title="Hrát" aria-label="Hrát"'
+                    : ' title="Stáhnout" aria-label="Stáhnout"';
                 launchBtnContent = isInst
-                    ? '<svg class="ui-icon-svg ui-icon-svg--xs play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg> Hrát'
-                    : '<svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout';
+                    ? '<svg class="ui-icon-svg play-btn-triangle" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg>'
+                    : '<svg class="ui-icon-svg mod-dl-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
             }
 
             const actionsHtml = isProfilesTab ? `
@@ -963,6 +973,7 @@
     let lastResolveProfileIcon = null;
     let profileDrawerEventsBound = false;
     let profileDrawerSwitchTimer = null;
+    let profileDrawerSaveTimer = null;
 
     function syncInspectedCardHighlight(profileId) {
         const tabList = document.getElementById('profilesTabCardsList');
@@ -970,6 +981,17 @@
         tabList.querySelectorAll('.profile-row-card').forEach(card => {
             card.classList.toggle('is-inspected', Boolean(profileId) && card.dataset.profileId === profileId);
         });
+    }
+
+    function flashDrawerSaveState(text = 'Uloženo') {
+        const el = document.getElementById('drawerSaveState');
+        if (!el) return;
+        if (profileDrawerSaveTimer) clearTimeout(profileDrawerSaveTimer);
+        el.textContent = text;
+        el.classList.add('is-visible');
+        profileDrawerSaveTimer = setTimeout(() => {
+            el.classList.remove('is-visible');
+        }, 1600);
     }
 
     function populateProfileSideDrawer(profileId) {
@@ -982,9 +1004,14 @@
         const titleEl = document.getElementById('profileDrawerTitle');
         const subEl = document.getElementById('profileDrawerSubtitle');
         const specVersion = document.getElementById('drawerSpecVersion');
-        const specRam = document.getElementById('drawerSpecRam');
+        const specLoader = document.getElementById('drawerSpecLoader');
         const specPlaytime = document.getElementById('drawerSpecPlaytime');
         const specLast = document.getElementById('drawerSpecLastPlayed');
+        const editName = document.getElementById('drawerEditNameInput');
+        const editRamSlider = document.getElementById('drawerEditRamSlider');
+        const editRamBadge = document.getElementById('drawerEditRamBadge');
+        const editJvm = document.getElementById('drawerEditJvmInput');
+        const saveState = document.getElementById('drawerSaveState');
         const btnLaunch = document.getElementById('btnDrawerLaunch');
         const btnUpgrade = document.getElementById('btnDrawerUpgrade');
         const btnDelete = document.getElementById('btnDrawerDelete');
@@ -996,6 +1023,7 @@
             : 'Vanilla';
         const pVerStr = String(p.version || '26.3');
         const pKeyart = resolveCardKeyartUrl(p.keyart || p.version);
+        const pRam = p.ramMax || currentConfig.ramMax || 4;
 
         if (coverImg) {
             coverImg.style.backgroundImage = pKeyart ? `url('${pKeyart}')` : 'none';
@@ -1012,9 +1040,23 @@
         if (titleEl) titleEl.textContent = p.name || p.id;
         if (subEl) subEl.textContent = `${loaderTag} · v${pVerStr}`;
         if (specVersion) specVersion.textContent = `v${pVerStr}`;
-        if (specRam) specRam.textContent = `${p.ramMax || currentConfig.ramMax || 4} GB`;
+        if (specLoader) specLoader.textContent = loaderTag;
         if (specPlaytime) specPlaytime.textContent = (p.playtimeSeconds && p.playtimeSeconds > 0) ? formatPlaytime(p.playtimeSeconds) : 'Zatím nehráno';
         if (specLast) specLast.textContent = p.lastPlayed ? formatLastPlayed(p.lastPlayed) : '—';
+
+        if (editName && document.activeElement !== editName) {
+            editName.value = p.name || '';
+        }
+        if (editRamSlider) {
+            const globalMax = parseInt(document.getElementById('ramSlider')?.max || '16', 10);
+            if (!Number.isNaN(globalMax) && globalMax >= 2) editRamSlider.max = String(globalMax);
+            editRamSlider.value = String(pRam);
+        }
+        if (editRamBadge) editRamBadge.textContent = `${pRam} GB`;
+        if (editJvm && document.activeElement !== editJvm) {
+            editJvm.value = p.jvmArgs || p.customJvmArgs || '';
+        }
+        if (saveState) saveState.classList.remove('is-visible');
 
         if (btnLaunch) {
             const isThisRunning = !isComingSoon && isRunning && runningProfileId && (p.id === runningProfileId);
@@ -1060,22 +1102,13 @@
         return true;
     }
 
-    function openProfileSideDrawer(profileId, sourceCardEl) {
+    function openProfileSideDrawer(profileId) {
         const drawer = document.getElementById('profileSideDrawer');
-        const backdrop = document.getElementById('profileDrawerBackdrop');
         const workspace = document.getElementById('profilesWorkspace');
         const content = document.getElementById('profileDrawerContent');
         if (!drawer || !profileId) return;
 
         bindProfileSideDrawerEvents();
-
-        if (workspace && sourceCardEl) {
-            const wsRect = workspace.getBoundingClientRect();
-            const cardRect = sourceCardEl.getBoundingClientRect();
-            const rawY = (cardRect.top - wsRect.top) + (cardRect.height / 2);
-            const clampedY = Math.max(40, Math.min(Math.max(40, wsRect.height - 40), rawY));
-            drawer.style.transformOrigin = `left ${Math.round(clampedY)}px`;
-        }
 
         const wasOpen = drawer.classList.contains('is-open');
         const switchedProfile = wasOpen && inspectedProfileId && inspectedProfileId !== profileId;
@@ -1095,10 +1128,7 @@
 
         if (!wasOpen) {
             drawer.setAttribute('aria-hidden', 'false');
-            if (backdrop) {
-                backdrop.setAttribute('aria-hidden', 'false');
-                backdrop.classList.add('is-open');
-            }
+            if (workspace) workspace.classList.add('is-drawer-open');
             requestAnimationFrame(() => {
                 drawer.classList.add('is-open');
             });
@@ -1107,20 +1137,54 @@
 
     function closeProfileSideDrawer() {
         const drawer = document.getElementById('profileSideDrawer');
-        const backdrop = document.getElementById('profileDrawerBackdrop');
+        const workspace = document.getElementById('profilesWorkspace');
         if (profileDrawerSwitchTimer) {
             clearTimeout(profileDrawerSwitchTimer);
             profileDrawerSwitchTimer = null;
         }
         inspectedProfileId = null;
         syncInspectedCardHighlight(null);
+        if (workspace) workspace.classList.remove('is-drawer-open');
         if (drawer) {
             drawer.classList.remove('is-open');
             drawer.setAttribute('aria-hidden', 'true');
         }
-        if (backdrop) {
-            backdrop.classList.remove('is-open');
-            backdrop.setAttribute('aria-hidden', 'true');
+    }
+
+    async function saveDrawerInlineUpdates() {
+        const pid = inspectedProfileId;
+        if (!pid) return;
+        const p = (currentConfig.profiles || []).find(x => x.id === pid);
+        if (!p) return;
+
+        const editName = document.getElementById('drawerEditNameInput');
+        const editRamSlider = document.getElementById('drawerEditRamSlider');
+        const editJvm = document.getElementById('drawerEditJvmInput');
+        const titleEl = document.getElementById('profileDrawerTitle');
+
+        const newName = (editName ? editName.value.trim() : '') || p.name || 'Profil';
+        const newRam = editRamSlider ? parseInt(editRamSlider.value, 10) : (p.ramMax || currentConfig.ramMax || 4);
+        const newJvm = editJvm ? editJvm.value.trim() : (p.jvmArgs || p.customJvmArgs || '');
+
+        try {
+            await window.api.updateProfileSettings(pid, {
+                name: newName,
+                ramMax: newRam,
+                loader: p.loader || 'fabric',
+                jvmArgs: newJvm,
+                customJvmArgs: newJvm,
+                icon: p.icon || 'sword'
+            });
+            p.name = newName;
+            p.ramMax = newRam;
+            p.jvmArgs = newJvm;
+            p.customJvmArgs = newJvm;
+            if (titleEl) titleEl.textContent = newName;
+            if (editName) editName.value = newName;
+            renderProfilesList();
+            flashDrawerSaveState('Uloženo');
+        } catch (err) {
+            showToast('Chyba při ukládání: ' + err.message, 'error');
         }
     }
 
@@ -1129,7 +1193,6 @@
         profileDrawerEventsBound = true;
 
         const btnClose = document.getElementById('btnCloseProfileDrawer');
-        const backdrop = document.getElementById('profileDrawerBackdrop');
         const btnLaunch = document.getElementById('btnDrawerLaunch');
         const btnMods = document.getElementById('btnDrawerMods');
         const btnSettings = document.getElementById('btnDrawerSettings');
@@ -1138,9 +1201,37 @@
         const btnDuplicate = document.getElementById('btnDrawerDuplicate');
         const btnShare = document.getElementById('btnDrawerShare');
         const btnDelete = document.getElementById('btnDrawerDelete');
+        const editName = document.getElementById('drawerEditNameInput');
+        const editRamSlider = document.getElementById('drawerEditRamSlider');
+        const editRamBadge = document.getElementById('drawerEditRamBadge');
+        const editJvm = document.getElementById('drawerEditJvmInput');
 
         if (btnClose) btnClose.addEventListener('click', closeProfileSideDrawer);
-        if (backdrop) backdrop.addEventListener('click', closeProfileSideDrawer);
+
+        if (editName) {
+            editName.addEventListener('change', saveDrawerInlineUpdates);
+            editName.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    editName.blur();
+                }
+            });
+        }
+        if (editRamSlider) {
+            editRamSlider.addEventListener('input', () => {
+                if (editRamBadge) editRamBadge.textContent = `${editRamSlider.value} GB`;
+            });
+            editRamSlider.addEventListener('change', saveDrawerInlineUpdates);
+        }
+        if (editJvm) {
+            editJvm.addEventListener('change', saveDrawerInlineUpdates);
+            editJvm.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    editJvm.blur();
+                }
+            });
+        }
 
         if (btnLaunch) {
             btnLaunch.addEventListener('click', async () => {

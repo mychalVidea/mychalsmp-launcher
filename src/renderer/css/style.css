@@ -1854,6 +1854,7 @@ body.is-maximized {
     color: rgba(148, 163, 184, 0.3);
     flex-shrink: 0;
     cursor: grab;
+    touch-action: none;
     position: relative;
     z-index: 2;
     transition: color 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1865,6 +1866,7 @@ body.is-maximized {
 
 .profile-cards-list.is-reordering-profiles {
     user-select: none;
+    touch-action: none;
     cursor: grabbing;
 }
 
@@ -1880,7 +1882,7 @@ body.is-maximized {
     background: var(--surface2);
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.16), 0 16px 36px rgba(0, 0, 0, 0.68);
     transition: box-shadow 0.16s ease, border-color 0.16s ease;
-    pointer-events: none;
+    will-change: transform;
 }
 
 .profile-row-card.is-dragging .profile-drag-handle {
@@ -9267,9 +9269,17 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     padding: 14px 0;
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
     box-sizing: border-box;
+}
+
+.perf-segmented-row .perf-toggle-info {
+    flex: 1 1 260px;
+    min-width: 0;
 }
 
 .perf-segmented-row:first-child {
@@ -9282,8 +9292,19 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 }
 
 .perf-segmented-options {
-    width: 100%;
-    max-width: 380px;
+    width: auto;
+    max-width: none;
+    flex-shrink: 0;
+}
+
+@media (max-width: 680px) {
+    .perf-segmented-options {
+        width: 100%;
+    }
+
+    .perf-segmented-options .seg-option {
+        flex: 1;
+    }
 }
 
 .perf-segmented-options .radio-label--backend {
@@ -14444,25 +14465,25 @@ summary:focus-visible,
     resize: vertical;
 }
 
-/* JVM Preset Cards (extracted from inline styles) */
+/* JVM Preset Cards (Matte Obsidian, Brand Blue Active, Expert GC Tag) */
 .jvm-preset-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }
 
 .jvm-preset-card {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
-    padding: 10px 12px;
-    background: var(--surface, #121215);
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-control);
+    gap: 5px;
+    padding: 11px 12px;
+    background: #141418;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
     corner-shape: squircle;
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
     color: var(--text-primary);
     text-align: left;
     cursor: pointer;
@@ -14473,13 +14494,27 @@ summary:focus-visible,
 }
 
 .jvm-preset-card:hover {
-    background: var(--surface2, #18181c);
-    border-color: var(--border-hover);
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.35);
+    background: #18181c;
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10), 0 4px 12px rgba(0, 0, 0, 0.32);
 }
 
 .jvm-preset-card:active {
     transform: scale(0.975);
+}
+
+.jvm-preset-card.is-active {
+    background: rgba(10, 103, 229, 0.10);
+    border-color: rgba(10, 103, 229, 0.65);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+}
+
+.jvm-preset-card-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
 }
 
 .jvm-preset-card-title {
@@ -14488,12 +14523,64 @@ summary:focus-visible,
     gap: 6px;
     font-size: 13px;
     font-weight: 600;
-    color: #ffffff;
+    color: #f8fafc;
+    white-space: nowrap;
+}
+
+.jvm-preset-icon {
+    color: #94a3b8;
+    transition: color 150ms ease;
+}
+
+.jvm-preset-card.is-active .jvm-preset-icon {
+    color: #0a67e5;
+}
+
+.jvm-preset-gc-tag {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #64748b;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    transition: color 150ms ease;
+}
+
+.jvm-preset-card.is-active .jvm-preset-gc-tag {
+    color: #93c5fd;
 }
 
 .jvm-preset-card-sub {
-    font-size: 11px;
-    color: var(--brand-gray);
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: #94a3b8;
+}
+
+.jvm-raw-details {
+    margin-top: 0;
+}
+
+.jvm-raw-body {
+    padding: 0 12px 12px;
+}
+
+.jvm-raw-body .input-text {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: #0d0d11;
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.jvm-raw-body .input-text:focus {
+    border-color: rgba(10, 103, 229, 0.65);
+    box-shadow: 0 0 0 3px rgba(10, 103, 229, 0.16);
+}
+
+@media (max-width: 620px) {
+    .jvm-preset-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 /* Create Profile Recommended Pack Row (extracted from inline styles) */
@@ -15887,20 +15974,51 @@ summary:focus-visible,
 }
 
 /* ==========================================================================
-   PROFILE INSPECTOR SIDE DRAWER (Verze tab — Origin-Aware Matte Obsidian)
+   PROFILE INSPECTOR SPLIT VIEW (Verze tab — Master-Detail Matte Obsidian)
    ========================================================================== */
+
+#tab-profiles.active {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
 
 .profiles-workspace {
     position: relative;
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 0px;
+    gap: 0;
     overflow: hidden;
+    padding-bottom: 12px;
+    transition: grid-template-columns 240ms cubic-bezier(0.16, 1, 0.3, 1),
+                gap 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profiles-workspace.is-drawer-open {
+    grid-template-columns: minmax(280px, 1fr) 368px;
+    gap: 14px;
 }
 
 .profiles-workspace > .profiles-tab-scroll-container {
-    flex: 1;
     min-width: 0;
+    min-height: 0;
+    padding-bottom: 4px;
+}
+
+/* Compact left profile list when the inspector panel is open */
+.profiles-workspace.is-drawer-open #profilesTabCardsList .btn-profile-quick-folder,
+.profiles-workspace.is-drawer-open #profilesTabCardsList .btn-profile-duplicate,
+.profiles-workspace.is-drawer-open #profilesTabCardsList .btn-profile-settings,
+.profiles-workspace.is-drawer-open #profilesTabCardsList .spec-last,
+.profiles-workspace.is-drawer-open #profilesTabCardsList .spec-upgrade-hint,
+.profiles-workspace.is-drawer-open #profilesTabCardsList .spec-playtime {
+    display: none;
+}
+
+.profiles-workspace.is-drawer-open #profilesTabCardsList .profile-spec-bar .spec-divider:nth-of-type(n+3) {
+    display: none;
 }
 
 #tab-profiles #profilesTabCardsList .profile-row-card.is-inspected {
@@ -15909,29 +16027,11 @@ summary:focus-visible,
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
 }
 
-.profile-drawer-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    background: rgba(8, 8, 10, 0.36);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.profile-drawer-backdrop.is-open {
-    opacity: 1;
-    pointer-events: auto;
-}
-
 .profile-side-drawer {
-    position: absolute;
-    top: 8px;
-    right: 4px;
-    bottom: 16px;
-    width: 356px;
-    max-width: calc(100% - 20px);
-    z-index: 25;
+    position: relative;
+    width: 368px;
+    height: 100%;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: #121215;
@@ -15939,22 +16039,121 @@ summary:focus-visible,
     border-radius: 16px;
     corner-shape: squircle;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-                0 20px 54px rgba(0, 0, 0, 0.72);
+                0 16px 40px rgba(0, 0, 0, 0.55);
     overflow: hidden;
     opacity: 0;
-    transform: translate3d(-18px, 0, 0) scale(0.96);
+    transform: translate3d(16px, 0, 0);
     pointer-events: none;
-    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
                 opacity 140ms ease;
     will-change: transform, opacity;
 }
 
 .profile-side-drawer.is-open {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
     pointer-events: auto;
     transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
-                opacity 180ms ease;
+                opacity 190ms ease;
+}
+
+.profile-drawer-edit {
+    background: #0f0f13;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    corner-shape: squircle;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.profile-drawer-edit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.profile-drawer-edit-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+
+.profile-drawer-save-state {
+    font-size: 11px;
+    font-weight: 500;
+    color: #21DE00;
+    opacity: 0;
+    transition: opacity 160ms ease;
+}
+
+.profile-drawer-save-state.is-visible {
+    opacity: 1;
+}
+
+.profile-drawer-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.profile-drawer-field-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #94a3b8;
+}
+
+.profile-drawer-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    background: #141418;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 8px;
+    corner-shape: squircle;
+    color: #f8fafc;
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.profile-drawer-input:hover {
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.profile-drawer-input:focus {
+    background: #18181c;
+    border-color: #0a67e5;
+}
+
+.profile-drawer-input--mono {
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+}
+
+.profile-drawer-ram-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.profile-drawer-ram-val {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #0a67e5;
+    font-variant-numeric: tabular-nums;
+}
+
+.profile-drawer-ram-slider {
+    width: 100%;
+    height: 18px;
 }
 
 .profile-drawer-cover {
@@ -16300,6 +16499,1048 @@ summary:focus-visible,
     .profile-drawer-action-row,
     .profile-drawer-close,
     .profile-drawer-delete-btn {
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ==========================================================================
+   MODS TAB ANTI-AI SLOP OVERHAUL (Search, Flush Buttons, Centered Trash)
+   ========================================================================== */
+
+/* 1. Prominent Matte Obsidian Search Bar */
+#tab-mods .catalog-search-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+    max-width: 520px;
+}
+
+#tab-mods .catalog-search-wrapper .search-icon {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #94a3b8;
+    pointer-events: none;
+    transition: color 150ms ease;
+    z-index: 2;
+}
+
+#tab-mods .catalog-search-wrapper:focus-within .search-icon {
+    color: #e2e8f0;
+}
+
+#tab-mods .catalog-search-input {
+    width: 100%;
+    height: 38px;
+    padding: 0 38px 0 36px;
+    background: #16161b;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 10px;
+    corner-shape: squircle;
+    color: #f8fafc;
+    font-family: var(--font-body);
+    font-size: 13px;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+    outline: none;
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-mods .catalog-search-input::placeholder {
+    color: #94a3b8;
+}
+
+#tab-mods .catalog-search-input:hover {
+    background: #1a1a20;
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+#tab-mods .catalog-search-input:focus {
+    background: #18181f;
+    border-color: #0a67e5;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10),
+                0 0 0 2px rgba(10, 103, 229, 0.24);
+}
+
+#tab-mods .search-kbd-hint {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f0f13;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 5px;
+    corner-shape: squircle;
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    font-weight: 500;
+    color: #94a3b8;
+    line-height: 1;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+}
+
+#tab-mods .catalog-search-wrapper:focus-within .search-kbd-hint,
+#tab-mods .catalog-search-wrapper.has-value .search-kbd-hint {
+    opacity: 0;
+}
+
+#tab-mods .search-clear-btn {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    corner-shape: squircle;
+    color: #94a3b8;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-mods .search-clear-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+}
+
+#tab-mods .search-clear-btn:active {
+    transform: translateY(-50%) scale(0.94);
+}
+
+/* 2. Mod Card Hover Craftsmanship */
+#tab-mods .mod-card-row {
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-mods .mod-card-row:hover {
+    background: #15151a;
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* 3. Flush Fit Action Buttons (Zero Neon Green) */
+#tab-mods .mod-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod,
+#tab-mods .mod-card-row .btn-incompatible-mod {
+    box-sizing: border-box;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 9px !important;
+    corner-shape: squircle;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 1 !important;
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                transform 100ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod > span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    line-height: 1;
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod:active:not(:disabled) {
+    transform: scale(0.975) !important;
+}
+
+/* Primary Download / Install CTA — Official Brand Blue #0a67e5 */
+#tab-mods .mod-card-row .btn-toggle-mod.mc-btn-primary:not(:disabled),
+#tab-mods .mod-card-row .btn-toggle-mod.mc-btn-green:not(:disabled) {
+    background: #0a67e5 !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    color: #ffffff !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28),
+                0 4px 12px rgba(10, 103, 229, 0.22) !important;
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod.mc-btn-primary:not(:disabled):hover,
+#tab-mods .mod-card-row .btn-toggle-mod.mc-btn-green:not(:disabled):hover {
+    background: #1573f5 !important;
+    border-color: rgba(255, 255, 255, 0.24) !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.32),
+                0 6px 16px rgba(10, 103, 229, 0.30) !important;
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod .mod-dl-arrow {
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-mods .mod-card-row .btn-toggle-mod:hover:not(:disabled) .mod-dl-arrow {
+    transform: translateY(1.5px);
+}
+
+/* Installed State — Calm Matte Obsidian with crisp #21DE00 check SVG only */
+#tab-mods .mod-card-row .btn-download-success {
+    background: #141418 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    color: #cbd5e1 !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06) !important;
+    font-weight: 500 !important;
+    cursor: default;
+}
+
+#tab-mods .mod-card-row .btn-download-success:hover {
+    background: #18181c !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #e2e8f0 !important;
+}
+
+#tab-mods .mod-card-row .btn-download-success .ui-icon-svg--green {
+    color: #21DE00 !important;
+}
+
+/* Update Available CTA */
+#tab-mods .mod-card-row .btn-update-mod {
+    background: rgba(10, 103, 229, 0.16) !important;
+    border: 1px solid rgba(10, 103, 229, 0.45) !important;
+    color: #60a5fa !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10) !important;
+}
+
+#tab-mods .mod-card-row .btn-update-mod:hover {
+    background: #0a67e5 !important;
+    border-color: #0a67e5 !important;
+    color: #ffffff !important;
+}
+
+/* Icon-only secondary action button (e.g. second modpack copy) */
+#tab-mods .mod-card-actions .btn-toggle-mod.btn-modpack-copy-icon {
+    width: 34px !important;
+    min-width: 34px !important;
+    padding: 0 !important;
+}
+
+/* 4. Optically Centered Matte Obsidian Delete Buttons (Catalog + Installed) */
+#tab-mods .btn-catalog-delete-mod,
+#tab-mods .btn-mod-delete {
+    box-sizing: border-box !important;
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 0 !important;
+    background: #141418 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 9px !important;
+    corner-shape: squircle;
+    color: #94a3b8 !important;
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06) !important;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 140ms ease,
+                border-color 140ms ease,
+                color 140ms ease,
+                transform 100ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+#tab-mods .btn-catalog-delete-mod > span,
+#tab-mods .btn-mod-delete > span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    line-height: 0;
+}
+
+#tab-mods .btn-catalog-delete-mod svg,
+#tab-mods .btn-mod-delete svg {
+    width: 14px !important;
+    height: 14px !important;
+    display: block;
+    margin: 0 !important;
+    color: currentColor !important;
+    stroke: currentColor !important;
+    flex-shrink: 0;
+}
+
+#tab-mods .btn-catalog-delete-mod:hover:not(:disabled),
+#tab-mods .btn-mod-delete:hover:not(:disabled) {
+    background: rgba(245, 21, 21, 0.14) !important;
+    border-color: rgba(245, 21, 21, 0.42) !important;
+    color: #f87171 !important;
+    box-shadow: none !important;
+}
+
+#tab-mods .btn-catalog-delete-mod:active:not(:disabled),
+#tab-mods .btn-mod-delete:active:not(:disabled) {
+    transform: scale(0.95) !important;
+}
+
+/* Status pills inside Mod Cards — clean hairline, no neon glow */
+#tab-mods .mod-status-installed {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #cbd5e1;
+}
+
+/* ==========================================================================
+   PROFILE CARD ICON-ONLY ACTION BUTTONS (Flush 38x38px Squircle Craft)
+   ========================================================================== */
+
+#tab-play #profileCardsList .profile-actions,
+#tab-profiles #profilesTabCardsList .profile-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile {
+    box-sizing: border-box !important;
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    border-radius: 11px !important;
+    corner-shape: squircle;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 0 !important;
+    flex-shrink: 0;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile > span,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile > span {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 16px;
+    height: 16px;
+    gap: 0 !important;
+    line-height: 0 !important;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile svg,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile svg {
+    width: 16px !important;
+    height: 16px !important;
+    display: block;
+    flex-shrink: 0;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile .play-btn-triangle,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile .play-btn-triangle {
+    transform: translateX(1px);
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile:hover:not(:disabled) .play-btn-triangle,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile:hover:not(:disabled) .play-btn-triangle {
+    transform: translateX(2.5px);
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile .mod-dl-arrow,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile .mod-dl-arrow {
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-play #profileCardsList .profile-actions .btn-launch-profile:hover:not(:disabled) .mod-dl-arrow,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-launch-profile:hover:not(:disabled) .mod-dl-arrow {
+    transform: translateY(1.5px);
+}
+
+#tab-play #profileCardsList .profile-actions .btn-play-row-settings,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-quick-folder,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-duplicate,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-settings {
+    box-sizing: border-box !important;
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    border-radius: 11px !important;
+    corner-shape: squircle;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 0 !important;
+    flex-shrink: 0;
+}
+
+#tab-play #profileCardsList .profile-actions .btn-play-row-settings svg,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-quick-folder svg,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-duplicate svg,
+#tab-profiles #profilesTabCardsList .profile-actions .btn-profile-settings svg {
+    width: 15px !important;
+    height: 15px !important;
+    display: block;
+    flex-shrink: 0;
+}
+
+/* ==========================================================================
+   RAM PRESET SEGMENTED CONTROL (Sliding Pill Architecture, Flush Fit)
+   ========================================================================== */
+
+.settings-group-card--compact-ram .ram-quick-buttons {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    gap: 2px;
+    background: #0d0d11;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    corner-shape: squircle;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+}
+
+.ram-preset-indicator {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    height: 26px;
+    border-radius: 7px;
+    corner-shape: squircle;
+    background: #1e1e26;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+                0 2px 6px rgba(0, 0, 0, 0.38);
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+                width 220ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms ease;
+    will-change: transform, width;
+}
+
+.settings-group-card--compact-ram .btn-ram-preset {
+    position: relative;
+    z-index: 2;
+    height: 26px;
+    padding: 0 10px;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 7px;
+    corner-shape: squircle;
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 500;
+    transition: color 150ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.settings-group-card--compact-ram .btn-ram-preset:hover {
+    color: #e2e8f0;
+}
+
+.settings-group-card--compact-ram .btn-ram-preset:active {
+    transform: scale(0.97);
+}
+
+.settings-group-card--compact-ram .btn-ram-preset.is-active {
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.settings-group-card--compact-ram .btn-ram-preset--recommended strong {
+    color: #0a67e5;
+    font-weight: 600;
+    transition: color 150ms ease;
+}
+
+.settings-group-card--compact-ram .btn-ram-preset--recommended.is-active strong {
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   GPU & RENDER API CARD + SLIDING PILL SEGMENTED CONTROLS
+   ========================================================================== */
+
+.settings-group-card--gpu {
+    padding: 14px 16px;
+}
+
+.gpu-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.gpu-card-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.settings-group-card--gpu .settings-group-title {
+    font-size: 13.5px;
+    line-height: 1.25;
+}
+
+.gpu-head-adapter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.gpu-head-adapter .gpu-name-text {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #e2e8f0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gpu-type-hint {
+    font-size: 11.5px;
+    color: #64748b;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.gpu-type-hint::before {
+    content: "·";
+    margin-right: 8px;
+    color: rgba(255, 255, 255, 0.16);
+}
+
+.gpu-api-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 0;
+}
+
+.gpu-api-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.gpu-api-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f8fafc;
+}
+
+.gpu-api-hint {
+    font-size: 11.5px;
+    color: #94a3b8;
+}
+
+.gpu-api-hint.is-recommended {
+    color: #0a67e5;
+    font-weight: 500;
+}
+
+/* Shared Matte Obsidian Sliding Pill Segmented Control */
+.seg-control {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    gap: 2px;
+    background: #0d0d11 !important;
+    border: 1px solid rgba(255, 255, 255, 0.07) !important;
+    border-radius: 10px !important;
+    corner-shape: squircle;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+    flex-shrink: 0;
+}
+
+.seg-pill-indicator {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    height: 28px;
+    border-radius: 7px;
+    corner-shape: squircle;
+    background: #1e1e26;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+                0 2px 6px rgba(0, 0, 0, 0.38);
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+                width 220ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms ease;
+    will-change: transform, width;
+}
+
+.seg-option {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 12px;
+    margin: 0;
+    border-radius: 7px;
+    corner-shape: squircle;
+    font-size: 12px;
+    font-weight: 500;
+    color: #94a3b8;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    transition: color 150ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.seg-option input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.seg-option:hover {
+    color: #e2e8f0;
+}
+
+.seg-option:active {
+    transform: scale(0.97);
+}
+
+.seg-option:has(input:checked) {
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.settings-group-card--gpu .gpu-spec-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding-top: 10px;
+    margin-top: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+#modernfixLazyBootGroup {
+    align-items: center;
+}
+
+/* ==========================================================================
+   LOADING THEME DRAWER (Smooth Grid-Row Accordion — Zero Hard-Cut)
+   ========================================================================== */
+
+.settings-group-card--loading-drawer {
+    padding: 0;
+    overflow: hidden;
+}
+
+.loading-drawer-toggle {
+    width: 100%;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 140ms ease;
+}
+
+.loading-drawer-toggle:hover {
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.loading-drawer-toggle:active {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.loading-drawer-toggle:focus-visible {
+    outline: 2px solid #0a67e5;
+    outline-offset: -2px;
+}
+
+.loading-drawer-head-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.loading-drawer-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.loading-drawer-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.loading-drawer-current {
+    font-size: 12px;
+    font-weight: 500;
+    color: #0a67e5;
+}
+
+.loading-drawer-chevron {
+    color: #64748b;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease;
+}
+
+.settings-group-card--loading-drawer.is-open .loading-drawer-chevron {
+    transform: rotate(180deg);
+    color: #e2e8f0;
+}
+
+.loading-drawer-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 180ms ease;
+}
+
+.settings-group-card--loading-drawer.is-open .loading-drawer-panel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.loading-drawer-panel-inner {
+    overflow: hidden;
+    transform: translateY(-4px);
+    transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.settings-group-card--loading-drawer.is-open .loading-drawer-panel-inner {
+    transform: translateY(0);
+}
+
+.loading-drawer-panel-inner .loading-theme-grid {
+    padding: 12px 16px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .loading-drawer-panel,
+    .loading-drawer-panel-inner,
+    .loading-drawer-chevron {
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ── Servery Tab Overhaul (Matte Obsidian, Flush Fit, Hover-Reveal, Inline Edit) ── */
+.servers-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 24px 12px;
+    flex-wrap: wrap;
+}
+
+.servers-search-wrap {
+    position: relative;
+    flex: 1 1 260px;
+    max-width: 420px;
+    display: flex;
+    align-items: center;
+}
+
+.servers-search-icon {
+    position: absolute;
+    left: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
+    pointer-events: none;
+    transition: color 140ms ease;
+}
+
+.servers-search-wrap:focus-within .servers-search-icon {
+    color: #cbd5e1;
+}
+
+.servers-search-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 36px 0 36px;
+    border-radius: 10px;
+    corner-shape: squircle;
+    background: #141418;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+    color: #f8fafc;
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+                background-color 150ms ease,
+                box-shadow 150ms ease;
+}
+
+.servers-search-input::placeholder {
+    color: #64748b;
+}
+
+.servers-search-input:hover {
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.servers-search-input:focus {
+    background: #18181c;
+    border-color: rgba(10, 103, 229, 0.55);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+                0 0 0 3px rgba(10, 103, 229, 0.16);
+}
+
+.servers-search-clear {
+    position: absolute;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    corner-shape: squircle;
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 140ms ease, background-color 140ms ease, transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.servers-search-clear:hover {
+    color: #f8fafc;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.servers-search-clear:active {
+    transform: scale(0.92);
+}
+
+.servers-filter-seg {
+    height: 36px;
+}
+
+.servers-empty-state--compact {
+    padding: 36px 24px;
+}
+
+/* Remove harsh left blue bar on official cards */
+#tab-servers .server-arch-card--official {
+    box-shadow: none;
+    background: rgba(10, 103, 229, 0.025);
+}
+
+#tab-servers .server-arch-card--official:hover {
+    background: rgba(10, 103, 229, 0.05);
+}
+
+#tab-servers .server-arch-card.is-editing {
+    background: #15151a;
+}
+
+/* Tabular figures on ping / latency */
+#tab-servers .server-spec-ping {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Flush Fit 36x36px squircle actions & hover-reveal secondary icons */
+#tab-servers .server-arch-actions {
+    gap: 6px;
+}
+
+#tab-servers .server-icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    corner-shape: squircle;
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+#tab-servers .server-secondary-action:not(.is-pinned) {
+    opacity: 0;
+    transform: scale(0.94);
+    pointer-events: none;
+    transition: opacity 160ms cubic-bezier(0.16, 1, 0.3, 1),
+                transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+                background-color 140ms ease,
+                border-color 140ms ease,
+                color 140ms ease;
+}
+
+#tab-servers .server-arch-card:hover .server-secondary-action:not(.is-pinned),
+#tab-servers .server-arch-card:focus-within .server-secondary-action:not(.is-pinned) {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+}
+
+#tab-servers .server-secondary-action:not(.is-pinned):active {
+    transform: scale(0.95);
+}
+
+#tab-servers .btn-server-join.btn-server-join--icon {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0;
+    border-radius: 10px;
+    corner-shape: squircle;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#tab-servers .btn-server-join.btn-server-join--icon .server-play-tri-svg {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    stroke: none;
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#tab-servers .btn-server-join.btn-server-join--icon:hover .server-play-tri-svg {
+    transform: translateX(1px);
+}
+
+/* Inline Edit / Rename Form */
+.server-inline-edit-form {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    width: 100%;
+}
+
+.server-inline-edit-fields {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 300px;
+    min-width: 0;
+}
+
+.server-edit-input {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 8px;
+    corner-shape: squircle;
+    background: #0d0d11;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    color: #f8fafc;
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    min-width: 0;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.server-edit-name-input {
+    flex: 1 1 160px;
+    font-weight: 600;
+}
+
+.server-edit-ip-input {
+    flex: 1 1 180px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+}
+
+.server-edit-input:focus {
+    border-color: rgba(10, 103, 229, 0.65);
+    box-shadow: 0 0 0 3px rgba(10, 103, 229, 0.16);
+}
+
+.server-inline-edit-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.server-edit-save-btn,
+.server-edit-cancel-btn {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 12.5px;
+}
+
+@media (max-width: 720px) {
+    .servers-toolbar {
+        margin: 0 16px 12px;
+    }
+
+    .servers-search-wrap {
+        max-width: none;
+        flex: 1 1 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #tab-servers .server-secondary-action,
+    #tab-servers .btn-server-join.btn-server-join--icon .server-play-tri-svg {
         transition-duration: 0.01ms !important;
     }
 }

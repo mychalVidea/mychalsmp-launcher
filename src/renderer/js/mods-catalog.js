@@ -1219,10 +1219,11 @@
 
     // Render filtered installed items according to active subtab
     function renderFilteredInstalledItems() {
+        if (currentInstalledTab === 'modpacks') {
+            currentInstalledTab = 'mods';
+        }
         if (currentInstalledTab === 'mods') {
             renderFilteredInstalledMods();
-        } else if (currentInstalledTab === 'modpacks') {
-            renderFilteredInstalledModpacks();
         } else {
             renderFilteredInstalledPacks(currentInstalledTab);
         }
@@ -1247,8 +1248,30 @@
         });
     });
 
+    function bindSearchClearControl(inputEl, clearBtnId) {
+        if (!inputEl) return;
+        const wrapper = inputEl.closest('.catalog-search-wrapper');
+        const clearBtn = document.getElementById(clearBtnId);
+        const syncState = () => {
+            const hasVal = inputEl.value.length > 0;
+            if (wrapper) wrapper.classList.toggle('has-value', hasVal);
+            if (clearBtn) clearBtn.style.display = hasVal ? 'inline-flex' : 'none';
+        };
+        inputEl.addEventListener('input', syncState);
+        if (clearBtn) {
+            clearBtn.addEventListener('click', () => {
+                inputEl.value = '';
+                syncState();
+                inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                inputEl.focus();
+            });
+        }
+        syncState();
+    }
+
     const installedModsSearchInput = document.getElementById('installedModsSearchInput');
     if (installedModsSearchInput) {
+        bindSearchClearControl(installedModsSearchInput, 'btnClearInstalledSearch');
         installedModsSearchInput.addEventListener('input', () => {
             renderFilteredInstalledItems();
         });
@@ -1721,10 +1744,10 @@
             btnHtml = `
                 <div class="mod-card-actions">
                     <button class="mc-btn mc-btn-primary btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="open-modpack-profile" data-profile-id="${escapeHtml(installedModpackProfile.id)}" title="Přepnout na profil tohoto modpacku">
-                        <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Otevřít profil</span>
+                        <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.75a1.25 1.25 0 0 1 1.88-1.08l12.25 7.25a1.25 1.25 0 0 1 0 2.16L7.88 20.33A1.25 1.25 0 0 1 6 19.25V4.75z"></path></svg> Otevřít profil</span>
                     </button>
-                    <button class="mc-btn mc-btn-green btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="install-modpack" title="Nainstalovat novou kopii modpacku jako další profil">
-                        <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></span>
+                    <button class="mc-btn mc-btn-primary btn-toggle-mod btn-modpack-copy-icon" data-mod="${escapeHtml(m.id)}" data-action="install-modpack" title="Nainstalovat novou kopii modpacku jako další profil">
+                        <span><svg class="ui-icon-svg ui-icon-svg--xs mod-dl-arrow" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></span>
                     </button>
                 </div>
             `;
@@ -1735,8 +1758,8 @@
                     <button class="mc-btn btn-update-mod btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="update" data-old-file="${escapeHtml(installedMod?.filename || '')}" title="Aktualizovat na novější verzi v${escapeHtml(latestVer)}">
                         <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg> Aktualizovat</span>
                     </button>
-                    <button class="mc-btn btn-catalog-delete-mod" data-mod="${escapeHtml(m.id)}" data-filename="${escapeHtml(installedMod?.filename || '')}" data-mod-title="${escapeHtml(m.title)}" title="Smazat mód z profilu">
-                        <span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>
+                    <button class="mc-btn btn-catalog-delete-mod" data-mod="${escapeHtml(m.id)}" data-filename="${escapeHtml(installedMod?.filename || '')}" data-mod-title="${escapeHtml(m.title)}" title="Smazat mód z profilu" aria-label="Smazat mód">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     </button>
                 </div>
             `;
@@ -1747,8 +1770,8 @@
                     <button class="mc-btn btn-download-success btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="installed" title="Již nainstalováno v profilu">
                         <span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> Nainstalováno</span>
                     </button>
-                    <button class="mc-btn btn-catalog-delete-mod" data-mod="${escapeHtml(m.id)}" data-filename="${escapeHtml(installedMod?.filename || '')}" data-mod-title="${escapeHtml(m.title)}" title="Smazat mód z profilu">
-                        <span><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>
+                    <button class="mc-btn btn-catalog-delete-mod" data-mod="${escapeHtml(m.id)}" data-filename="${escapeHtml(installedMod?.filename || '')}" data-mod-title="${escapeHtml(m.title)}" title="Smazat mód z profilu" aria-label="Smazat mód">
+                        <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     </button>
                 </div>
             `;
@@ -1757,7 +1780,7 @@
                 const loaderTag = modpackLoaders.map(l => l.toUpperCase()).join(' / ') || 'FORGE';
                 statusPill = `<span class="mod-status-pill mod-status-incompatible"><svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--red" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg> Pouze ${escapeHtml(loaderTag)}</span>`;
                 btnHtml = `
-                    <button class="mc-btn btn-incompatible-mod" disabled title="Tento modpack vyžaduje zavaděč ${escapeHtml(loaderTag)} (launcher podporuje Fabric a Vanilla).">
+                    <button class="mc-btn btn-incompatible-mod" disabled title="Tento modpack vyžaduje loader ${escapeHtml(loaderTag)} (launcher podporuje Fabric a Vanilla).">
                         <span>Nepodporováno</span>
                     </button>
                 `;
@@ -1771,14 +1794,14 @@
             }
         } else if (isModpack) {
             btnHtml = `
-                <button class="mc-btn mc-btn-green btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="install-modpack" title="Nainstalovat modpack jako nový izolovaný profil">
-                    <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Instalovat</span>
+                <button class="mc-btn mc-btn-primary btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="install-modpack" title="Nainstalovat modpack jako nový izolovaný profil">
+                    <span><svg class="ui-icon-svg ui-icon-svg--xs mod-dl-arrow" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Instalovat</span>
                 </button>
             `;
         } else {
             btnHtml = `
-                <button class="mc-btn mc-btn-green btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="download" title="Stáhnout do profilu">
-                    <span><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout</span>
+                <button class="mc-btn mc-btn-primary btn-toggle-mod" data-mod="${escapeHtml(m.id)}" data-action="download" title="Stáhnout do profilu">
+                    <span><svg class="ui-icon-svg ui-icon-svg--xs mod-dl-arrow" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Stáhnout</span>
                 </button>
             `;
         }
@@ -2518,6 +2541,7 @@
     // Modrinth filters
     let searchDebounce = null;
     if (modSearchInput) {
+        bindSearchClearControl(modSearchInput, 'btnClearCatalogSearch');
         modSearchInput.addEventListener('input', (e) => {
             clearTimeout(searchDebounce);
             searchDebounce = setTimeout(() => {

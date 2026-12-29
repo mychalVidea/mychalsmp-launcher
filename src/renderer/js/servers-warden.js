@@ -33,10 +33,38 @@
         return freqScore + recencyScore + newlyAddedScore + officialBonus;
     }
 
+    function isOfficialPvpServer(s) {
+        const lowerIp = String(s?.ip || '').toLowerCase().trim();
+        const lowerId = String(s?.id || '').toLowerCase().trim();
+        return lowerId === 'duelsmp' || lowerIp === 'pvp.mychalsmp.net' || lowerIp === 'pvp.mychalsmp.xyz';
+    }
+
+    function resolveServerDisplayName(s) {
+        if (!s) return 'Server';
+        if (isMainMychalServer(s)) return 'MYCHAL SMP';
+        const raw = String(s.name || '').trim();
+        const isGeneric = !raw || raw.toLowerCase() === 'minecraft server';
+        if (isOfficialPvpServer(s) && (isGeneric || raw.toUpperCase() === 'MYCHAL PVP')) {
+            return 'MYCHAL PvP';
+        }
+        if (!isGeneric) return raw;
+        const cleanHost = String(s.ip || '').trim().split(':')[0].replace(/^(?:play|mc)\./i, '');
+        if (!cleanHost) return 'Server';
+        return cleanHost.charAt(0).toUpperCase() + cleanHost.slice(1);
+    }
+
     function getSortedServers() {
         const servers = currentConfig.servers || [];
         const nowMs = Date.now();
         return [...servers].sort((a, b) => {
+            const mainA = isMainMychalServer(a);
+            const mainB = isMainMychalServer(b);
+            if (mainA !== mainB) return mainA ? -1 : 1;
+
+            const pvpA = isOfficialPvpServer(a);
+            const pvpB = isOfficialPvpServer(b);
+            if (pvpA !== pvpB) return pvpA ? -1 : 1;
+
             // Pinned servery mají vždy přednost
             if (a.pinned && !b.pinned) return -1;
             if (!a.pinned && b.pinned) return 1;
@@ -187,11 +215,14 @@
     }
 
     function formatServerTitleHtml(name, server) {
-        const raw = String(name || '').trim();
-        if (isMainMychalServer(server) || raw.toUpperCase() === 'MYCHAL SMP') {
+        const resolved = resolveServerDisplayName(server || { name });
+        if (isMainMychalServer(server) || resolved.toUpperCase() === 'MYCHAL SMP') {
             return '<span class="brand-mychal-blue">MYCHAL</span> <span class="brand-smp-white">SMP</span>';
         }
-        return escapeHtml(raw);
+        if (isOfficialPvpServer(server) && resolved.toUpperCase() === 'MYCHAL PVP') {
+            return '<span class="brand-mychal-blue">MYCHAL</span> <span class="brand-smp-white">PvP</span>';
+        }
+        return escapeHtml(resolved);
     }
 
     const SERVER_HOVER_EXPAND_DELAY_MS = 520;
@@ -599,12 +630,103 @@
         return `<span class="server-metric-num">${n.toLocaleString('cs-CZ')}</span> ${unit}`;
     }
 
+    let serversSearchQuery = '';
+    let serversFilterMode = 'all';
+    let editingServerId = null;
+    let serversToolbarListenersBound = false;
+
+    function getEffectiveServerOnline(s) {
+        const tel = liveServerTelemetry.get(getServerTelemetryKey(s));
+        return tel ? tel.online : (typeof s.online === 'boolean' ? s.online : null);
+    }
+
+    function bindServersToolbarControls() {
+        if (serversToolbarListenersBound) return;
+        serversToolbarListenersBound = true;
+
+        const searchInput = document.getElementById('serversSearchInput');
+        const clearBtn = document.getElementById('btnClearServersSearch');
+        const syncClear = () => {
+            const hasVal = Boolean(searchInput && searchInput.value.length > 0);
+            if (clearBtn) clearBtn.style.display = hasVal ? 'inline-flex' : 'none';
+            const wrap = searchInput?.closest('.servers-search-wrap');
+            if (wrap) wrap.classList.toggle('has-value', hasVal);
+        };
+
+        if (searchInput) {
+            searchInput.addEventListener('input', () => {
+                serversSearchQuery = searchInput.value.trim().toLowerCase();
+                syncClear();
+                renderServersFullTab();
+            });
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && searchInput.value) {
+                    e.preventDefault();
+                    searchInput.value = '';
+                    serversSearchQuery = '';
+                    syncClear();
+                    renderServersFullTab();
+                }
+            });
+        }
+
+        if (clearBtn && searchInput) {
+            clearBtn.addEventListener('click', () => {
+                searchInput.value = '';
+                serversSearchQuery = '';
+                syncClear();
+                renderServersFullTab();
+                searchInput.focus();
+            });
+        }
+
+        document.querySelectorAll('input[name="serversFilter"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                if (!radio.checked) return;
+                serversFilterMode = radio.value || 'all';
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#serversFilterSeg', 'serversFilterIndicator');
+                }
+                renderServersFullTab();
+            });
+        });
+
+        window.addEventListener('resize', () => {
+            if (typeof isTabPaneVisible === 'function' && isTabPaneVisible('servers') && typeof syncRadioSegIndicator === 'function') {
+                syncRadioSegIndicator('#serversFilterSeg', 'serversFilterIndicator');
+            }
+        });
+
+        syncClear();
+    }
+
+    function parseServerHostPort(rawInput) {
+        const trimmed = String(rawInput || '').trim();
+        if (!trimmed) return { ip: '', port: 25565 };
+        if (trimmed.includes(':') && !trimmed.startsWith('[')) {
+            const parts = trimmed.split(':');
+            if (parts.length === 2) {
+                const parsedPort = parseInt(parts[1], 10);
+                if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+                    return { ip: parts[0].trim(), port: parsedPort };
+                }
+            }
+        }
+        return { ip: trimmed, port: 25565 };
+    }
+
     function renderServersFullTab() {
         const fullList = document.getElementById('serversFullList');
         if (!fullList) return;
-        const servers = getSortedServers();
+        bindServersToolbarControls();
 
-        if (!servers || servers.length === 0) {
+        const allServers = getSortedServers();
+        const toolbarEl = document.querySelector('.servers-toolbar');
+        if (toolbarEl) {
+            toolbarEl.style.display = allServers.length > 0 ? '' : 'none';
+        }
+
+        if (!allServers || allServers.length === 0) {
             fullList.innerHTML = `
                 <div class="servers-empty-state">
                     <span class="servers-empty-icon" aria-hidden="true">
@@ -631,17 +753,68 @@
             return;
         }
 
-        const rowsHtml = servers.map(s => {
+        const filteredServers = allServers.filter(s => {
+            if (serversFilterMode === 'pinned' && !s.pinned) return false;
+            if (serversFilterMode === 'online' && getEffectiveServerOnline(s) !== true) return false;
+            if (serversSearchQuery) {
+                const hayName = resolveServerDisplayName(s).toLowerCase();
+                const hayRaw = String(s.name || '').toLowerCase();
+                const hayIp = String(s.ip || '').toLowerCase();
+                if (!hayName.includes(serversSearchQuery) && !hayRaw.includes(serversSearchQuery) && !hayIp.includes(serversSearchQuery)) {
+                    return false;
+                }
+            }
+            return true;
+        });
+
+        if (filteredServers.length === 0) {
+            const emptyMsg = serversFilterMode === 'pinned'
+                ? 'Zatím nemáš připnutý žádný server.'
+                : (serversFilterMode === 'online'
+                    ? 'Žádný server teď neodpovídá jako online.'
+                    : 'Pro zadané hledání se nenašel žádný server.');
+            fullList.innerHTML = `
+                <div class="servers-empty-state servers-empty-state--compact">
+                    <strong class="servers-empty-title">Nic nenalezeno</strong>
+                    <p class="servers-empty-desc">${escapeHtml(emptyMsg)}</p>
+                    <button type="button" class="mc-btn mc-btn-secondary btn-compact" id="btnResetServersFilter">Zrušit filtry</button>
+                </div>
+            `;
+            const resetBtn = document.getElementById('btnResetServersFilter');
+            if (resetBtn) {
+                resetBtn.addEventListener('click', () => {
+                    serversSearchQuery = '';
+                    serversFilterMode = 'all';
+                    const searchInput = document.getElementById('serversSearchInput');
+                    const clearBtn = document.getElementById('btnClearServersSearch');
+                    if (searchInput) {
+                        searchInput.value = '';
+                        searchInput.closest('.servers-search-wrap')?.classList.remove('has-value');
+                    }
+                    if (clearBtn) clearBtn.style.display = 'none';
+                    const allRadio = document.querySelector('input[name="serversFilter"][value="all"]');
+                    if (allRadio) allRadio.checked = true;
+                    if (typeof syncRadioSegIndicator === 'function') {
+                        syncRadioSegIndicator('#serversFilterSeg', 'serversFilterIndicator');
+                    }
+                    renderServersFullTab();
+                });
+            }
+            return;
+        }
+
+        const rowsHtml = filteredServers.map(s => {
             const rawIp = String(s.ip || '').trim();
-            const lowerIp = rawIp.toLowerCase();
-            const isMainMychal = s.id === 'mychalsmp' || lowerIp === 'mychalsmp.net' || lowerIp === 'mychalsmp.xyz';
-            const isOfficial = isMainMychal || lowerIp === 'pvp.mychalsmp.net' || lowerIp === 'pvp.mychalsmp.xyz';
+            const isMainMychal = isMainMychalServer(s);
+            const isOfficial = isMainMychal || isOfficialPvpServer(s);
             const isPinned = !!s.pinned;
+            const isEditing = !isMainMychal && editingServerId === s.id;
             const port = Number(s.port) || 25565;
             const displayAddr = (port !== 25565 && !rawIp.includes(':')) ? `${rawIp}:${port}` : rawIp;
+            const resolvedName = resolveServerDisplayName(s);
             const iconSrc = isOfficial ? 'assets/server-icon.png' : (s.icon || 'assets/server-icon.png');
             const tel = liveServerTelemetry.get(getServerTelemetryKey(s));
-            const effectiveOnline = tel ? tel.online : (typeof s.online === 'boolean' ? s.online : null);
+            const effectiveOnline = getEffectiveServerOnline(s);
 
             const statusLabel = effectiveOnline === true
                 ? '<span class="server-status-label is-online">Online</span>'
@@ -658,41 +831,138 @@
                 specSegments.push(`<span class="server-spec-item">${formatPlayerCountLabel(tel.playersOnline)}</span>`);
             }
 
+            if (effectiveOnline === true && typeof tel?.latency === 'number') {
+                specSegments.push(`<span class="server-spec-item server-spec-ping"><span class="server-metric-num">${Math.round(tel.latency)}</span> ms</span>`);
+            }
+
+            const infoHtml = isEditing
+                ? `
+                    <form class="server-inline-edit-form" data-server-id="${escapeHtml(s.id)}">
+                        <div class="server-inline-edit-fields">
+                            <input type="text" class="server-edit-input server-edit-name-input" value="${escapeHtml(resolvedName)}" placeholder="Název serveru" maxlength="48" autocomplete="off" spellcheck="false" aria-label="Název serveru">
+                            <input type="text" class="server-edit-input server-edit-ip-input" value="${escapeHtml(displayAddr)}" placeholder="IP adresa serveru" maxlength="128" autocomplete="off" spellcheck="false" aria-label="IP adresa serveru">
+                        </div>
+                        <div class="server-inline-edit-actions">
+                            <button type="submit" class="mc-btn mc-btn-primary btn-compact server-edit-save-btn">Uložit</button>
+                            <button type="button" class="mc-btn mc-btn-secondary btn-compact server-edit-cancel-btn">Zrušit</button>
+                        </div>
+                    </form>
+                `
+                : `
+                    <div class="server-arch-head">
+                        <span class="server-full-name${!isMainMychal ? ' is-editable' : ''}" ${!isMainMychal ? `data-edit-server-id="${escapeHtml(s.id)}" title="Dvojklikem upravíš server"` : ''}>${formatServerTitleHtml(s.name, s)}</span>
+                        ${isOfficial ? '<span class="server-official-kicker">Oficiální</span>' : ''}
+                    </div>
+                    <div class="server-spec-bar">
+                        <button type="button" class="server-ip-copy-btn" data-copy-ip="${escapeHtml(displayAddr)}" title="Zkopírovat adresu serveru">
+                            <span>${escapeHtml(displayAddr)}</span>
+                            <svg class="ui-icon-svg ui-icon-svg--xs copy-ip-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                        </button>
+                        <span class="server-spec-sep"></span>
+                        ${specSegments.join('<span class="server-spec-sep"></span>')}
+                    </div>
+                `;
+
             return `
-                <article class="server-arch-card ${isOfficial ? 'server-arch-card--official' : ''}">
+                <article class="server-arch-card ${isOfficial ? 'server-arch-card--official' : ''} ${isEditing ? 'is-editing' : ''}">
                     <div class="server-arch-icon-wrap">
-                        <img src="${escapeHtml(iconSrc)}" class="server-full-icon" onerror="this.src='assets/server-icon.png'" alt="${escapeHtml(s.name)}">
+                        <img src="${escapeHtml(iconSrc)}" class="server-full-icon" onerror="this.src='assets/server-icon.png'" alt="${escapeHtml(resolvedName)}">
                         <span class="server-arch-status-anchor"><span class="status-dot ${statusDotClass}"></span></span>
                     </div>
                     <div class="server-arch-info">
-                        <div class="server-arch-head">
-                            <span class="server-full-name">${formatServerTitleHtml(s.name, s)}</span>
-                            ${isOfficial ? '<span class="server-official-kicker">Oficiální</span>' : ''}
-                        </div>
-                        <div class="server-spec-bar">
-                            <button type="button" class="server-ip-copy-btn" data-copy-ip="${escapeHtml(displayAddr)}" title="Zkopírovat adresu serveru">
-                                <span>${escapeHtml(displayAddr)}</span>
-                                <svg class="ui-icon-svg ui-icon-svg--xs copy-ip-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                            </button>
-                            <span class="server-spec-sep"></span>
-                            ${specSegments.join('<span class="server-spec-sep"></span>')}
-                        </div>
+                        ${infoHtml}
                     </div>
+                    ${isEditing ? '' : `
                     <div class="server-arch-actions">
-                        <button type="button" class="server-icon-btn btn-pin-server ${isPinned ? 'is-pinned' : ''}" data-server-id="${escapeHtml(s.id)}" title="${isPinned ? 'Odepnout server' : 'Připnout server nahoru'}">
+                        <button type="button" class="server-icon-btn server-secondary-action btn-pin-server ${isPinned ? 'is-pinned' : ''}" data-server-id="${escapeHtml(s.id)}" title="${isPinned ? 'Odepnout server' : 'Připnout server nahoru'}" aria-label="${isPinned ? 'Odepnout server' : 'Připnout server'}">
                             <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z"></path></svg>
                         </button>
-                        ${!isMainMychal ? `<button type="button" class="server-icon-btn is-danger btn-del-server" data-server-id="${escapeHtml(s.id)}" title="Odstranit server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg></button>` : ''}
-                        <button type="button" class="mc-btn btn-quick-join btn-server-join ${isOfficial ? 'btn-server-join--primary' : 'btn-server-join--secondary'}" data-server="${escapeHtml(displayAddr)}">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                            <span>Hrát</span>
+                        ${!isMainMychal ? `<button type="button" class="server-icon-btn server-secondary-action btn-edit-server" data-server-id="${escapeHtml(s.id)}" title="Upravit server" aria-label="Upravit server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>` : ''}
+                        ${!isMainMychal ? `<button type="button" class="server-icon-btn server-secondary-action is-danger btn-del-server" data-server-id="${escapeHtml(s.id)}" title="Odstranit server" aria-label="Odstranit server"><svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg></button>` : ''}
+                        <button type="button" class="mc-btn btn-quick-join btn-server-join btn-server-join--icon ${isOfficial ? 'btn-server-join--primary' : 'btn-server-join--secondary'}" data-server="${escapeHtml(displayAddr)}" title="Připojit se na server" aria-label="Hrát">
+                            <svg class="server-play-tri-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.6a1.3 1.3 0 0 1 1.98-1.1l10.2 6.4a1.3 1.3 0 0 1 0 2.2l-10.2 6.4A1.3 1.3 0 0 1 7 18.4V5.6z"></path></svg>
                         </button>
                     </div>
+                    `}
                 </article>
             `;
         }).join('');
 
         fullList.innerHTML = `<div class="servers-roster-surface">${rowsHtml}</div>`;
+
+        // Inline Edit Form wiring
+        const activeForm = fullList.querySelector('.server-inline-edit-form');
+        if (activeForm) {
+            const nameInput = activeForm.querySelector('.server-edit-name-input');
+            const ipInput = activeForm.querySelector('.server-edit-ip-input');
+            const cancelBtn = activeForm.querySelector('.server-edit-cancel-btn');
+            const sid = activeForm.dataset.serverId;
+
+            const cancelEdit = () => {
+                editingServerId = null;
+                renderServersFullTab();
+            };
+
+            if (cancelBtn) cancelBtn.addEventListener('click', cancelEdit);
+
+            [nameInput, ipInput].forEach(inp => {
+                if (!inp) return;
+                inp.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelEdit();
+                    }
+                });
+            });
+
+            activeForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const servers = currentConfig.servers || [];
+                const target = servers.find(item => item.id === sid);
+                if (!target) {
+                    cancelEdit();
+                    return;
+                }
+                const nextName = String(nameInput?.value || '').trim();
+                const parsed = parseServerHostPort(ipInput?.value || '');
+                if (!parsed.ip) {
+                    showToast('Zadej platnou IP adresu serveru.', 'error');
+                    ipInput?.focus();
+                    return;
+                }
+                const oldIp = String(target.ip || '').trim().toLowerCase();
+                const oldPort = Number(target.port) || 25565;
+                const endpointChanged = oldIp !== parsed.ip.toLowerCase() || oldPort !== parsed.port;
+
+                target.name = nextName || parsed.ip;
+                target.ip = parsed.ip;
+                target.port = parsed.port;
+
+                if (endpointChanged) {
+                    target.online = undefined;
+                    target.icon = undefined;
+                }
+
+                editingServerId = null;
+                try {
+                    await window.api.saveConfig({ servers });
+                    renderServerTracker();
+                    renderServersFullTab();
+                    showToast('Server uložen.', 'success');
+                    if (endpointChanged) {
+                        pingAllServersLive(true);
+                    }
+                } catch (err) {
+                    console.warn('[SERVERS] Nepodařilo se uložit úpravu serveru:', err);
+                    showToast('Server se nepodařilo uložit.', 'error');
+                }
+            });
+
+            setTimeout(() => {
+                nameInput?.focus();
+                nameInput?.select();
+            }, 0);
+        }
 
         // Inline IP Copy feedback
         fullList.querySelectorAll('.server-ip-copy-btn').forEach(btn => {
@@ -724,6 +994,25 @@
                     btn.classList.remove('is-copied');
                     btn.innerHTML = `<span>${escapeHtml(ipVal)}</span><svg class="ui-icon-svg ui-icon-svg--xs copy-ip-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
                 }, 1800);
+            });
+        });
+
+        // Edit button & double-click name to rename
+        fullList.querySelectorAll('.btn-edit-server').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                editingServerId = btn.dataset.serverId;
+                renderServersFullTab();
+            });
+        });
+
+        fullList.querySelectorAll('.server-full-name.is-editable').forEach(nameEl => {
+            nameEl.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                const sid = nameEl.dataset.editServerId;
+                if (!sid) return;
+                editingServerId = sid;
+                renderServersFullTab();
             });
         });
 
@@ -797,7 +1086,7 @@
             }
 
             renderServerTracker();
-            if (isTabPaneVisible('servers')) {
+            if (isTabPaneVisible('servers') && !editingServerId) {
                 renderServersFullTab();
             }
             if (hasConfigChanges) {
@@ -823,7 +1112,7 @@
             await window.api.saveConfig({ servers });
             renderServerTracker();
             renderServersFullTab();
-            showToast(target.pinned ? `Server "${target.name}" připnut.` : `Server "${target.name}" odepnut.`, 'info');
+            showToast(target.pinned ? `Server "${resolveServerDisplayName(target)}" připnut.` : `Server "${resolveServerDisplayName(target)}" odepnut.`, 'info');
         }
     }
 
@@ -831,19 +1120,21 @@
         const servers = currentConfig.servers || [];
         const target = servers.find(s => s.id === serverId);
         if (!target) return;
+        const label = resolveServerDisplayName(target);
         const confirmed = await showConfirmModal({
             title: 'Smazat server?',
-            message: `Opravdu chceš smazat server "${target.name}" ze seznamu?`,
+            message: `Opravdu chceš smazat server "${label}" ze seznamu?`,
             confirmText: 'Smazat',
             danger: true
         });
         if (confirmed) {
+            if (editingServerId === serverId) editingServerId = null;
             const filtered = servers.filter(s => s.id !== serverId);
             currentConfig.servers = filtered;
             await window.api.saveConfig({ servers: filtered });
             renderServerTracker();
             renderServersFullTab();
-            showToast(`Server "${target.name}" byl odebrán.`, 'info');
+            showToast(`Server "${label}" byl odebrán.`, 'info');
         }
     }
 

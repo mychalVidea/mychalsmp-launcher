@@ -16,6 +16,9 @@
         const lazyMode = normalizeTriStateSetting(cfg?.modernfixLazyBoot, 'auto');
         const lazyRadio = document.querySelector(`input[name="modernfixLazyBoot"][value="${lazyMode}"]`);
         if (lazyRadio) lazyRadio.checked = true;
+        if (typeof syncRadioSegIndicator === 'function') {
+            syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
+        }
 
         const aotMode = normalizeTriStateSetting(cfg?.enableAotCache, 'auto');
         const checkEnableAotCache = document.getElementById('checkEnableAotCache');
@@ -374,8 +377,14 @@
                 panel.classList.toggle('is-active', panel.dataset.settingsPanel === catId);
             });
             if (scrollPane) scrollPane.scrollTop = 0;
-            if (catId === 'performance' && ramSlider && ramValueBadge) {
-                updateSliderVisuals(ramSlider, ramValueBadge);
+            if (catId === 'performance') {
+                if (ramSlider && ramValueBadge) {
+                    updateSliderVisuals(ramSlider, ramValueBadge);
+                }
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+                    syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
+                }
             }
         };
 
@@ -425,6 +434,9 @@
     // Auto-save listeners on all checkboxes & controls
     document.querySelectorAll('input[name="graphicsBackend"]').forEach(radio => {
         radio.addEventListener('change', () => {
+            if (typeof syncRadioSegIndicator === 'function') {
+                syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+            }
             applyHardwareAndSessionGating(cachedSystemInfo);
             autoSaveSettings(true);
         });
@@ -473,11 +485,39 @@
     const checkCloseToTrayEl = document.getElementById('checkCloseToTray');
     if (checkCloseToTrayEl) checkCloseToTrayEl.addEventListener('change', () => autoSaveSettings(true));
 
+    function syncLoadingThemeCurrentLabel(value) {
+        const label = document.getElementById('loadingThemeCurrentLabel');
+        if (!label) return;
+        const names = {
+            obsidian: 'Obsidian',
+            terrain: 'Terén',
+            lanterns: 'Lucerny',
+            minimal: 'Klasik'
+        };
+        const key = String(value || document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian').toLowerCase();
+        label.textContent = names[key] || 'Obsidian';
+    }
+
+    const loadingThemeDrawerCard = document.getElementById('loadingThemeDrawerCard');
+    const btnToggleLoadingThemeDrawer = document.getElementById('btnToggleLoadingThemeDrawer');
+    const loadingThemeDrawerPanel = document.getElementById('loadingThemeDrawerPanel');
+    if (btnToggleLoadingThemeDrawer && loadingThemeDrawerCard) {
+        btnToggleLoadingThemeDrawer.addEventListener('click', () => {
+            const isOpen = loadingThemeDrawerCard.classList.toggle('is-open');
+            btnToggleLoadingThemeDrawer.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            if (loadingThemeDrawerPanel) {
+                loadingThemeDrawerPanel.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+            }
+        });
+    }
+
     document.querySelectorAll('input[name="loadingTheme"]').forEach(radio => {
         radio.addEventListener('change', () => {
+            syncLoadingThemeCurrentLabel(radio.value);
             autoSaveSettings(true);
         });
     });
+    syncLoadingThemeCurrentLabel();
 
     const checkDeepOptimizationsEl = document.getElementById('checkDeepOptimizations');
     if (checkDeepOptimizationsEl) {
@@ -490,7 +530,12 @@
     }
 
     document.querySelectorAll('input[name="modernfixLazyBoot"]').forEach(radio => {
-        radio.addEventListener('change', () => autoSaveSettings(true));
+        radio.addEventListener('change', () => {
+            if (typeof syncRadioSegIndicator === 'function') {
+                syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
+            }
+            autoSaveSettings(true);
+        });
     });
 
 
@@ -884,17 +929,30 @@
     const btnPresetMaxFps = document.getElementById('btnPresetMaxFps');
     const btnPresetG1gc = document.getElementById('btnPresetG1gc');
 
+    const jvmArgsSummaryStatus = document.getElementById('jvmArgsSummaryStatus');
+
     function syncJvmPresetHighlight() {
-        const val = document.getElementById('jvmArgsInput')?.value || '';
+        const val = (document.getElementById('jvmArgsInput')?.value || '').trim();
         const isZgc = val.includes('-XX:+UseZGC');
         const isMaxFps = val.includes('-XX:+UseParallelGC');
+        const isG1gc = val.includes('-XX:+UseG1GC');
+
         if (btnPresetZgc) {
-            btnPresetZgc.style.borderColor = isZgc ? 'rgba(10, 103, 229, 0.7)' : 'rgba(255,255,255,0.1)';
-            btnPresetZgc.style.background = isZgc ? 'rgba(10, 103, 229, 0.12)' : '#141418';
+            btnPresetZgc.classList.toggle('is-active', isZgc);
+            btnPresetZgc.setAttribute('aria-pressed', isZgc ? 'true' : 'false');
         }
         if (btnPresetMaxFps) {
-            btnPresetMaxFps.style.borderColor = isMaxFps ? 'rgba(33, 222, 0, 0.6)' : 'rgba(255,255,255,0.1)';
-            btnPresetMaxFps.style.background = isMaxFps ? 'rgba(33, 222, 0, 0.10)' : '#141418';
+            btnPresetMaxFps.classList.toggle('is-active', isMaxFps);
+            btnPresetMaxFps.setAttribute('aria-pressed', isMaxFps ? 'true' : 'false');
+        }
+        if (btnPresetG1gc) {
+            btnPresetG1gc.classList.toggle('is-active', isG1gc);
+            btnPresetG1gc.setAttribute('aria-pressed', isG1gc ? 'true' : 'false');
+        }
+        if (jvmArgsSummaryStatus) {
+            jvmArgsSummaryStatus.textContent = isZgc
+                ? 'ZGC'
+                : (isMaxFps ? 'ParallelGC' : (isG1gc ? 'G1GC' : (val ? 'Vlastní' : 'Výchozí')));
         }
     }
 
@@ -905,7 +963,7 @@
                 jvmInput.value = '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:+UseStringDeduplication';
                 syncJvmPresetHighlight();
                 autoSaveSettings(true);
-                showToast('Režim ZGC aktivován.', 'info');
+                showToast('Režim Plynulý aktivován.', 'info');
             }
         });
     }
@@ -929,7 +987,7 @@
                 jvmInput.value = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
                 syncJvmPresetHighlight();
                 autoSaveSettings(true);
-                showToast('Nastaveny parametry G1GC.', 'info');
+                showToast('Režim Vyvážený aktivován.', 'info');
             }
         });
     }

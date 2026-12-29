@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.38">
+    <link rel="stylesheet" href="css/style.css?v=1.9.48">
 </head>
 
 <body>
@@ -440,7 +440,6 @@
                         </div>
                     </div>
 
-                    <div class="profile-drawer-backdrop" id="profileDrawerBackdrop" aria-hidden="true"></div>
                     <aside class="profile-side-drawer" id="profileSideDrawer" role="complementary" aria-label="Detail profilu" aria-hidden="true">
                         <div class="profile-drawer-cover" id="profileDrawerCover">
                             <div class="profile-drawer-cover-img" id="profileDrawerCoverImg"></div>
@@ -473,8 +472,8 @@
                                     <span class="profile-drawer-spec-value" id="drawerSpecVersion">v26.3</span>
                                 </div>
                                 <div class="profile-drawer-spec-cell">
-                                    <span class="profile-drawer-spec-label">Paměť RAM</span>
-                                    <span class="profile-drawer-spec-value" id="drawerSpecRam">8 GB</span>
+                                    <span class="profile-drawer-spec-label">Loader</span>
+                                    <span class="profile-drawer-spec-value" id="drawerSpecLoader">Fabric</span>
                                 </div>
                                 <div class="profile-drawer-spec-cell">
                                     <span class="profile-drawer-spec-label">Odehráno</span>
@@ -483,6 +482,28 @@
                                 <div class="profile-drawer-spec-cell">
                                     <span class="profile-drawer-spec-label">Naposledy</span>
                                     <span class="profile-drawer-spec-value" id="drawerSpecLastPlayed">—</span>
+                                </div>
+                            </div>
+
+                            <div class="profile-drawer-edit" aria-label="Rychlá úprava profilu">
+                                <div class="profile-drawer-edit-head">
+                                    <span class="profile-drawer-edit-title">Rychlá úprava</span>
+                                    <span class="profile-drawer-save-state" id="drawerSaveState" aria-live="polite"></span>
+                                </div>
+                                <div class="profile-drawer-field">
+                                    <label class="profile-drawer-field-label" for="drawerEditNameInput">Název</label>
+                                    <input type="text" class="profile-drawer-input" id="drawerEditNameInput" placeholder="Název profilu" maxlength="48" autocomplete="off">
+                                </div>
+                                <div class="profile-drawer-field">
+                                    <div class="profile-drawer-ram-head">
+                                        <label class="profile-drawer-field-label" for="drawerEditRamSlider">Paměť RAM</label>
+                                        <span class="profile-drawer-ram-val" id="drawerEditRamBadge">8 GB</span>
+                                    </div>
+                                    <input type="range" class="slider profile-drawer-ram-slider" id="drawerEditRamSlider" min="2" max="16" step="1" value="8">
+                                </div>
+                                <div class="profile-drawer-field">
+                                    <label class="profile-drawer-field-label" for="drawerEditJvmInput">JVM argumenty</label>
+                                    <input type="text" class="profile-drawer-input profile-drawer-input--mono" id="drawerEditJvmInput" placeholder="Volitelné JVM argumenty..." spellcheck="false" autocomplete="off">
                                 </div>
                             </div>
 
@@ -504,7 +525,7 @@
                                             <circle cx="12" cy="12" r="3"></circle>
                                             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                                         </svg>
-                                        <span>Nastavení profilu</span>
+                                        <span>Další nastavení</span>
                                     </span>
                                     <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
                                 </button>
@@ -708,30 +729,23 @@
                             </svg>
                             <span>Shadery (<span id="installedShaderCount">0</span>)</span>
                         </button>
-                        <button type="button" class="installed-type-btn" data-pack-type="modpacks"
-                            id="tabInstalledModpacks">
-                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
-                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path
-                                    d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-                                <path d="m3.3 7 8.7 5 8.7-5" />
-                                <path d="M12 22V12" />
-                            </svg>
-                            <span>Modpacky (<span id="installedModpackCount">0</span>)</span>
-                        </button>
                     </div>
 
                     <div class="installed-mods-toolbar">
                         <div class="catalog-search-wrapper flex-1">
-                            <span class="search-icon">
+                            <span class="search-icon" aria-hidden="true">
                                 <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
                                     <circle cx="11" cy="11" r="8"></circle>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                                 </svg>
                             </span>
                             <input type="text" id="installedModsSearchInput"
-                                placeholder="Hledat mezi nainstalovanými položkami v tomto profilu..."
+                                placeholder="Hledat nainstalované položky..."
                                 class="catalog-search-input">
+                            <kbd class="search-kbd-hint" aria-hidden="true">/</kbd>
+                            <button type="button" class="search-clear-btn" id="btnClearInstalledSearch" aria-label="Vymazat hledání" style="display:none;">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            </button>
                         </div>
                         <div class="installed-mods-meta" id="installedModsSummary">
                             Načítání...
@@ -858,14 +872,18 @@
                         </div>
 
                         <div class="catalog-search-wrapper">
-                            <span class="search-icon">
+                            <span class="search-icon" aria-hidden="true">
                                 <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24">
                                     <circle cx="11" cy="11" r="8"></circle>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                                 </svg>
                             </span>
                             <input type="text" id="modSearchInput"
-                                placeholder="Hledat módy, např. Sodium, Iris..." class="catalog-search-input">
+                                placeholder="Hledat módy..." class="catalog-search-input">
+                            <kbd class="search-kbd-hint" aria-hidden="true">/</kbd>
+                            <button type="button" class="search-clear-btn" id="btnClearCatalogSearch" aria-label="Vymazat hledání" style="display:none;">
+                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            </button>
                         </div>
                     </div>
 
@@ -1230,6 +1248,42 @@
                     </div>
                 </div>
 
+                <div class="servers-toolbar" role="search">
+                    <div class="servers-search-wrap">
+                        <span class="servers-search-icon" aria-hidden="true">
+                            <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="11" cy="11" r="7"></circle>
+                                <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                            </svg>
+                        </span>
+                        <input type="text" id="serversSearchInput" class="servers-search-input"
+                            placeholder="Hledat server podle názvu nebo IP..." autocomplete="off" spellcheck="false"
+                            aria-label="Hledat server">
+                        <button type="button" class="search-clear-btn servers-search-clear" id="btnClearServersSearch"
+                            aria-label="Vymazat hledání" style="display:none;">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" aria-hidden="true">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="seg-control servers-filter-seg" id="serversFilterSeg" role="radiogroup" aria-label="Filtrovat servery">
+                        <div class="seg-pill-indicator" id="serversFilterIndicator" aria-hidden="true"></div>
+                        <label class="seg-option">
+                            <input type="radio" name="serversFilter" value="all" checked>
+                            <span>Vše</span>
+                        </label>
+                        <label class="seg-option">
+                            <input type="radio" name="serversFilter" value="pinned">
+                            <span>Připnuté</span>
+                        </label>
+                        <label class="seg-option">
+                            <input type="radio" name="serversFilter" value="online">
+                            <span>Online</span>
+                        </label>
+                    </div>
+                </div>
+
                 <div class="servers-full-list" id="serversFullList">
                     <!-- Populated dynamically via JS -->
                 </div>
@@ -1410,8 +1464,8 @@
                                         <label class="radio-label radio-label--res">
                                             <input type="radio" name="res" value="fullscreen">
                                             <div class="radio-card-content">
-                                                <span class="res-title">Celá obrazovka</span>
-                                                <span class="res-sub">Nativní monitor</span>
+                                                <span class="res-title">Fullscreen</span>
+                                                <span class="res-sub">Nativní rozlišení</span>
                                             </div>
                                         </label>
                                     </div>
@@ -1464,30 +1518,41 @@
                                     <label class="perf-toggle-card" for="checkCloseToTray">
                                         <input type="checkbox" id="checkCloseToTray" checked>
                                         <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Minimalizovat do oznamovací oblasti</span>
+                                            <span class="perf-toggle-title">Minimalizovat do lišty</span>
                                             <span class="perf-toggle-desc">Po zavření okna zůstane launcher na pozadí a měří odehraný čas.</span>
                                         </div>
                                     </label>
                                 </div>
                             </div>
 
-                            <div class="settings-group-card">
-                                <div class="settings-group-header">
-                                    <span class="group-icon-wrap">
-                                        <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <rect x="2" y="3" width="20" height="14" rx="2"></rect>
-                                            <path d="M8 21h8"></path>
-                                            <path d="M12 17v4"></path>
-                                            <path d="M7 10h10"></path>
+                            <div class="settings-group-card settings-group-card--loading-drawer" id="loadingThemeDrawerCard">
+                                <button type="button" class="loading-drawer-toggle" id="btnToggleLoadingThemeDrawer"
+                                    aria-expanded="false" aria-controls="loadingThemeDrawerPanel">
+                                    <span class="loading-drawer-head-left">
+                                        <span class="group-icon-wrap">
+                                            <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
+                                                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                                                <path d="M8 21h8"></path>
+                                                <path d="M12 17v4"></path>
+                                                <path d="M7 10h10"></path>
+                                            </svg>
+                                        </span>
+                                        <span class="loading-drawer-copy">
+                                            <span class="settings-group-title">Loading obrazovka</span>
+                                            <span class="settings-group-desc">Styl animace při spuštění hry a načítání.</span>
+                                        </span>
+                                    </span>
+                                    <span class="loading-drawer-head-right">
+                                        <span class="loading-drawer-current" id="loadingThemeCurrentLabel">Obsidian</span>
+                                        <svg class="ui-icon-svg ui-icon-svg--xs loading-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                            <polyline points="6 9 12 15 18 9"></polyline>
                                         </svg>
                                     </span>
-                                    <div>
-                                        <h3 class="settings-group-title">Načítací a připojovací obrazovka</h3>
-                                        <p class="settings-group-desc">Styl animace při spuštění hry, načítání balíčků a připojování na server.</p>
-                                    </div>
-                                </div>
+                                </button>
 
-                                <div class="loading-theme-grid" id="loadingThemeGrid" role="radiogroup" aria-label="Styl načítací obrazovky">
+                                <div class="loading-drawer-panel" id="loadingThemeDrawerPanel" aria-hidden="true">
+                                    <div class="loading-drawer-panel-inner">
+                                        <div class="loading-theme-grid" id="loadingThemeGrid" role="radiogroup" aria-label="Styl načítací obrazovky">
                                     <label class="loading-theme-card">
                                         <input type="radio" name="loadingTheme" value="obsidian" checked>
                                         <div class="loading-theme-card-inner">
@@ -1585,6 +1650,8 @@
                                             </div>
                                         </div>
                                     </label>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1617,6 +1684,7 @@
                                 <div class="form-group setting-ram-group" style="margin-bottom: 0;">
                                     <div class="ram-controls-inline">
                                         <div class="ram-quick-buttons" role="group" aria-label="Rychlé předvolby RAM">
+                                            <div class="ram-preset-indicator" id="ramPresetIndicator" aria-hidden="true"></div>
                                             <button type="button" class="btn-ram-preset" data-ram="4">4 GB</button>
                                             <button type="button" class="btn-ram-preset btn-ram-preset--recommended"
                                                 id="btnApplyRecommendedRam" style="display: none;">
@@ -1642,147 +1710,112 @@
                                 <div class="settings-group-header">
                                     <span class="group-icon-wrap">
                                         <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
-                                            <rect x="9" y="9" width="6" height="6"></rect>
-                                            <line x1="9" y1="1" x2="9" y2="4"></line>
-                                            <line x1="15" y1="1" x2="15" y2="4"></line>
-                                            <line x1="9" y1="20" x2="9" y2="23"></line>
-                                            <line x1="15" y1="20" x2="15" y2="23"></line>
-                                            <line x1="20" y1="9" x2="23" y2="9"></line>
-                                            <line x1="20" y1="14" x2="23" y2="14"></line>
-                                            <line x1="1" y1="9" x2="4" y2="9"></line>
-                                            <line x1="1" y1="14" x2="4" y2="14"></line>
+                                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                                         </svg>
                                     </span>
                                     <div>
-                                        <h3 class="settings-group-title">Grafická karta a Render API</h3>
-                                        <p class="settings-group-desc">Detekovaný grafický adaptér a volba
-                                            vykreslovacího backendu hry.</p>
+                                        <h3 class="settings-group-title">Optimalizace jádra</h3>
+                                        <p class="settings-group-desc">Nízkoúrovňové ladění výkonu bez změny vanilla chování.</p>
                                     </div>
                                 </div>
 
-                                <div class="settings-gpu-row settings-gpu-row--standalone">
-                                    <div class="form-group" id="gpuInfoGroup" style="margin-bottom: 0;">
-                                        <label class="setting-section-label">Grafická karta</label>
-                                        <div class="gpu-detected-card">
-                                            <div class="gpu-detected-left">
-                                                <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue"
-                                                    viewBox="0 0 24 24">
-                                                    <rect x="4" y="4" width="16" height="16" rx="2"></rect>
-                                                    <rect x="9" y="9" width="6" height="6"></rect>
-                                                    <line x1="9" y1="1" x2="9" y2="4"></line>
-                                                    <line x1="15" y1="1" x2="15" y2="4"></line>
-                                                    <line x1="9" y1="20" x2="9" y2="23"></line>
-                                                    <line x1="15" y1="20" x2="15" y2="23"></line>
-                                                    <line x1="20" y1="9" x2="23" y2="9"></line>
-                                                    <line x1="20" y1="14" x2="23" y2="14"></line>
-                                                    <line x1="1" y1="9" x2="4" y2="9"></line>
-                                                    <line x1="1" y1="14" x2="4" y2="14"></line>
-                                                </svg>
-                                                <span class="gpu-name-text" id="gpuNameText">Detekuji grafickou
-                                                    kartu...</span>
-                                            </div>
-                                            <span class="badge-status badge-success" id="gpuDedicatedBadge"
-                                                style="display: none;">Diskrétní GPU</span>
+                                <div class="perf-settings-grid">
+                                    <label class="perf-toggle-card" for="checkEnableAotCache">
+                                        <input type="checkbox" id="checkEnableAotCache" checked>
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Automatická AOT / AppCDS cache</span>
+                                            <span class="perf-toggle-desc">První start potichu připraví cache (Java 25+ Leyden AOT, Java 21–24 AppCDS), další starty jsou výrazně rychlejší.</span>
                                         </div>
-                                        <div class="gpu-spec-bar" id="gpuCapabilityBar" aria-live="polite"></div>
-                                    </div>
+                                    </label>
 
-                                    <div class="form-group" id="graphicsBackendGroup" style="margin-bottom: 0;">
-                                        <div class="setting-section-header">
-                                            <label class="setting-section-label">Grafický režim</label>
-                                            <span class="setting-section-hint" id="graphicsBackendHint">Minecraft
-                                                26.2+</span>
+                                    <label class="perf-toggle-card" for="checkDeepOptimizations">
+                                        <input type="checkbox" id="checkDeepOptimizations">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Engine optimalizace <span class="settings-inline-tag">Beta</span></span>
+                                            <span class="perf-toggle-desc">Java 25 Compact Headers, perzistentní shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
                                         </div>
-                                        <div class="backend-options">
-                                            <label class="radio-label radio-label--backend">
-                                                <input type="radio" name="graphicsBackend" value="default" checked>
-                                                <span>Výchozí</span>
+                                    </label>
+
+                                    <label class="perf-toggle-card" for="checkUseSmpJre">
+                                        <input type="checkbox" id="checkUseSmpJre">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">SMP-JRE · GraalVM CE 25 <span class="settings-inline-tag">Beta</span></span>
+                                            <span class="perf-toggle-desc">Graal JIT pro stabilnější 1 % low FPS ve velkých bázích a PvP. První stažení ~250 MB, doporučeno pro 8 GB+ RAM; při výpadku se použije výchozí Java 25.</span>
+                                        </div>
+                                    </label>
+
+                                    <div class="perf-segmented-row" id="modernfixLazyBootGroup">
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Lazy Boot</span>
+                                            <span class="perf-toggle-desc">ModernFix dynamic_resources — rychlejší start a nižší RAM na slabších PC. Výjimečně může 1 snímek probliknout model itemu.</span>
+                                        </div>
+                                        <div class="seg-control perf-segmented-options" role="radiogroup" aria-label="Lazy Boot">
+                                            <div class="seg-pill-indicator" id="lazyBootIndicator" aria-hidden="true"></div>
+                                            <label class="seg-option">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootAuto" value="auto" checked>
+                                                <span>Automaticky</span>
                                             </label>
-                                            <label class="radio-label radio-label--backend" id="labelBackendVulkan">
-                                                <input type="radio" name="graphicsBackend" id="radioBackendVulkan"
-                                                    value="vulkan">
-                                                <span class="backend-vulkan-label">
-                                                    <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue"
-                                                        viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                                                        <polygon points="12 2 2 7 12 12 22 7 12 2" stroke-width="2"
-                                                            stroke-linecap="round" stroke-linejoin="round" />
-                                                        <polyline points="2 17 12 22 22 17" stroke-width="2"
-                                                            stroke-linecap="round" stroke-linejoin="round" />
-                                                        <polyline points="2 12 12 17 22 12" stroke-width="2"
-                                                            stroke-linecap="round" stroke-linejoin="round" />
-                                                    </svg>
-                                                    Vulkan
-                                                </span>
+                                            <label class="seg-option">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOn" value="on">
+                                                <span>Zapnuto</span>
                                             </label>
-                                            <label class="radio-label radio-label--backend">
-                                                <input type="radio" name="graphicsBackend" value="opengl">
-                                                <span>OpenGL</span>
+                                            <label class="seg-option">
+                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOff" value="off">
+                                                <span>Vypnuto</span>
                                             </label>
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
-                            <div class="settings-group-card">
-                                <div class="settings-group-header">
-                                    <span class="group-icon-wrap">
-                                        <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
-                                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                                        </svg>
-                                    </span>
-                                    <div>
-                                        <h3 class="settings-group-title">Experimentální optimalizace jádra <span class="settings-inline-tag">Beta</span></h3>
-                                        <p class="settings-group-desc">Volitelné nízkoúrovňové ladění bez změny vanilla chování a bez zásahu do paketů.</p>
+                            <div class="settings-group-card settings-group-card--gpu">
+                                <div class="gpu-card-header">
+                                    <div class="gpu-card-head-left">
+                                        <span class="group-icon-wrap">
+                                            <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24">
+                                                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                                                <rect x="9" y="9" width="6" height="6"></rect>
+                                                <line x1="9" y1="1" x2="9" y2="4"></line>
+                                                <line x1="15" y1="1" x2="15" y2="4"></line>
+                                                <line x1="9" y1="20" x2="9" y2="23"></line>
+                                                <line x1="15" y1="20" x2="15" y2="23"></line>
+                                                <line x1="20" y1="9" x2="23" y2="9"></line>
+                                                <line x1="20" y1="14" x2="23" y2="14"></line>
+                                                <line x1="1" y1="9" x2="4" y2="9"></line>
+                                                <line x1="1" y1="14" x2="4" y2="14"></line>
+                                            </svg>
+                                        </span>
+                                        <h3 class="settings-group-title">Grafika a Render API</h3>
+                                    </div>
+                                    <div class="gpu-head-adapter" id="gpuInfoGroup">
+                                        <span class="gpu-name-text" id="gpuNameText">Detekuji GPU...</span>
+                                        <span class="gpu-type-hint" id="gpuDedicatedBadge" style="display: none;">Dedikovaná</span>
                                     </div>
                                 </div>
 
-                                <div class="perf-settings-grid">
-                                    <label class="perf-toggle-card" for="checkDeepOptimizations">
-                                        <input type="checkbox" id="checkDeepOptimizations">
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Zapnout Beta engine optimalizace</span>
-                                            <span class="perf-toggle-desc">Java 25 Compact Headers, perzistentní shader cache, AMD RADV GPL / glthread, X3D a P-Core afinita, 1 ms Windows časovač a ořez textu dalekých cedulek.</span>
-                                        </div>
-                                    </label>
-
-                                    <label class="perf-toggle-card" for="checkEnableAotCache">
-                                        <input type="checkbox" id="checkEnableAotCache" checked>
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Automatická AOT / AppCDS cache</span>
-                                            <span class="perf-toggle-desc">Silent 2-Stage: první spuštění potichu připraví cache (Java 25+ Leyden AOT, Java 21–24 AppCDS), další starty jsou výrazně rychlejší.</span>
-                                        </div>
-                                    </label>
-
-                                    <div class="perf-segmented-row" id="modernfixLazyBootGroup">
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Lazy Boot (ModernFix dynamic_resources)</span>
-                                            <span class="perf-toggle-desc">Automaticky se zapíná na slabších / low-RAM PC (rychlejší start a nižší RAM, výjimečně může 1 snímek probliknout model itemu).</span>
-                                        </div>
-                                        <div class="backend-options perf-segmented-options" role="radiogroup" aria-label="Lazy Boot (ModernFix dynamic_resources)">
-                                            <label class="radio-label radio-label--backend">
-                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootAuto" value="auto" checked>
-                                                <span>Automaticky</span>
-                                            </label>
-                                            <label class="radio-label radio-label--backend">
-                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOn" value="on">
-                                                <span>Zapnuto</span>
-                                            </label>
-                                            <label class="radio-label radio-label--backend">
-                                                <input type="radio" name="modernfixLazyBoot" id="radioLazyBootOff" value="off">
-                                                <span>Vypnuto</span>
-                                            </label>
-                                        </div>
+                                <div class="gpu-api-row" id="graphicsBackendGroup">
+                                    <div class="gpu-api-copy">
+                                        <span class="gpu-api-title">Render API</span>
+                                        <span class="gpu-api-hint" id="graphicsBackendHint">Doporučeno: Vulkan</span>
                                     </div>
-
-                                    <label class="perf-toggle-card" for="checkUseSmpJre">
-                                        <input type="checkbox" id="checkUseSmpJre">
-                                        <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">SMP-JRE · GraalVM CE 25 <span class="settings-inline-tag">Beta</span></span>
-                                            <span class="perf-toggle-desc">Graal JIT s lepší Partial Escape Analysis drží krátkodobé objekty na stacku místo v paměti — stabilnější 1 % low FPS ve velkých bázích a PvP. První stažení ~250 MB, doporučeno pro 8 GB+ RAM; při výpadku se automaticky použije výchozí Java 25.</span>
-                                        </div>
-                                    </label>
+                                    <div class="seg-control backend-options" id="renderApiSegControl" role="radiogroup" aria-label="Render API">
+                                        <div class="seg-pill-indicator" id="renderApiIndicator" aria-hidden="true"></div>
+                                        <label class="seg-option">
+                                            <input type="radio" name="graphicsBackend" value="default" checked>
+                                            <span>Výchozí</span>
+                                        </label>
+                                        <label class="seg-option" id="labelBackendVulkan">
+                                            <input type="radio" name="graphicsBackend" id="radioBackendVulkan" value="vulkan">
+                                            <span>Vulkan</span>
+                                        </label>
+                                        <label class="seg-option">
+                                            <input type="radio" name="graphicsBackend" value="opengl">
+                                            <span>OpenGL</span>
+                                        </label>
+                                    </div>
                                 </div>
+
+                                <div class="gpu-spec-bar" id="gpuCapabilityBar" aria-live="polite"></div>
                             </div>
                         </div>
 
@@ -1831,32 +1864,69 @@
 
                                 <!-- Argumenty Javy -->
                                 <div class="form-group settings-block-gap">
-                                    <label for="jvmArgsInput" class="setting-section-label">Režim výkonu a argumenty JVM</label>
-                                    <div class="jvm-preset-grid">
+                                    <label for="jvmArgsInput" class="setting-section-label">Režim výkonu hry</label>
+                                    <div class="jvm-preset-grid" role="group" aria-label="Režim výkonu hry">
                                         <button type="button" id="btnPresetZgc" class="jvm-preset-card">
-                                            <span class="jvm-preset-card-title">
-                                                <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                                                </svg>
-                                                Max stabilita
+                                            <span class="jvm-preset-card-head">
+                                                <span class="jvm-preset-card-title">
+                                                    <svg class="ui-icon-svg ui-icon-svg--xs jvm-preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                                                    </svg>
+                                                    Plynulý
+                                                </span>
+                                                <span class="jvm-preset-gc-tag">ZGC</span>
                                             </span>
-                                            <span class="jvm-preset-card-sub">Generational ZGC · nejlepší 1% lows</span>
+                                            <span class="jvm-preset-card-sub">Bez záseků při hraní</span>
                                         </button>
                                         <button type="button" id="btnPresetMaxFps" class="jvm-preset-card">
-                                            <span class="jvm-preset-card-title">
-                                                <svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="currentColor">
-                                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                                                </svg>
-                                                Max FPS
+                                            <span class="jvm-preset-card-head">
+                                                <span class="jvm-preset-card-title">
+                                                    <svg class="ui-icon-svg ui-icon-svg--xs jvm-preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                                    </svg>
+                                                    Max FPS
+                                                </span>
+                                                <span class="jvm-preset-gc-tag">ParallelGC</span>
                                             </span>
-                                            <span class="jvm-preset-card-sub">ParallelGC · maximální FPS</span>
+                                            <span class="jvm-preset-card-sub">Nejvyšší možná snímková frekvence</span>
+                                        </button>
+                                        <button type="button" id="btnPresetG1gc" class="jvm-preset-card">
+                                            <span class="jvm-preset-card-head">
+                                                <span class="jvm-preset-card-title">
+                                                    <svg class="ui-icon-svg ui-icon-svg--xs jvm-preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                        <line x1="4" y1="21" x2="4" y2="14"></line>
+                                                        <line x1="4" y1="10" x2="4" y2="3"></line>
+                                                        <line x1="12" y1="21" x2="12" y2="12"></line>
+                                                        <line x1="12" y1="8" x2="12" y2="3"></line>
+                                                        <line x1="20" y1="21" x2="20" y2="16"></line>
+                                                        <line x1="20" y1="12" x2="20" y2="3"></line>
+                                                        <line x1="1" y1="14" x2="7" y2="14"></line>
+                                                        <line x1="9" y1="8" x2="15" y2="8"></line>
+                                                        <line x1="17" y1="16" x2="23" y2="16"></line>
+                                                    </svg>
+                                                    Vyvážený
+                                                </span>
+                                                <span class="jvm-preset-gc-tag">G1GC</span>
+                                            </span>
+                                            <span class="jvm-preset-card-sub">Šetří paměť pro modpacky</span>
                                         </button>
                                     </div>
-                                    <input type="text" id="jvmArgsInput" class="input-text"
-                                        placeholder="-XX:+UseZGC -XX:+UnlockExperimentalVMOptions...">
-                                    <div class="jvm-args-actions">
-                                        <button type="button" class="btn-pill-small" id="btnPresetG1gc">Vyvážený G1GC</button>
-                                    </div>
+                                    <details class="env-raw-details jvm-raw-details" id="jvmArgsDetails">
+                                        <summary class="env-raw-summary">
+                                            <span class="env-raw-summary-left">
+                                                <span>Vlastní argumenty Javy</span>
+                                                <span class="env-raw-count" id="jvmArgsSummaryStatus">ZGC</span>
+                                            </span>
+                                            <svg class="env-raw-chevron ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24">
+                                                <polyline points="6 9 12 15 18 9"></polyline>
+                                            </svg>
+                                        </summary>
+                                        <div class="jvm-raw-body">
+                                            <input type="text" id="jvmArgsInput" class="input-text"
+                                                placeholder="-XX:+UseZGC -XX:+UnlockExperimentalVMOptions..."
+                                                autocomplete="off" spellcheck="false">
+                                        </div>
+                                    </details>
                                 </div>
 
                                 <!-- Vlastní proměnné prostředí -->
@@ -2939,7 +3009,7 @@
                             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                         </svg>
-                        <span>Zavaděč: <strong id="profileImportedLoaderLabel"
+                        <span>Loader: <strong id="profileImportedLoaderLabel"
                                 class="profile-imported-loader-name">Fabric</strong> <span
                                 id="profileLoaderLockReason"
                                 class="profile-loader-lock-reason">· uzamčeno pro importovaný
@@ -3739,12 +3809,12 @@
 
     <script src="js/lib/skinview3d.bundle.js"></script>
     <script src="js/tauri-bridge.js?v=1.6.11"></script>
-    <script src="js/app.js?v=1.9.18"></script>
-    <script src="js/servers-warden.js?v=1.0.7"></script>
-    <script src="js/profiles-launch.js?v=1.0.11"></script>
-    <script src="js/mods-catalog.js?v=1.0.13"></script>
+    <script src="js/app.js?v=1.9.22"></script>
+    <script src="js/servers-warden.js?v=1.0.8"></script>
+    <script src="js/profiles-launch.js?v=1.0.14"></script>
+    <script src="js/mods-catalog.js?v=1.0.14"></script>
     <script src="js/skin-auth.js?v=1.0.2"></script>
-    <script src="js/settings-modals.js?v=1.0.18"></script>
+    <script src="js/settings-modals.js?v=1.0.21"></script>
     <script src="js/plasma-updater.js?v=1.0.6"></script>
 </body>
 
