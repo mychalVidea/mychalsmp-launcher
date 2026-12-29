@@ -100,6 +100,8 @@ struct LaunchTimelineState {
     profile_id: String,
     phases: Vec<LaunchTimelinePhase>,
     spawned_at: Option<Instant>,
+    last_jvm_mark: Option<Instant>,
+    jvm_subphase_recorded: bool,
     completed: bool,
     updated_at: u64,
 }
@@ -140,6 +142,8 @@ pub fn reset_launch_timeline(profile_id: &str) {
             profile_id: profile_id.to_string(),
             phases: Vec::new(),
             spawned_at: None,
+            last_jvm_mark: None,
+            jvm_subphase_recorded: false,
             completed: false,
             updated_at: now_epoch_ms(),
         });
@@ -178,10 +182,42 @@ pub fn record_launch_timeline_phase<R: Runtime>(
 pub fn mark_launch_timeline_spawn() {
     if let Ok(mut guard) = launch_timeline_slot().lock() {
         if let Some(ref mut st) = *guard {
-            st.spawned_at = Some(Instant::now());
+            let now = Instant::now();
+            st.spawned_at = Some(now);
+            st.last_jvm_mark = Some(now);
+            st.jvm_subphase_recorded = false;
             st.updated_at = now_epoch_ms();
         }
     }
+}
+
+fn mark_jvm_timeline_subphase<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str) {
+    let snapshot = {
+        let Ok(mut guard) = launch_timeline_slot().lock() else {
+            return;
+        };
+        let Some(ref mut st) = *guard else {
+            return;
+        };
+        if st.completed || st.phases.iter().any(|p| p.id == id) {
+            return;
+        }
+        let Some(prev) = st.last_jvm_mark.or(st.spawned_at) else {
+            return;
+        };
+        let now = Instant::now();
+        let ms = now.duration_since(prev).as_millis() as u64;
+        st.last_jvm_mark = Some(now);
+        st.jvm_subphase_recorded = true;
+        st.phases.push(LaunchTimelinePhase {
+            id: id.to_string(),
+            label: label.to_string(),
+            duration_ms: ms,
+        });
+        st.updated_at = now_epoch_ms();
+        build_timeline_snapshot(st)
+    };
+    let _ = app.emit("launch-timeline", &snapshot);
 }
 
 fn finish_launch_timeline_window_ready<R: Runtime>(app: &AppHandle<R>) {
@@ -192,8 +228,21 @@ fn finish_launch_timeline_window_ready<R: Runtime>(app: &AppHandle<R>) {
         let Some(ref mut st) = *guard else {
             return;
         };
-        if let Some(t) = st.spawned_at.take() {
-            let ms = t.elapsed().as_millis() as u64;
+        let now = Instant::now();
+        if st.jvm_subphase_recorded {
+            if let Some(prev) = st.last_jvm_mark.take() {
+                let ms = now.duration_since(prev).as_millis() as u64;
+                if !st.phases.iter().any(|p| p.id == "jvm_assets") {
+                    st.phases.push(LaunchTimelinePhase {
+                        id: "jvm_assets".to_string(),
+                        label: "Textury a zvuk".to_string(),
+                        duration_ms: ms,
+                    });
+                }
+            }
+            st.spawned_at = None;
+        } else if let Some(t) = st.spawned_at.take() {
+            let ms = now.duration_since(t).as_millis() as u64;
             if let Some(existing) = st.phases.iter_mut().find(|p| p.id == "game_init") {
                 existing.duration_ms = ms;
             } else {
@@ -7114,6 +7163,7 @@ async fn spawn_game_process_internal<R: Runtime>(
                 let _ = app_out.emit("launch-log", line.clone());
 
                 if line.contains("Loading Minecraft") || line.contains("KnotClient") || line.contains("Fabric Loader") {
+                    mark_jvm_timeline_subphase(&app_out, "jvm_boot", "Start Javy");
                     tp_out.store(68, Ordering::SeqCst);
                     if !promoted_out.load(Ordering::SeqCst) {
                         let _ = app_out.emit("shadow-handoff-progress", json!({ "stage": "loading-mods", "profileId": pid_out }));
@@ -7128,11 +7178,18 @@ async fn spawn_game_process_internal<R: Runtime>(
                 } else if line.contains("graphics adapter") || line.contains("Searching for graphics") {
                     tp_out.store(87, Ordering::SeqCst);
                 } else if line.contains("Backend library: LWJGL") || line.contains("Setting user:") {
+                    if line.contains("Setting user:") {
+                        mark_jvm_timeline_subphase(&app_out, "jvm_bootstrap", "Fabric a jádro hry");
+                    } else {
+                        mark_jvm_timeline_subphase(&app_out, "jvm_bootstrap", "Fabric a jádro hry");
+                        mark_jvm_timeline_subphase(&app_out, "jvm_gpu", "Grafika a okno");
+                    }
                     tp_out.store(95, Ordering::SeqCst);
                     if promoted_out.load(Ordering::SeqCst) {
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
                     }
                 } else if line.contains("Using graphics backend") || line.contains("GL_") {
+                    mark_jvm_timeline_subphase(&app_out, "jvm_gpu", "Grafika a okno");
                     tp_out.store(98, Ordering::SeqCst);
                     if promoted_out.load(Ordering::SeqCst) {
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
