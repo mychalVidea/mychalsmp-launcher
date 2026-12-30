@@ -10,7 +10,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.53">
+    <link rel="stylesheet" href="css/style.css?v=1.9.54">
 </head>
 
 <body>
@@ -972,13 +972,13 @@
                                 style="display:none;"></canvas>
                             <img src="assets/default_steve.png" alt="Skin 2D" id="skinPreviewImg" class="skin-2d-render"
                                 style="display:none;">
-                            <div class="skin-drop-hint" id="skinDropHint" style="display: none;">
-                                <svg class="ui-icon-svg ui-icon-svg--lg ui-icon-bounce" viewBox="0 0 24 24">
+                            <div class="skin-drop-hint" id="skinDropHint" aria-hidden="true">
+                                <svg class="ui-icon-svg ui-icon-svg--lg" viewBox="0 0 24 24">
                                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                                     <polyline points="17 8 12 3 7 8" />
                                     <line x1="12" y1="3" x2="12" y2="15" />
                                 </svg>
-                                <span>Pusť soubor skinu</span>
+                                <span>Pusť PNG skin</span>
                             </div>
                         </div>
                         <div class="skin-caption" id="skinCaption">3D Náhled</div>
@@ -1021,12 +1021,44 @@
                         </div>
 
                         <div class="skin-variant-picker">
-                            <span class="variant-label">Model těla:</span>
-                            <div class="variant-btns">
+                            <span class="variant-label">Model těla</span>
+                            <div class="variant-btns" id="skinMainVariantBtns" data-selected="classic">
+                                <span class="variant-sliding-pill" aria-hidden="true"></span>
                                 <button type="button" class="btn-variant-toggle active" id="btnVariantClassic"
-                                    data-variant="classic">Classic</button>
+                                    data-variant="classic" aria-pressed="true">Normal</button>
                                 <button type="button" class="btn-variant-toggle" id="btnVariantSlim"
-                                    data-variant="slim">Slim</button>
+                                    data-variant="slim" aria-pressed="false">Slim</button>
+                            </div>
+                        </div>
+
+                        <div class="skin-pending-collapse" id="skinPendingBar" aria-hidden="true">
+                            <div class="skin-pending-inner">
+                                <div class="skin-pending-card">
+                                    <div class="skin-pending-header">
+                                        <span class="skin-pending-title">Nový skin</span>
+                                        <span class="skin-pending-filename" id="skinPendingFilename"></span>
+                                    </div>
+                                    <div class="skin-pending-model-row">
+                                        <span class="variant-label">Model</span>
+                                        <div class="variant-btns" id="skinPendingVariantBtns" data-selected="classic">
+                                            <span class="variant-sliding-pill" aria-hidden="true"></span>
+                                            <button type="button" class="btn-variant-toggle active"
+                                                id="btnPendingVariantClassic" data-variant="classic"
+                                                aria-pressed="true">Normal</button>
+                                            <button type="button" class="btn-variant-toggle"
+                                                id="btnPendingVariantSlim" data-variant="slim"
+                                                aria-pressed="false">Slim</button>
+                                        </div>
+                                    </div>
+                                    <div class="skin-pending-status" id="skinPendingStatus" role="status"
+                                        aria-live="polite"></div>
+                                    <div class="skin-pending-actions">
+                                        <button type="button" class="btn-secondary skin-pending-btn"
+                                            id="btnCancelPendingSkin">Zrušit</button>
+                                        <button type="button" class="btn-primary skin-pending-btn"
+                                            id="btnConfirmPendingSkin">Nastavit skin</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -3808,12 +3840,12 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.11"></script>
-    <script src="js/app.js?v=1.9.22"></script>
+    <script src="js/tauri-bridge.js?v=1.6.12"></script>
+    <script src="js/app.js?v=1.9.23"></script>
     <script src="js/servers-warden.js?v=1.0.8"></script>
     <script src="js/profiles-launch.js?v=1.0.18"></script>
     <script src="js/mods-catalog.js?v=1.0.14"></script>
-    <script src="js/skin-auth.js?v=1.0.2"></script>
+    <script src="js/skin-auth.js?v=1.0.3"></script>
     <script src="js/settings-modals.js?v=1.0.22"></script>
     <script src="js/plasma-updater.js?v=1.0.6"></script>
 </body>

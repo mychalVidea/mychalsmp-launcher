@@ -1904,6 +1904,7 @@
                 const isSlimArm = activeSkin ? (activeSkin.variant || '').toLowerCase() === 'slim' : (currentConfig.customSkinVariant === 'slim');
                 if (activeSkin && activeSkin.url && !currentConfig.customSkinPath) {
                     currentConfig.customSkinVariant = isSlimArm ? 'slim' : 'classic';
+                    syncMainVariantPicker(currentConfig.customSkinVariant);
                     if (currentConfig.microsoftAccount) {
                         currentConfig.microsoftAccount.skinUrl = activeSkin.url;
                     }
@@ -2134,77 +2135,319 @@
         });
     }
 
-    // Model variant toggles (Classic 4px vs Slim 3px)
-    const btnVariantClassic = document.getElementById('btnVariantClassic');
-    const btnVariantSlim = document.getElementById('btnVariantSlim');
-    if (btnVariantClassic && btnVariantSlim) {
-        btnVariantClassic.addEventListener('click', async () => {
-            currentConfig.customSkinVariant = 'classic';
-            btnVariantClassic.classList.add('active');
-            btnVariantSlim.classList.remove('active');
-            await window.api.saveOfflineSkin({ variant: 'classic' });
-            if (skinViewer?.playerObject?.skin) skinViewer.playerObject.skin.modelType = 'default';
-            if (heroSkinViewer?.playerObject?.skin) heroSkinViewer.playerObject.skin.modelType = 'default';
-            updateCharacterTabSkinPreview();
-        });
-        btnVariantSlim.addEventListener('click', async () => {
-            currentConfig.customSkinVariant = 'slim';
-            btnVariantSlim.classList.add('active');
-            btnVariantClassic.classList.remove('active');
-            await window.api.saveOfflineSkin({ variant: 'slim' });
-            if (skinViewer?.playerObject?.skin) skinViewer.playerObject.skin.modelType = 'slim';
-            if (heroSkinViewer?.playerObject?.skin) heroSkinViewer.playerObject.skin.modelType = 'slim';
-            updateCharacterTabSkinPreview();
+    // ── Sliding-Pill Variant State & New-Skin Staging ───────────────────────
+    function setVariantPickerState(containerEl, variant) {
+        if (!containerEl) return;
+        const isSlim = String(variant || '').toLowerCase() === 'slim';
+        const norm = isSlim ? 'slim' : 'classic';
+        containerEl.dataset.selected = norm;
+        containerEl.querySelectorAll('.btn-variant-toggle').forEach(btn => {
+            const active = (btn.dataset.variant === 'slim') === isSlim;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
         });
     }
 
-    // Microsoft: Upload Skin to Mojang Account
-    const btnUploadMojangSkin = document.getElementById('btnUploadMojangSkin');
-    if (btnUploadMojangSkin) {
-        btnUploadMojangSkin.addEventListener('click', async () => {
-            const picked = unwrapPickedFileResult(await window.api.selectSkinFile());
-            if (picked.canceled || !picked.filePath) {
-                if (picked.error) showToast(picked.error, 'error');
-                return;
-            }
+    const skinMainVariantBtns = document.getElementById('skinMainVariantBtns');
+    const skinPendingBar = document.getElementById('skinPendingBar');
+    const skinPendingFilename = document.getElementById('skinPendingFilename');
+    const skinPendingVariantBtns = document.getElementById('skinPendingVariantBtns');
+    const skinPendingStatus = document.getElementById('skinPendingStatus');
+    const btnPendingVariantClassic = document.getElementById('btnPendingVariantClassic');
+    const btnPendingVariantSlim = document.getElementById('btnPendingVariantSlim');
+    const btnCancelPendingSkin = document.getElementById('btnCancelPendingSkin');
+    const btnConfirmPendingSkin = document.getElementById('btnConfirmPendingSkin');
 
-            const variant = currentConfig.customSkinVariant || 'classic';
-            btnUploadMojangSkin.disabled = true;
-            btnUploadMojangSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Nahrávám na Mojang účet...</span>';
+    function syncMainVariantPicker(variant) {
+        setVariantPickerState(skinMainVariantBtns, variant);
+    }
 
-            let uploadSucceeded = false;
+    function setPendingSkinStatus(message, tone) {
+        if (!skinPendingStatus) return;
+        skinPendingStatus.textContent = message || '';
+        skinPendingStatus.classList.toggle('is-error', tone === 'error');
+        skinPendingStatus.classList.toggle('is-success', tone === 'success');
+    }
+
+    function detectSkinVariantFromDataUrl(dataUrl) {
+        const fallback = currentConfig.customSkinVariant === 'slim' ? 'slim' : 'classic';
+        if (!dataUrl || typeof dataUrl !== 'string') return Promise.resolve(fallback);
+        return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    if (img.naturalWidth !== 64 || img.naturalHeight !== 64) {
+                        resolve(fallback);
+                        return;
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 64;
+                    canvas.height = 64;
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    if (!ctx) {
+                        resolve(fallback);
+                        return;
+                    }
+                    ctx.drawImage(img, 0, 0);
+                    const p1 = ctx.getImageData(54, 20, 1, 1).data[3];
+                    const p2 = ctx.getImageData(55, 20, 1, 1).data[3];
+                    resolve((p1 === 0 && p2 === 0) ? 'slim' : 'classic');
+                } catch (_) {
+                    resolve(fallback);
+                }
+            };
+            img.onerror = () => resolve(fallback);
+            img.src = dataUrl;
+        });
+    }
+
+    function extractFileNameFromPath(filePath) {
+        if (!filePath || typeof filePath !== 'string') return 'skin.png';
+        return filePath.split(/[\\/]/).pop() || 'skin.png';
+    }
+
+    let pendingSkin = null;
+    let pendingSkinBusy = false;
+
+    function applyPendingSkinPreview() {
+        if (!pendingSkin || !pendingSkin.dataUrl) return;
+        const isSlim = pendingSkin.variant === 'slim';
+        drawSkinToCanvas(pendingSkin.dataUrl, isSlim);
+        updateSkinViewer3D(pendingSkin.dataUrl, getEffectiveCape(), isSlim);
+        if (skinViewer?.playerObject?.skin) {
+            skinViewer.playerObject.skin.modelType = isSlim ? 'slim' : 'default';
+        }
+    }
+
+    function closePendingSkinBar(restoreCurrent) {
+        pendingSkin = null;
+        pendingSkinBusy = false;
+        setPendingSkinStatus('', null);
+        if (btnConfirmPendingSkin) {
+            btnConfirmPendingSkin.disabled = false;
+            btnConfirmPendingSkin.textContent = 'Nastavit skin';
+        }
+        if (btnCancelPendingSkin) btnCancelPendingSkin.disabled = false;
+        if (skinPendingBar) {
+            skinPendingBar.classList.remove('is-open');
+            skinPendingBar.setAttribute('aria-hidden', 'true');
+        }
+        if (restoreCurrent) {
+            updateCharacterTabSkinPreview();
+        }
+    }
+
+    async function stageNewSkin({ filePath = null, dataBase64 = null, dataUrl = null, fileName = null }) {
+        const resolvedUrl = dataUrl || dataBase64 || null;
+        const resolvedName = fileName || extractFileNameFromPath(filePath);
+        if (!resolvedUrl && !filePath) return;
+
+        const detectedVariant = await detectSkinVariantFromDataUrl(resolvedUrl);
+        pendingSkin = {
+            filePath: filePath || null,
+            dataBase64: dataBase64 || null,
+            dataUrl: resolvedUrl,
+            fileName: resolvedName,
+            variant: detectedVariant
+        };
+
+        if (skinPendingFilename) {
+            skinPendingFilename.textContent = resolvedName;
+            skinPendingFilename.title = resolvedName;
+        }
+        setVariantPickerState(skinPendingVariantBtns, detectedVariant);
+        setPendingSkinStatus('', null);
+        if (btnConfirmPendingSkin) {
+            btnConfirmPendingSkin.disabled = false;
+            btnConfirmPendingSkin.textContent = currentConfig.authType === 'microsoft'
+                ? 'Nahrát na Mojang'
+                : 'Nastavit skin';
+        }
+        if (btnCancelPendingSkin) btnCancelPendingSkin.disabled = false;
+        if (skinPendingBar) {
+            skinPendingBar.classList.add('is-open');
+            skinPendingBar.setAttribute('aria-hidden', 'false');
+        }
+        applyPendingSkinPreview();
+    }
+
+    if (btnPendingVariantClassic && btnPendingVariantSlim) {
+        btnPendingVariantClassic.addEventListener('click', () => {
+            if (!pendingSkin || pendingSkinBusy) return;
+            pendingSkin.variant = 'classic';
+            setVariantPickerState(skinPendingVariantBtns, 'classic');
+            applyPendingSkinPreview();
+        });
+        btnPendingVariantSlim.addEventListener('click', () => {
+            if (!pendingSkin || pendingSkinBusy) return;
+            pendingSkin.variant = 'slim';
+            setVariantPickerState(skinPendingVariantBtns, 'slim');
+            applyPendingSkinPreview();
+        });
+    }
+
+    if (btnCancelPendingSkin) {
+        btnCancelPendingSkin.addEventListener('click', () => {
+            if (pendingSkinBusy) return;
+            closePendingSkinBar(true);
+        });
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && pendingSkin && !pendingSkinBusy && isTabPaneVisible('character')) {
+            closePendingSkinBar(true);
+        }
+    });
+
+    if (btnConfirmPendingSkin) {
+        btnConfirmPendingSkin.addEventListener('click', async () => {
+            if (!pendingSkin || pendingSkinBusy) return;
+            const staged = pendingSkin;
+            const variant = staged.variant === 'slim' ? 'slim' : 'classic';
+            const isSlim = variant === 'slim';
+            pendingSkinBusy = true;
+            btnConfirmPendingSkin.disabled = true;
+            if (btnCancelPendingSkin) btnCancelPendingSkin.disabled = true;
+            setPendingSkinStatus('', null);
+
+            const isMs = currentConfig.authType === 'microsoft';
+            btnConfirmPendingSkin.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>${isMs ? 'Nahrávám...' : 'Ukládám...'}</span>`;
+
             try {
-                const res = await window.api.uploadMojangSkin(picked.filePath, variant);
-                if (res && res.success) {
-                    uploadSucceeded = true;
+                if (isMs) {
+                    let targetPath = staged.filePath;
+                    if (!targetPath && staged.dataBase64) {
+                        const savedTemp = await window.api.saveDraggedSkin({ dataBase64: staged.dataBase64 });
+                        if (!savedTemp || !savedTemp.success) {
+                            throw new Error(savedTemp?.error || 'Nepodařilo se uložit soubor skinu.');
+                        }
+                        targetPath = savedTemp.customSkinPath || savedTemp.path || null;
+                    }
+                    if (!targetPath) {
+                        throw new Error('Chybí cesta k souboru skinu.');
+                    }
+                    const res = await window.api.uploadMojangSkin(targetPath, variant);
+                    if (!res || !res.success) {
+                        throw new Error(res?.error || 'Mojang odmítl nahrání skinu.');
+                    }
                     if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                    appendLog('[MOJANG] Skin aktualizován na serverech Mojang.');
-                    const previewUrl = res.skin?.url || res.skinDataUrl || picked.dataUrl;
                     currentConfig.customSkinPath = null;
+                    currentConfig.customSkinVariant = variant;
+                    syncMainVariantPicker(variant);
+                    const previewUrl = res.skin?.url || res.skinDataUrl || staged.dataUrl;
                     if (currentConfig.microsoftAccount && res.skin?.url) {
                         currentConfig.microsoftAccount.skinUrl = res.skin.url;
                     }
                     if (previewUrl) {
-                        const isSlim = variant === 'slim';
+                        lastLoadedSkinUrl = previewUrl;
                         drawSkinToCanvas(previewUrl, isSlim);
                         updateSkinViewer3D(previewUrl, getEffectiveCape(), isSlim);
                         updateHeroSkinViewer3D(previewUrl, getEffectiveCape(), isSlim);
                     }
+                    appendLog(`[MOJANG] Skin (${isSlim ? 'Slim' : 'Normal'}) aktualizován: ${staged.fileName}`);
+                    setPendingSkinStatus(`Skin uložen (${isSlim ? 'Slim' : 'Normal'}).`, 'success');
+                    btnConfirmPendingSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Nahráno</span>';
+                    setTimeout(() => {
+                        if (pendingSkin === staged) closePendingSkinBar(false);
+                    }, 900);
                 } else {
-                    showToast('Chyba při nahrávání na Mojang: ' + (res?.error || 'Neznámá chyba'), 'error');
-                }
-            } catch (e) {
-                showToast('Chyba: ' + e.message, 'error');
-            } finally {
-                btnUploadMojangSkin.disabled = false;
-                btnUploadMojangSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/></svg> <span>Nahrát skin na Mojang účet</span>';
-                if (uploadSucceeded) {
-                    temporaryButtonText(
-                        btnUploadMojangSkin,
-                        '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Nahráno</span>',
-                        1800
+                    const res = await window.api.saveDraggedSkin(
+                        staged.filePath
+                            ? { filePath: staged.filePath }
+                            : { dataBase64: staged.dataBase64 }
                     );
+                    if (!res || !res.success) {
+                        throw new Error(res?.error || 'Nepodařilo se uložit skin.');
+                    }
+                    const savedPath = (typeof res.customSkinPath === 'string' && res.customSkinPath)
+                        ? res.customSkinPath
+                        : (typeof res.path === 'string' ? res.path : staged.filePath);
+                    const saveMeta = await window.api.saveOfflineSkin({
+                        skinPath: savedPath,
+                        variant
+                    });
+                    if (saveMeta && saveMeta.success === false) {
+                        throw new Error(saveMeta.error || 'Nepodařilo se uložit model skinu.');
+                    }
+                    currentConfig.customSkinPath = savedPath;
+                    currentConfig.customSkinVariant = variant;
+                    syncMainVariantPicker(variant);
+                    if (window._clearSkinTextureCache) window._clearSkinTextureCache();
+                    updateUserUI(currentConfig.username, currentConfig.authType || 'none', res.dataUrl || staged.dataUrl || savedPath);
+                    appendLog(`[SKIN] Skin (${isSlim ? 'Slim' : 'Normal'}) nastaven: ${staged.fileName}`);
+                    setPendingSkinStatus(`Skin uložen (${isSlim ? 'Slim' : 'Normal'}).`, 'success');
+                    btnConfirmPendingSkin.innerHTML = '<svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>';
+                    setTimeout(() => {
+                        if (pendingSkin === staged) closePendingSkinBar(false);
+                    }, 900);
                 }
+            } catch (err) {
+                pendingSkinBusy = false;
+                btnConfirmPendingSkin.disabled = false;
+                if (btnCancelPendingSkin) btnCancelPendingSkin.disabled = false;
+                btnConfirmPendingSkin.textContent = isMs ? 'Nahrát na Mojang' : 'Nastavit skin';
+                setPendingSkinStatus(err?.message || 'Uložení selhalo.', 'error');
+            }
+        });
+    }
+
+    // Model variant toggles (Normal 4px vs Slim 3px)
+    const btnVariantClassic = document.getElementById('btnVariantClassic');
+    const btnVariantSlim = document.getElementById('btnVariantSlim');
+    if (btnVariantClassic && btnVariantSlim) {
+        syncMainVariantPicker(currentConfig.customSkinVariant || 'classic');
+        btnVariantClassic.addEventListener('click', async () => {
+            currentConfig.customSkinVariant = 'classic';
+            syncMainVariantPicker('classic');
+            await window.api.saveOfflineSkin({ variant: 'classic' });
+            if (skinViewer?.playerObject?.skin) skinViewer.playerObject.skin.modelType = 'default';
+            if (heroSkinViewer?.playerObject?.skin) heroSkinViewer.playerObject.skin.modelType = 'default';
+            if (pendingSkin) {
+                pendingSkin.variant = 'classic';
+                setVariantPickerState(skinPendingVariantBtns, 'classic');
+                applyPendingSkinPreview();
+            } else {
+                updateCharacterTabSkinPreview();
+            }
+        });
+        btnVariantSlim.addEventListener('click', async () => {
+            currentConfig.customSkinVariant = 'slim';
+            syncMainVariantPicker('slim');
+            await window.api.saveOfflineSkin({ variant: 'slim' });
+            if (skinViewer?.playerObject?.skin) skinViewer.playerObject.skin.modelType = 'slim';
+            if (heroSkinViewer?.playerObject?.skin) heroSkinViewer.playerObject.skin.modelType = 'slim';
+            if (pendingSkin) {
+                pendingSkin.variant = 'slim';
+                setVariantPickerState(skinPendingVariantBtns, 'slim');
+                applyPendingSkinPreview();
+            } else {
+                updateCharacterTabSkinPreview();
+            }
+        });
+    }
+
+    // Microsoft: Select Skin to stage (Normal vs Slim before uploading)
+    const btnUploadMojangSkin = document.getElementById('btnUploadMojangSkin');
+    if (btnUploadMojangSkin) {
+        btnUploadMojangSkin.addEventListener('click', async () => {
+            try {
+                const picked = unwrapPickedFileResult(await window.api.selectSkinFile());
+                if (picked.canceled || !picked.filePath) {
+                    if (picked.error) showToast(picked.error, 'error');
+                    return;
+                }
+                let dataUrl = picked.dataUrl;
+                if (!dataUrl && typeof window.api.readSkinPreview === 'function') {
+                    const preview = await window.api.readSkinPreview(picked.filePath);
+                    if (preview && preview.success) dataUrl = preview.dataUrl;
+                }
+                await stageNewSkin({
+                    filePath: picked.filePath,
+                    dataUrl,
+                    fileName: extractFileNameFromPath(picked.filePath)
+                });
+            } catch (e) {
+                showToast('Chyba při výběru skinu: ' + e.message, 'error');
             }
         });
     }
@@ -2261,7 +2504,7 @@
         btnRefreshMojangCapes.addEventListener('click', () => loadMojangCapes(true));
     }
 
-    // Offline / Warez: Select local custom skin (.png) - PERSISTS ACROSS ANY OFFLINE NICK
+    // Offline / Warez: Select local custom skin (.png) -> stage for Normal/Slim choice
     if (btnSelectSkinFile) {
         btnSelectSkinFile.addEventListener('click', async () => {
             try {
@@ -2270,41 +2513,83 @@
                     if (picked.error) showToast(picked.error, 'error');
                     return;
                 }
-                const saveRes = await window.api.saveOfflineSkin({
-                    skinPath: picked.filePath,
-                    variant: currentConfig.customSkinVariant || 'classic'
-                });
-                if (saveRes && saveRes.success === false) {
-                    showToast('Chyba při ukládání skinu: ' + (saveRes.error || 'Neznámá chyba'), 'error');
-                    return;
+                let dataUrl = picked.dataUrl;
+                if (!dataUrl && typeof window.api.readSkinPreview === 'function') {
+                    const preview = await window.api.readSkinPreview(picked.filePath);
+                    if (preview && preview.success) dataUrl = preview.dataUrl;
                 }
-                const savedPath = (typeof saveRes?.customSkinPath === 'string' && saveRes.customSkinPath)
-                    ? saveRes.customSkinPath
-                    : picked.filePath;
-                currentConfig.customSkinPath = savedPath;
-                if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                updateUserUI(currentConfig.username, currentConfig.authType || 'none', picked.dataUrl || savedPath);
-                temporaryButtonText(
-                    btnSelectSkinFile,
-                    '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-svg--green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span>Uloženo</span>',
-                    1800
-                );
-                appendLog(`[SKIN] Vlastní offline skin nastaven: ${savedPath}`);
+                await stageNewSkin({
+                    filePath: picked.filePath,
+                    dataUrl,
+                    fileName: extractFileNameFromPath(picked.filePath)
+                });
             } catch (err) {
                 showToast('Chyba při výběru skinu: ' + err.message, 'error');
             }
         });
     }
 
-    // Drag & Drop Skin Upload Support
+    // Drag & Drop Skin Upload Support (Tauri v2 Native + HTML5 fallback)
     const skinWrapper = document.getElementById('skinCanvasWrapper');
-    const skinDropHint = document.getElementById('skinDropHint');
+    const setSkinDragOver = (active) => {
+        if (skinWrapper) {
+            skinWrapper.classList.toggle('is-drag-over', Boolean(active));
+        }
+    };
+
+    async function handleDroppedSkinPaths(paths) {
+        if (!Array.isArray(paths) || paths.length === 0) return;
+        const firstPath = String(paths[0] || '').trim();
+        if (!firstPath.toLowerCase().endsWith('.png')) {
+            showToast('Soubor skinu musí být ve formátu .png', 'error');
+            return;
+        }
+        try {
+            if (typeof window.api.readSkinPreview === 'function') {
+                const preview = await window.api.readSkinPreview(firstPath);
+                if (preview && preview.success) {
+                    await stageNewSkin({
+                        filePath: preview.filePath || firstPath,
+                        dataUrl: preview.dataUrl,
+                        fileName: preview.fileName || extractFileNameFromPath(firstPath)
+                    });
+                    return;
+                }
+                showToast('Chyba při čtení skinu: ' + (preview?.error || 'Neznámá chyba'), 'error');
+                return;
+            }
+            await stageNewSkin({
+                filePath: firstPath,
+                fileName: extractFileNameFromPath(firstPath)
+            });
+        } catch (err) {
+            showToast('Chyba při přetahování skinu: ' + err.message, 'error');
+        }
+    }
+
+    if (window.api && typeof window.api.onFileDragDrop === 'function') {
+        window.api.onFileDragDrop((evt) => {
+            if (!evt || !isTabPaneVisible('character')) {
+                setSkinDragOver(false);
+                return;
+            }
+            if (evt.type === 'enter' || evt.type === 'over') {
+                setSkinDragOver(true);
+            } else if (evt.type === 'leave') {
+                setSkinDragOver(false);
+            } else if (evt.type === 'drop') {
+                setSkinDragOver(false);
+                handleDroppedSkinPaths(evt.paths);
+            }
+        });
+    }
+
     if (skinWrapper) {
         ['dragenter', 'dragover'].forEach(eventName => {
             skinWrapper.addEventListener(eventName, (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                if (skinDropHint) skinDropHint.style.display = 'flex';
+                setSkinDragOver(true);
             });
         });
 
@@ -2313,14 +2598,14 @@
                 e.preventDefault();
                 e.stopPropagation();
                 if (e.relatedTarget && skinWrapper.contains(e.relatedTarget)) return;
-                if (skinDropHint) skinDropHint.style.display = 'none';
+                setSkinDragOver(false);
             });
         });
 
         skinWrapper.addEventListener('drop', async (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (skinDropHint) skinDropHint.style.display = 'none';
+            setSkinDragOver(false);
 
             const files = e.dataTransfer?.files;
             if (!files || files.length === 0) return;
@@ -2332,28 +2617,15 @@
             }
 
             try {
-                let res;
                 if (typeof file.path === 'string' && file.path.trim()) {
-                    res = await window.api.saveDraggedSkin({ filePath: file.path });
+                    await handleDroppedSkinPaths([file.path]);
                 } else {
                     const dataUrl = await readFileAsBase64Png(file);
-                    res = await window.api.saveDraggedSkin({ dataBase64: dataUrl });
-                }
-                if (res && res.success) {
-                    const savedPath = (typeof res.customSkinPath === 'string' && res.customSkinPath)
-                        ? res.customSkinPath
-                        : (typeof res.path === 'string' ? res.path : null);
-                    currentConfig.customSkinPath = savedPath;
-                    await window.api.saveOfflineSkin({
-                        skinPath: savedPath,
-                        variant: currentConfig.customSkinVariant || 'classic'
+                    await stageNewSkin({
+                        dataBase64: dataUrl,
+                        dataUrl,
+                        fileName: file.name
                     });
-                    if (window._clearSkinTextureCache) window._clearSkinTextureCache();
-                    updateUserUI(currentConfig.username, currentConfig.authType || 'none', res.dataUrl || savedPath);
-                    showToast('Skin byl nahrán.', 'success');
-                    appendLog(`[SKIN] Skin úspěšně nahrán přes Drag & Drop: ${file.name}`);
-                } else {
-                    showToast('Chyba při ukládání skinu: ' + (res?.error || 'Neznámá chyba'), 'error');
                 }
             } catch (err) {
                 showToast('Chyba při přetahování skinu: ' + err.message, 'error');
@@ -2469,6 +2741,7 @@
         };
         if (res.profile.skinVariant) {
             currentConfig.customSkinVariant = res.profile.skinVariant.toLowerCase() === 'slim' ? 'slim' : 'classic';
+            syncMainVariantPicker(currentConfig.customSkinVariant);
         }
         if ((prevName !== newName || prevSkin !== newSkin) && window._clearSkinTextureCache) {
             window._clearSkinTextureCache();

@@ -2212,12 +2212,20 @@
                 : 'Žádný plášť';
         }
 
-        // Model variant buttons
+        // Model variant buttons (sliding pill)
         const isSlim = currentConfig.customSkinVariant === 'slim';
+        const variantBtns = document.getElementById('skinMainVariantBtns');
+        if (variantBtns) variantBtns.dataset.selected = isSlim ? 'slim' : 'classic';
         const btnClassic = document.getElementById('btnVariantClassic');
         const btnSlim = document.getElementById('btnVariantSlim');
-        if (btnClassic) btnClassic.classList.toggle('active', !isSlim);
-        if (btnSlim) btnSlim.classList.toggle('active', isSlim);
+        if (btnClassic) {
+            btnClassic.classList.toggle('active', !isSlim);
+            btnClassic.setAttribute('aria-pressed', String(!isSlim));
+        }
+        if (btnSlim) {
+            btnSlim.classList.toggle('active', isSlim);
+            btnSlim.setAttribute('aria-pressed', String(isSlim));
+        }
 
         // Effective skin resolution
         const effectiveSkin = customSkin || currentConfig.customSkinPath || (isMicrosoft && currentConfig.microsoftAccount ? currentConfig.microsoftAccount.skinUrl : null);

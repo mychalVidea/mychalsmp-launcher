@@ -1952,6 +1952,53 @@ async fn set_mojang_cape(cape_id: Option<String>) -> Value {
 }
 
 #[tauri::command]
+async fn read_skin_preview(file_path: String) -> Value {
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine as _;
+        let fp = file_path.trim().to_string();
+        if fp.is_empty() {
+            return json!({ "success": false, "error": "Chybí cesta k souboru skinu." });
+        }
+        let src = PathBuf::from(&fp);
+        if !src.is_file() {
+            return json!({ "success": false, "error": "Soubor neexistuje." });
+        }
+        let is_png_ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("png"))
+            .unwrap_or(false);
+        if !is_png_ext {
+            return json!({ "success": false, "error": "Soubor skinu musí být ve formátu .png." });
+        }
+        let bytes = match std::fs::read(&src) {
+            Ok(b) => b,
+            Err(_) => return json!({ "success": false, "error": "Soubor se nepodařilo přečíst." }),
+        };
+        if !crate::skin::is_valid_png_bytes(&bytes) {
+            return json!({ "success": false, "error": "Soubor není platný PNG obrázek (max 5 MB)." });
+        }
+        let file_name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("skin.png")
+            .to_string();
+        let data_url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        );
+        json!({
+            "success": true,
+            "filePath": fp,
+            "fileName": file_name,
+            "dataUrl": data_url
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "success": false, "error": "Interní chyba při čtení skinu." }))
+}
+
+#[tauri::command]
 async fn save_dragged_skin(file_path: Option<String>, data_base64: Option<String>) -> Value {
     tokio::task::spawn_blocking(move || {
         use base64::Engine as _;
@@ -2559,6 +2606,7 @@ pub fn run() {
             upload_mojang_skin,
             reset_mojang_skin,
             set_mojang_cape,
+            read_skin_preview,
             save_dragged_skin,
             check_warden_probe,
             disable_illegal_mods,

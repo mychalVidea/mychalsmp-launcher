@@ -300,6 +300,77 @@
 
     // Mod Collisions & Drag Skin
     resolveModCollisions: (profileId) => invoke('resolve_mod_collisions', { profileId: profileId ?? null }),
+    readSkinPreview: (filePath) => invoke('read_skin_preview', { filePath }),
+    onFileDragDrop: (callback) => {
+      if (typeof callback !== 'function') return () => { };
+      const normalize = (type, payload) => ({
+        type,
+        paths: Array.isArray(payload?.paths) ? payload.paths.map(String) : [],
+        position: payload?.position || null
+      });
+
+      const currentWebview = tauri?.webview?.getCurrentWebview?.();
+      if (currentWebview && typeof currentWebview.onDragDropEvent === 'function') {
+        let disposed = false;
+        let unlistenFn = null;
+        Promise.resolve(
+          currentWebview.onDragDropEvent((event) => {
+            if (disposed || !event || !event.payload) return;
+            const rawType = String(event.payload.type || '').toLowerCase();
+            if (rawType === 'enter' || rawType === 'over' || rawType === 'leave' || rawType === 'drop') {
+              callback(normalize(rawType, event.payload));
+            }
+          })
+        )
+          .then((fn) => {
+            if (disposed) {
+              if (typeof fn === 'function') fn();
+            } else {
+              unlistenFn = fn;
+            }
+          })
+          .catch(() => { });
+        return () => {
+          disposed = true;
+          if (typeof unlistenFn === 'function') unlistenFn();
+        };
+      }
+
+      if (tauri?.event && typeof tauri.event.listen === 'function') {
+        const mappings = [
+          ['tauri://drag-enter', 'enter'],
+          ['tauri://drag-over', 'over'],
+          ['tauri://drag-leave', 'leave'],
+          ['tauri://drag-drop', 'drop']
+        ];
+        const unlisteners = [];
+        let disposed = false;
+        mappings.forEach(([evtName, type]) => {
+          Promise.resolve(
+            tauri.event.listen(evtName, (e) => {
+              if (disposed) return;
+              callback(normalize(type, e?.payload));
+            })
+          )
+            .then((fn) => {
+              if (disposed) {
+                if (typeof fn === 'function') fn();
+              } else {
+                unlisteners.push(fn);
+              }
+            })
+            .catch(() => { });
+        });
+        return () => {
+          disposed = true;
+          unlisteners.forEach((fn) => {
+            if (typeof fn === 'function') fn();
+          });
+        };
+      }
+
+      return () => { };
+    },
     saveDraggedSkin: (filePathOrData) => {
       if (filePathOrData && typeof filePathOrData === 'object') {
         return invoke('save_dragged_skin', {
