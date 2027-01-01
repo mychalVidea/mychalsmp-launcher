@@ -202,6 +202,13 @@ fn mark_jvm_timeline_subphase<R: Runtime>(app: &AppHandle<R>, id: &str, label: &
         if st.completed || st.phases.iter().any(|p| p.id == id) {
             return;
         }
+        if id == "jvm_first_out"
+            && st.phases.iter().any(|p| {
+                p.id == "jvm_boot" || p.id == "jvm_bootstrap" || p.id == "jvm_gpu"
+            })
+        {
+            return;
+        }
         let Some(prev) = st.last_jvm_mark.or(st.spawned_at) else {
             return;
         };
@@ -1095,7 +1102,7 @@ pub fn apply_capability_launch_tuning(
         if cfg_bool(config, "winDedicatedGpu", true)
             && (caps.is_hybrid_gpu || caps.is_dedicated_gpu)
         {
-            env_vars.insert("SHIM_MCCOMPAT".to_string(), "0xD4000000".to_string());
+            env_vars.insert("SHIM_MCCOMPAT".to_string(), "0x800000001".to_string());
         }
         high_priority = cfg_bool(config, "winHighPriority", true);
     }
@@ -2307,7 +2314,7 @@ mod capability_gating_tests {
 
         assert!(hp);
         assert_eq!(wrapper, None);
-        assert_eq!(env.get("SHIM_MCCOMPAT").map(String::as_str), Some("0xD4000000"));
+        assert_eq!(env.get("SHIM_MCCOMPAT").map(String::as_str), Some("0x800000001"));
         assert!(!env.contains_key("GLFW_PLATFORM"));
         assert!(!env.contains_key("__GL_THREADED_OPTIMIZATIONS"));
 
@@ -7066,13 +7073,15 @@ async fn spawn_game_process_internal<R: Runtime>(
 
     #[cfg(target_os = "windows")]
     {
-        const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+        // Use ABOVE_NORMAL instead of HIGH_PRIORITY_CLASS so javaw.exe does not starve
+        // Windows Defender (MsMpEng.exe), OS I/O workers, or DWM during JAR/AOT loading.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
         const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let flags = if is_shadow {
             BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
         } else if spec.high_priority {
-            HIGH_PRIORITY_CLASS | CREATE_NO_WINDOW
+            ABOVE_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
         } else {
             CREATE_NO_WINDOW
         };
@@ -7331,7 +7340,14 @@ async fn spawn_game_process_internal<R: Runtime>(
                 }
                 let _ = app_out.emit("launch-log", line.clone());
 
-                if line.contains("Loading Minecraft") || line.contains("KnotClient") || line.contains("Fabric Loader") {
+                let is_fabric_marker = line.contains("Loading Minecraft")
+                    || line.contains("KnotClient")
+                    || line.contains("Fabric Loader");
+                if !is_fabric_marker && !line.trim().is_empty() {
+                    mark_jvm_timeline_subphase(&app_out, "jvm_first_out", "První výstup JVM");
+                }
+
+                if is_fabric_marker {
                     mark_jvm_timeline_subphase(&app_out, "jvm_boot", "Start Javy");
                     tp_out.store(68, Ordering::SeqCst);
                     if !promoted_out.load(Ordering::SeqCst) {
@@ -7457,6 +7473,9 @@ async fn spawn_game_process_internal<R: Runtime>(
                 }
                 if let Ok(mut tracker) = presence_err.lock() {
                     tracker.on_log_line(&line);
+                }
+                if !line.trim().is_empty() {
+                    mark_jvm_timeline_subphase(&app_err, "jvm_first_out", "První výstup JVM");
                 }
                 let _ = app_err.emit("launch-log", line);
             }
