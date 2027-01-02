@@ -33,17 +33,21 @@
     --sidebar-width: 64px;
     --titlebar-height: 44px;
 
-    /* ── Unified Apple Squircle & Concentric Radius System ── */
+    /* ── Dynamic Concentric Apple Squircle & Radius System ──
+       Fallback (circular n=2 on WebKitGTK): 7 / 10 / 16 / 22 px
+       @supports (corner-shape: squircle) (superellipse n=4 on Chromium/WebView2):
+       1.6x Apple HIG continuous-corner optical compensation -> 11 / 16 / 22 / 28 px */
     --corner-shape: squircle;
+    --r-unit: 1px;
     --custom-radius-base: 12px;
-    --radius-panel: 16px;
-    /* Velké panely, okna, detail profilu, modály, hero stage, tracker */
-    --radius-card: 12px;
-    /* Karty, sekce nastavení, řádky profilů, onboarding karty */
+    --radius-sm: 7px;
+    /* Vnitřní seg-pill, chipy, badge, checkboxy (Apple ~7pt continuous) */
     --radius-control: 10px;
-    /* VŠECHNA tlačítka, inputy, dropdowny, nav tlačítka, segmented */
-    --radius-sm: 6px;
-    /* Drobné vnitřní ikony, chipy, badge, checkboxy */
+    /* Tlačítka, inputy, app-icon dlaždice 36-40px, vnitřní panely (Apple ~10pt continuous) */
+    --radius-card: calc(var(--radius-control) + var(--r-unit) * 6);
+    /* Karty a vnořené řádky s 6px paddingem kolem kontrolů (R_control + 6px) */
+    --radius-panel: calc(var(--radius-card) + var(--r-unit) * 6);
+    /* Vnější panely, okna a sheety s 6px paddingem kolem karet / 12px kolem kontrolů */
     --radius-pill: 999px;
     /* Progress tracky, toggle switch tracky, slider tracky */
     --radius-dot: 50%;
@@ -63,7 +67,7 @@
     --seg-pad: 4px;
     --seg-border: 1px;
     --seg-inner-r: var(--radius-sm);
-    --seg-outer-r: calc(var(--seg-inner-r) + var(--seg-pad) + var(--seg-border));
+    --seg-outer-r: calc(var(--seg-inner-r) + var(--r-unit) * 5);
     --transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
         border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
         box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -72,14 +76,16 @@
         transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Optical compensation for CSS corner-shape: squircle — scoped strictly to default SMPClient style */
+/* Apple HIG optical compensation for CSS corner-shape: squircle (superellipse n=4).
+   At 45deg, n=4 cuts 0.159*R vs circular 0.293*R (~1.84x tighter), so ~1.6x nominal radius
+   matches native macOS/iOS continuous corners (7pt/10pt/13.5pt/17pt -> 11/16/22/28px).
+   --radius-card, --radius-panel and --seg-outer-r auto-adapt concentrically! */
 @supports (corner-shape: squircle) {
     :root:not([data-corner-style]),
     :root[data-corner-style="smpclient"] {
-        --radius-panel: 18px;
-        --radius-card: 14px;
-        --radius-control: 11px;
-        --radius-sm: 7px;
+        --radius-sm: 11px;
+        --radius-control: 16px;
+        --radius-morph: 22px;
     }
 }
 
@@ -1773,17 +1779,17 @@ body.is-maximized {
 }
 
 .profile-row-card {
-    --row-pad: 10px;
+    --row-pad: 6px;
     --row-inner-r: var(--radius-control);
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     background: var(--surface);
     border: 1px solid var(--surface-border);
     border-radius: var(--radius-card);
     corner-shape: var(--corner-shape, squircle);
-    padding: var(--row-pad) 14px;
+    padding: var(--row-pad) 8px var(--row-pad) 12px;
     cursor: pointer;
     user-select: none;
     transition: border-color 0.16s ease, background-color 0.16s ease;
@@ -2407,7 +2413,7 @@ body.is-maximized {
     position: relative;
     --tcard-pad: 6px;
     --tcard-border: 1px;
-    --titem-pad: 8px;
+    --titem-pad: 6px;
     --titem-border: 1px;
     --titem-inner-r: var(--radius-control);
     --titem-r: var(--radius-card);
@@ -8861,9 +8867,9 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
 .settings-group-card {
     background: var(--surface, #121215);
     border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-panel);
     corner-shape: var(--corner-shape, squircle);
-    padding: 20px 24px;
+    padding: 16px 20px;
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 4px 14px rgba(0, 0, 0, 0.35);
     position: relative;
     transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -19048,6 +19054,7 @@ summary:focus-visible,
     display: flex;
     flex-direction: column;
     gap: 0;
+    padding: 12px 12px;
 }
 
 .corner-style-header-row {
@@ -19055,11 +19062,14 @@ summary:focus-visible,
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    padding: 4px 8px;
     flex-wrap: wrap;
 }
 
 .corner-style-header-copy {
     margin-bottom: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom: none !important;
     flex: 1 1 260px;
 }
 
@@ -19480,20 +19490,22 @@ summary:focus-visible,
    ========================================================================== */
 
 :root[data-corner-style="custom"] {
-    --corner-shape: round;
-    --radius-panel: clamp(0px, calc(var(--custom-radius-base, 12px) * 1.25), 24px);
-    --radius-card: var(--custom-radius-base, 12px);
-    --radius-control: clamp(0px, calc(var(--custom-radius-base, 12px) * 0.75), 18px);
-    --radius-sm: clamp(0px, calc(var(--custom-radius-base, 12px) * 0.5), 12px);
-    --radius-pill: calc(min(var(--custom-radius-base, 12px), 1px) * 999);
-    --radius-dot: calc(min(var(--custom-radius-base, 12px), 1px) * 999);
-    --radius-morph: clamp(0px, calc(var(--custom-radius-base, 12px) * 1.5), 19px);
+    --corner-shape: squircle;
+    --r-unit: min(var(--custom-radius-base, 12px), 1px);
+    --radius-control: clamp(0px, calc(var(--custom-radius-base, 12px) * 0.7273), 20px);
+    --radius-sm: clamp(0px, calc(var(--custom-radius-base, 12px) * 0.5), 14px);
+    --radius-card: calc(var(--radius-control) + var(--r-unit) * 6);
+    --radius-panel: calc(var(--radius-card) + var(--r-unit) * 6);
+    --radius-pill: calc(var(--r-unit) * 999);
+    --radius-dot: calc(var(--r-unit) * 999);
+    --radius-morph: clamp(0px, var(--custom-radius-base, 12px), 24px);
     --seg-inner-r: var(--radius-sm);
-    --seg-outer-r: calc(var(--seg-inner-r) + min(var(--custom-radius-base, 12px), 1px) * 5);
+    --seg-outer-r: calc(var(--seg-inner-r) + var(--r-unit) * 5);
 }
 
 :root[data-corner-style="custom"] .hero-character-stage,
 :root[data-corner-style="custom"] .tracker-card,
+:root[data-corner-style="custom"] .settings-group-card,
 :root[data-corner-style="custom"] .profile-side-drawer,
 :root[data-corner-style="custom"] .onboarding-card,
 :root[data-corner-style="custom"] .launcher-modal-card,
@@ -19501,10 +19513,9 @@ summary:focus-visible,
 :root[data-corner-style="custom"] .custom-modal-box,
 :root[data-corner-style="custom"] #tab-play #profileCardsList {
     border-radius: var(--radius-panel);
-    corner-shape: round;
+    corner-shape: var(--corner-shape, squircle);
 }
 
-:root[data-corner-style="custom"] .settings-group-card,
 :root[data-corner-style="custom"] .profile-row-card,
 :root[data-corner-style="custom"] .profile-drawer-specs,
 :root[data-corner-style="custom"] .profile-drawer-edit,
@@ -19517,7 +19528,7 @@ summary:focus-visible,
 :root[data-corner-style="custom"] .console-card,
 :root[data-corner-style="custom"] .onboarding-mode-card {
     border-radius: var(--radius-card);
-    corner-shape: round;
+    corner-shape: var(--corner-shape, squircle);
 }
 
 :root[data-corner-style="custom"] .mc-btn,
@@ -19531,11 +19542,12 @@ summary:focus-visible,
 :root[data-corner-style="custom"] .loading-theme-card-inner,
 :root[data-corner-style="custom"] .onboarding-import-row,
 :root[data-corner-style="custom"] .seg-control,
+:root[data-corner-style="custom"] .corner-radius-panel,
 :root[data-corner-style="custom"] .profile-drawer-upgrade-cta,
 :root[data-corner-style="custom"] .profile-drawer-launch-btn,
 :root[data-corner-style="custom"] .profile-drawer-delete-btn {
     border-radius: var(--radius-control);
-    corner-shape: round;
+    corner-shape: var(--corner-shape, squircle);
 }
 
 :root[data-corner-style="custom"] .seg-pill-indicator,
@@ -19547,7 +19559,7 @@ summary:focus-visible,
 :root[data-corner-style="custom"] .onboarding-import-check,
 :root[data-corner-style="custom"] .onboarding-import-source {
     border-radius: var(--radius-sm);
-    corner-shape: round;
+    corner-shape: var(--corner-shape, squircle);
 }
 
 :root[data-corner-style="custom"] .perf-toggle-card input[type="checkbox"],
@@ -19575,6 +19587,7 @@ summary:focus-visible,
 
 :root[data-corner-style="minecraft"] {
     --corner-shape: round;
+    --r-unit: 0px;
     --radius-panel: 0px;
     --radius-card: 0px;
     --radius-control: 0px;
