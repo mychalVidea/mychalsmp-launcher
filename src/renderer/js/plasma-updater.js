@@ -764,6 +764,9 @@
             if (typeof updateAllSegmentedIndicators === 'function') {
                 updateAllSegmentedIndicators();
             }
+            if (typeof window.maybeShowOnboardingWizard === 'function') {
+                window.maybeShowOnboardingWizard();
+            }
             return;
         }
 
@@ -800,6 +803,9 @@
         if (!splash) {
             await configPromise;
             bootSplashHandledUpdateCheck = false;
+            if (typeof window.maybeShowOnboardingWizard === 'function') {
+                window.maybeShowOnboardingWizard();
+            }
             return;
         }
 
@@ -873,6 +879,9 @@
                 resumeLauncherBackgroundActivity();
                 if (typeof updateAllSegmentedIndicators === 'function') {
                     updateAllSegmentedIndicators();
+                }
+                if (typeof window.maybeShowOnboardingWizard === 'function') {
+                    window.maybeShowOnboardingWizard();
                 }
             }, 220);
         };

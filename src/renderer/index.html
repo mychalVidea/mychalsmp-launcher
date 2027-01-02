@@ -10,7 +10,23 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/style.css?v=1.9.54">
+    <script>
+        (function () {
+            try {
+                var rawStyle = String(localStorage.getItem('smpclient_ui_corner_style') || 'smpclient').trim().toLowerCase();
+                var style = (rawStyle === 'custom' || rawStyle === 'minecraft' || rawStyle === 'smpclient') ? rawStyle : 'smpclient';
+                var storedRadius = localStorage.getItem('smpclient_ui_custom_radius');
+                var parsedRadius = (storedRadius !== null && storedRadius !== '') ? Number(storedRadius) : NaN;
+                var radius = Number.isFinite(parsedRadius) ? Math.max(0, Math.min(24, Math.round(parsedRadius))) : 12;
+                document.documentElement.dataset.cornerStyle = style;
+                document.documentElement.style.setProperty('--custom-radius-base', radius + 'px');
+            } catch (_) {
+                document.documentElement.dataset.cornerStyle = 'smpclient';
+                document.documentElement.style.setProperty('--custom-radius-base', '12px');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="css/style.css?v=1.9.58">
 </head>
 
 <body>
@@ -440,16 +456,10 @@
                         </div>
                     </div>
 
-                    <aside class="profile-side-drawer" id="profileSideDrawer" role="complementary" aria-label="Detail profilu" aria-hidden="true">
+                    <aside class="profile-side-drawer is-open" id="profileSideDrawer" role="complementary" aria-label="Detail profilu" aria-hidden="false">
                         <div class="profile-drawer-cover" id="profileDrawerCover">
                             <div class="profile-drawer-cover-img" id="profileDrawerCoverImg"></div>
                             <div class="profile-drawer-cover-scrim"></div>
-                            <button type="button" class="profile-drawer-close" id="btnCloseProfileDrawer" aria-label="Zavřít panel profilu">
-                                <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                                </svg>
-                            </button>
                             <div class="profile-drawer-identity">
                                 <div class="profile-drawer-icon" id="profileDrawerIcon"></div>
                                 <div class="profile-drawer-title-group">
@@ -465,6 +475,22 @@
                                     <span>Hrát</span>
                                 </button>
                             </div>
+
+                            <button type="button" class="profile-drawer-upgrade-cta" id="btnDrawerUpgrade" style="display: none;">
+                                <span class="profile-drawer-upgrade-icon" aria-hidden="true">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <line x1="12" y1="19" x2="12" y2="5"></line>
+                                        <polyline points="5 12 12 5 19 12"></polyline>
+                                    </svg>
+                                </span>
+                                <span class="profile-drawer-upgrade-copy">
+                                    <span class="profile-drawer-upgrade-title">Upgradovat na novou verzi</span>
+                                    <span class="profile-drawer-upgrade-meta" id="drawerUpgradeMeta">v26.3 → v26.4.1</span>
+                                </span>
+                                <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-upgrade-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                </svg>
+                            </button>
 
                             <div class="profile-drawer-specs" aria-label="Parametry profilu">
                                 <div class="profile-drawer-spec-cell">
@@ -501,10 +527,6 @@
                                     </div>
                                     <input type="range" class="slider profile-drawer-ram-slider" id="drawerEditRamSlider" min="2" max="16" step="1" value="8">
                                 </div>
-                                <div class="profile-drawer-field">
-                                    <label class="profile-drawer-field-label" for="drawerEditJvmInput">JVM argumenty</label>
-                                    <input type="text" class="profile-drawer-input profile-drawer-input--mono" id="drawerEditJvmInput" placeholder="Volitelné JVM argumenty..." spellcheck="false" autocomplete="off">
-                                </div>
                             </div>
 
                             <nav class="profile-drawer-actions" aria-label="Správa profilu">
@@ -526,16 +548,6 @@
                                             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                                         </svg>
                                         <span>Další nastavení</span>
-                                    </span>
-                                    <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                                </button>
-                                <button type="button" class="profile-drawer-action-row" id="btnDrawerUpgrade">
-                                    <span class="profile-drawer-action-left">
-                                        <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--blue" viewBox="0 0 24 24" aria-hidden="true">
-                                            <line x1="12" y1="19" x2="12" y2="5"></line>
-                                            <polyline points="5 12 12 5 19 12"></polyline>
-                                        </svg>
-                                        <span>Upgradovat na 26.4.1</span>
                                     </span>
                                     <svg class="ui-icon-svg ui-icon-svg--xs profile-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
                                 </button>
@@ -569,6 +581,13 @@
                                     </span>
                                 </button>
                             </nav>
+
+                            <div class="profile-drawer-jvm" aria-label="JVM argumenty profilu">
+                                <div class="profile-drawer-field">
+                                    <label class="profile-drawer-field-label" for="drawerEditJvmInput">JVM argumenty</label>
+                                    <input type="text" class="profile-drawer-input profile-drawer-input--mono" id="drawerEditJvmInput" placeholder="Volitelné JVM argumenty..." spellcheck="false" autocomplete="off">
+                                </div>
+                            </div>
 
                             <div class="profile-drawer-footer">
                                 <button type="button" class="profile-drawer-delete-btn" id="btnDrawerDelete">
@@ -1530,6 +1549,14 @@
                                         </div>
                                     </label>
 
+                                    <label class="perf-toggle-card" for="checkAutoInstallOptMods">
+                                        <input type="checkbox" id="checkAutoInstallOptMods" checked>
+                                        <div class="perf-toggle-info">
+                                            <span class="perf-toggle-title">Automatické optimalizační módy (Fabric)</span>
+                                            <span class="perf-toggle-desc">Při spuštění Fabric profilu automaticky stáhne chybějící doporučené optimalizační módy.</span>
+                                        </div>
+                                    </label>
+
                                     <label class="perf-toggle-card">
                                         <input type="checkbox" id="checkDiscordRpc" checked>
                                         <div class="perf-toggle-info">
@@ -1554,6 +1581,57 @@
                                             <span class="perf-toggle-desc">Po zavření okna zůstane launcher na pozadí a měří odehraný čas.</span>
                                         </div>
                                     </label>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-card settings-group-card--corner-style" id="cornerStyleSettingsCard">
+                                <div class="corner-style-header-row">
+                                    <div class="settings-group-header corner-style-header-copy">
+                                        <span class="group-icon-wrap">
+                                            <svg class="ui-icon-svg ui-icon-svg--md ui-icon-svg--blue" viewBox="0 0 24 24" aria-hidden="true">
+                                                <rect x="4" y="4" width="16" height="16" rx="4"></rect>
+                                                <path d="M9 4v5H4"></path>
+                                            </svg>
+                                        </span>
+                                        <div>
+                                            <h3 class="settings-group-title">Zaoblení rozhraní</h3>
+                                            <p class="settings-group-desc">Zvol geometrii rohů karet, tlačítek a panelů v celém launcheru.</p>
+                                        </div>
+                                    </div>
+
+                                    <div class="seg-control corner-style-seg" id="cornerStyleSegControl" role="radiogroup" aria-label="Zaoblení rozhraní">
+                                        <div class="seg-pill-indicator" id="cornerStyleIndicator" aria-hidden="true"></div>
+                                        <label class="seg-option">
+                                            <input type="radio" name="uiCornerStyle" value="smpclient" checked>
+                                            <span>SMPClient</span>
+                                        </label>
+                                        <label class="seg-option">
+                                            <input type="radio" name="uiCornerStyle" value="custom">
+                                            <span>Vlastní</span>
+                                        </label>
+                                        <label class="seg-option">
+                                            <input type="radio" name="uiCornerStyle" value="minecraft">
+                                            <span>Minecraft</span>
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <div class="corner-radius-drawer" id="customRadiusDrawer" aria-hidden="true">
+                                    <div class="corner-radius-drawer-inner">
+                                        <div class="corner-radius-panel">
+                                            <div class="corner-radius-row-head">
+                                                <label class="corner-radius-label" for="uiCustomRadiusSlider">Poloměr zaoblení</label>
+                                                <span class="corner-radius-value" id="uiCustomRadiusValue">12 px</span>
+                                            </div>
+                                            <input type="range" class="slider corner-radius-slider" id="uiCustomRadiusSlider"
+                                                min="0" max="24" step="1" value="12" aria-label="Poloměr zaoblení v pixelech">
+                                            <div class="corner-radius-scale" aria-hidden="true">
+                                                <span>0 px</span>
+                                                <span>12 px</span>
+                                                <span>24 px</span>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
@@ -1752,11 +1830,11 @@
                                 </div>
 
                                 <div class="perf-settings-grid">
-                                    <label class="perf-toggle-card" for="checkEnableAotCache">
-                                        <input type="checkbox" id="checkEnableAotCache" checked>
+                                    <label class="perf-toggle-card" id="aotCacheToggleCard" for="checkEnableAotCache" style="display: none;">
+                                        <input type="checkbox" id="checkEnableAotCache">
                                         <div class="perf-toggle-info">
-                                            <span class="perf-toggle-title">Automatická AOT / AppCDS cache</span>
-                                            <span class="perf-toggle-desc">První start potichu připraví cache (Java 25+ Leyden AOT, Java 21–24 AppCDS), další starty jsou výrazně rychlejší.</span>
+                                            <span class="perf-toggle-title">Automatická AOT / AppCDS cache <span class="settings-inline-tag">Linux</span></span>
+                                            <span class="perf-toggle-desc">Pouze Linux (výchozí vypnuto). První start připraví cache (Java 25+ Leyden AOT, Java 21–24 AppCDS), další starty jsou rychlejší.</span>
                                         </div>
                                     </label>
 
@@ -1828,13 +1906,13 @@
                                 <div class="gpu-api-row" id="graphicsBackendGroup">
                                     <div class="gpu-api-copy">
                                         <span class="gpu-api-title">Render API</span>
-                                        <span class="gpu-api-hint" id="graphicsBackendHint">Doporučeno: Vulkan</span>
+                                        <span class="gpu-api-hint" id="graphicsBackendHint">Automaticky: Vulkan (doporučeno)</span>
                                     </div>
                                     <div class="seg-control backend-options" id="renderApiSegControl" role="radiogroup" aria-label="Render API">
                                         <div class="seg-pill-indicator" id="renderApiIndicator" aria-hidden="true"></div>
                                         <label class="seg-option">
                                             <input type="radio" name="graphicsBackend" value="default" checked>
-                                            <span>Výchozí</span>
+                                            <span>Automaticky</span>
                                         </label>
                                         <label class="seg-option" id="labelBackendVulkan">
                                             <input type="radio" name="graphicsBackend" id="radioBackendVulkan" value="vulkan">
@@ -1845,6 +1923,16 @@
                                             <span>OpenGL</span>
                                         </label>
                                     </div>
+                                </div>
+
+                                <div class="gpu-opengl-warning" id="openglWarningBanner" role="alert" style="display: none;">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm ui-icon-svg--red" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                                        <line x1="12" y1="9" x2="12" y2="13"></line>
+                                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                                    </svg>
+                                    <span class="gpu-opengl-warning-text">OpenGL není doporučeno — může mít nižší výkon a novější verze Minecraftu ho nemusí podporovat.</span>
+                                    <button type="button" class="gpu-opengl-warning-btn" id="btnSwitchBackToVulkan">Použít Vulkan</button>
                                 </div>
 
                                 <div class="gpu-spec-bar" id="gpuCapabilityBar" aria-live="polite"></div>
@@ -2312,7 +2400,7 @@
                                         </div>
                                     </div>
 
-                                    <details class="aot-clean-details" id="aotCleanDetails">
+                                    <details class="aot-clean-details" id="aotCleanDetails" style="display: none;">
                                         <summary class="aot-clean-summary">
                                             <span class="aot-clean-summary-left">
                                                 <svg class="ui-icon-svg ui-icon-svg--xs aot-clean-chevron" viewBox="0 0 24 24" aria-hidden="true">
@@ -2374,14 +2462,6 @@
                                         </button>
                                         <button type="button" class="btn-mini" id="btnClearLog">Vymazat log</button>
                                     </div>
-                                </div>
-                                <div class="launch-timeline-bar" id="launchTimelineBar" style="display: none;">
-                                    <div class="launch-timeline-head">
-                                        <span class="launch-timeline-title">Rozklad posledního startu</span>
-                                        <span class="launch-timeline-total" id="launchTimelineTotal">0,0 s</span>
-                                    </div>
-                                    <div class="launch-timeline-track" id="launchTimelineTrack"></div>
-                                    <div class="launch-timeline-legend" id="launchTimelineLegend"></div>
                                 </div>
                                 <pre class="console-body" id="consoleOutput">Čekám na spuštění hry...</pre>
                             </div>
@@ -3836,18 +3916,343 @@
         </div>
     </div>
 
+    <!-- First-Run Onboarding Wizard (positioned below frameless titlebar) -->
+    <div class="onboarding-overlay" id="onboardingOverlay" role="dialog" aria-modal="true"
+        aria-labelledby="onboardingStep1Title" aria-hidden="true" style="display: none;">
+        <div class="onboarding-card">
+            <div class="onboarding-header">
+                <div class="onboarding-brand">
+                    <img src="assets/logo.png" alt="SMPClient" class="onboarding-brand-logo" width="24" height="24">
+                    <span class="onboarding-brand-name">SMP<span>Client</span></span>
+                </div>
+                <div class="onboarding-stepper" aria-label="Postup nastavení">
+                    <span class="onboarding-step-item is-active" id="onboardingStepIndicator1">
+                        <span class="onboarding-step-num" aria-hidden="true">
+                            <span class="onboarding-step-digit">1</span>
+                            <svg class="ui-icon-svg onboarding-step-check" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                        </span>
+                        <span class="onboarding-step-label">Účet</span>
+                    </span>
+                    <span class="onboarding-step-line" id="onboardingStepLine" aria-hidden="true"></span>
+                    <span class="onboarding-step-item" id="onboardingStepIndicator2">
+                        <span class="onboarding-step-num" aria-hidden="true">
+                            <span class="onboarding-step-digit">2</span>
+                            <svg class="ui-icon-svg onboarding-step-check" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                        </span>
+                        <span class="onboarding-step-label">Nastavení</span>
+                    </span>
+                    <span class="onboarding-step-line" id="onboardingStepLine2" aria-hidden="true" style="display: none;"></span>
+                    <span class="onboarding-step-item" id="onboardingStepIndicator3" style="display: none;">
+                        <span class="onboarding-step-num" aria-hidden="true">
+                            <span class="onboarding-step-digit">3</span>
+                            <svg class="ui-icon-svg onboarding-step-check" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                        </span>
+                        <span class="onboarding-step-label">Import</span>
+                    </span>
+                </div>
+            </div>
+
+            <div class="onboarding-steps-stage" id="onboardingStepsStage">
+                <!-- STEP 1: Account -->
+                <div class="onboarding-step is-active" id="onboardingStepAccount" aria-hidden="false">
+                    <div class="onboarding-step-head">
+                        <h2 class="onboarding-title" id="onboardingStep1Title">Přihlášení k účtu</h2>
+                        <p class="onboarding-subtitle">Vyber účet, se kterým chceš spouštět Minecraft.</p>
+                    </div>
+
+                    <div class="onboarding-connected-row" id="onboardingConnectedRow">
+                        <div class="onboarding-connected-info">
+                            <span class="onboarding-status-dot" aria-hidden="true"></span>
+                            <div class="onboarding-connected-meta">
+                                <span class="onboarding-connected-name" id="onboardingConnectedName"></span>
+                                <span class="onboarding-connected-type" id="onboardingConnectedType"></span>
+                            </div>
+                        </div>
+                        <button type="button" class="mc-btn mc-btn-primary onboarding-continue-btn"
+                            id="btnOnboardingContinueConnected">
+                            <span>Pokračovat</span>
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                                <polyline points="12 5 19 12 12 19"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+
+                    <div class="onboarding-auth-stack">
+                        <button type="button" class="mc-btn mc-btn-primary onboarding-ms-btn"
+                            id="btnOnboardingMicrosoft">
+                            <svg class="ui-icon-svg onboarding-ms-mark" viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                <rect x="3" y="13" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                                <rect x="13" y="13" width="8" height="8" rx="1" fill="currentColor" stroke="none"></rect>
+                            </svg>
+                            <span class="onboarding-ms-copy">
+                                <span class="onboarding-ms-title">Přihlásit přes Microsoft účet</span>
+                                <span class="onboarding-ms-sub">Originální Minecraft · skin a online servery</span>
+                            </span>
+                        </button>
+
+                        <div class="onboarding-collapse-wrap" id="onboardingMsStatusWrap" aria-live="polite">
+                            <div class="onboarding-collapse-inner">
+                                <p class="onboarding-inline-status" id="onboardingMsStatus"></p>
+                            </div>
+                        </div>
+
+                        <div class="onboarding-divider" aria-hidden="true">
+                            <span>nebo</span>
+                        </div>
+
+                        <div class="onboarding-offline-block">
+                            <button type="button" class="mc-btn mc-btn-secondary onboarding-offline-btn"
+                                id="btnOnboardingOfflineToggle" aria-expanded="false"
+                                aria-controls="onboardingOfflineDrawer">
+                                <span class="onboarding-offline-btn-left">
+                                    <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                        stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                                        <circle cx="12" cy="7" r="4"></circle>
+                                    </svg>
+                                    <span>Offline účet</span>
+                                </span>
+                                <span class="onboarding-offline-btn-right">
+                                    <span class="onboarding-offline-hint">Bez originálního účtu</span>
+                                    <svg class="ui-icon-svg ui-icon-svg--xs onboarding-offline-chevron"
+                                        viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polyline points="6 9 12 15 18 9"></polyline>
+                                    </svg>
+                                </span>
+                            </button>
+
+                            <div class="onboarding-offline-drawer" id="onboardingOfflineDrawer" aria-hidden="true">
+                                <div class="onboarding-offline-drawer-inner">
+                                    <div class="onboarding-offline-panel">
+                                        <label class="onboarding-field-label" for="onboardingOfflineNickInput">Herní
+                                            přezdívka</label>
+                                        <div class="onboarding-nick-row">
+                                            <input type="text" id="onboardingOfflineNickInput"
+                                                class="onboarding-nick-input" maxlength="16"
+                                                placeholder="Např. Steve_26" autocomplete="off" spellcheck="false">
+                                            <button type="button" class="onboarding-random-btn"
+                                                id="btnOnboardingRandomNick" title="Vygenerovat náhodný nick"
+                                                aria-label="Vygenerovat náhodný nick">
+                                                <svg class="ui-icon-svg ui-icon-svg--sm" viewBox="0 0 24 24" fill="none"
+                                                    stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                    stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="16 3 21 3 21 8"></polyline>
+                                                    <line x1="4" y1="20" x2="21" y2="3"></line>
+                                                    <polyline points="21 16 21 21 16 21"></polyline>
+                                                    <line x1="15" y1="15" x2="21" y2="21"></line>
+                                                    <line x1="4" y1="4" x2="9" y2="9"></line>
+                                                </svg>
+                                            </button>
+                                        </div>
+                                        <p class="onboarding-field-error" id="onboardingOfflineError" role="alert"></p>
+                                        <button type="button" class="mc-btn mc-btn-secondary onboarding-offline-submit"
+                                            id="btnOnboardingOfflineSubmit">
+                                            <span>Pokračovat s offline účtem</span>
+                                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+                                                stroke-linejoin="round" aria-hidden="true">
+                                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                                                <polyline points="12 5 19 12 12 19"></polyline>
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STEP 2: Setup Mode -->
+                <div class="onboarding-step is-after" id="onboardingStepSetup" aria-hidden="true">
+                    <div class="onboarding-account-strip">
+                        <div class="onboarding-account-strip-left">
+                            <span class="onboarding-status-dot" aria-hidden="true"></span>
+                            <span class="onboarding-account-nick" id="onboardingAccountName"></span>
+                            <span class="onboarding-account-sep" aria-hidden="true"></span>
+                            <span class="onboarding-account-kind" id="onboardingAccountType"></span>
+                        </div>
+                        <button type="button" class="onboarding-back-link" id="btnOnboardingBackToAccount">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <line x1="19" y1="12" x2="5" y2="12"></line>
+                                <polyline points="12 19 5 12 12 5"></polyline>
+                            </svg>
+                            <span>Změnit účet</span>
+                        </button>
+                    </div>
+
+                    <div class="onboarding-step-head">
+                        <h2 class="onboarding-title" id="onboardingStep2Title">Nastavení klienta</h2>
+                        <p class="onboarding-subtitle">Zvol, zda má SMPClient automaticky naladit výkon podle tvého
+                            počítače.</p>
+                    </div>
+
+                    <div class="onboarding-mode-grid" id="onboardingModeGroup" role="radiogroup"
+                        aria-labelledby="onboardingStep2Title">
+                        <!-- Option 1: Optimized (default selected) -->
+                        <div class="onboarding-mode-card is-selected" id="onboardingCardOptimized" data-mode="optimized"
+                            role="radio" aria-checked="true" tabindex="0">
+                            <div class="onboarding-mode-card-top">
+                                <div class="onboarding-mode-title-wrap">
+                                    <span class="onboarding-mode-radio" aria-hidden="true">
+                                        <svg class="ui-icon-svg onboarding-mode-check" viewBox="0 0 24 24" fill="none"
+                                            stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+                                            stroke-linejoin="round">
+                                            <polyline points="20 6 9 17 4 12"></polyline>
+                                        </svg>
+                                    </span>
+                                    <span class="onboarding-mode-title">Optimalizovat klient</span>
+                                </div>
+                                <span class="onboarding-mode-tag onboarding-mode-tag--recommended">Doporučeno</span>
+                            </div>
+                            <p class="onboarding-mode-desc">Připraví RAM, grafiku, výkonnostní režim a Fabric profil pro
+                                tento počítač.</p>
+                            <div class="onboarding-spec-list" id="onboardingOptSpecList"></div>
+                        </div>
+
+                        <!-- Option 2: Basic / Manual -->
+                        <div class="onboarding-mode-card" id="onboardingCardBasic" data-mode="basic" role="radio"
+                            aria-checked="false" tabindex="-1">
+                            <div class="onboarding-mode-card-top">
+                                <div class="onboarding-mode-title-wrap">
+                                    <span class="onboarding-mode-radio" aria-hidden="true">
+                                        <svg class="ui-icon-svg onboarding-mode-check" viewBox="0 0 24 24" fill="none"
+                                            stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+                                            stroke-linejoin="round">
+                                            <polyline points="20 6 9 17 4 12"></polyline>
+                                        </svg>
+                                    </span>
+                                    <span class="onboarding-mode-title">Nechat v základu</span>
+                                </div>
+                                <span class="onboarding-mode-tag">Nastavím si sám</span>
+                            </div>
+                            <p class="onboarding-mode-desc">Ponechá čisté výchozí nastavení bez automatických zásahů do
+                                klienta.</p>
+                            <div class="onboarding-spec-list">
+                                <div class="onboarding-spec-row">
+                                    <span class="onboarding-spec-key">Výkon</span>
+                                    <span class="onboarding-spec-val">Bez experimentálních a Beta úprav</span>
+                                </div>
+                                <div class="onboarding-spec-row">
+                                    <span class="onboarding-spec-key">Módy</span>
+                                    <span class="onboarding-spec-val">Bez automatického stahování optimalizačních módů</span>
+                                </div>
+                                <div class="onboarding-spec-row">
+                                    <span class="onboarding-spec-key">Profily</span>
+                                    <span class="onboarding-spec-val">Bez zásahů do konfigurace profilů</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="onboarding-collapse-wrap" id="onboardingFinishErrorWrap" aria-live="polite">
+                        <div class="onboarding-collapse-inner">
+                            <p class="onboarding-inline-status is-error" id="onboardingFinishError"></p>
+                        </div>
+                    </div>
+
+                    <div class="onboarding-footer">
+                        <span class="onboarding-footer-note">Vše můžeš kdykoliv změnit v Nastavení.</span>
+                        <button type="button" class="mc-btn mc-btn-primary onboarding-finish-btn"
+                            id="btnOnboardingFinish">
+                            <span id="onboardingFinishLabel">Optimalizovat a spustit</span>
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                                <polyline points="12 5 19 12 12 19"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- STEP 3: Conditional External Profile Import -->
+                <div class="onboarding-step is-after" id="onboardingStepImport" aria-hidden="true">
+                    <div class="onboarding-import-top-bar">
+                        <button type="button" class="onboarding-back-link" id="btnOnboardingBackToSetup">
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <line x1="19" y1="12" x2="5" y2="12"></line>
+                                <polyline points="12 19 5 12 12 5"></polyline>
+                            </svg>
+                            <span>Zpět</span>
+                        </button>
+                    </div>
+
+                    <div class="onboarding-step-head">
+                        <h2 class="onboarding-title" id="onboardingStep3Title">Nalezené instalace z jiných launcherů</h2>
+                        <p class="onboarding-subtitle">Vyber až 5 naposledy hraných profilů pro přenos do SMPClient.</p>
+                    </div>
+
+                    <div class="onboarding-import-list" id="onboardingImportList" role="list" aria-label="Nalezené profily"></div>
+
+                    <div class="onboarding-import-smart-hint" id="onboardingImportSmartHint" aria-live="polite">
+                        Vyber profily k přenosu, nebo pokračuj bez importu.
+                    </div>
+
+                    <div class="onboarding-collapse-wrap onboarding-import-progress-wrap" id="onboardingImportProgressWrap" aria-live="polite">
+                        <div class="onboarding-collapse-inner">
+                            <div class="onboarding-import-progress-box">
+                                <div class="onboarding-import-progress-head">
+                                    <span class="onboarding-import-progress-text" id="onboardingImportProgressText">Připravuji import…</span>
+                                </div>
+                                <div class="onboarding-import-progress-track">
+                                    <div class="onboarding-import-progress-fill" id="onboardingImportProgressFill"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="onboarding-footer onboarding-footer--import">
+                        <button type="button" class="mc-btn mc-btn-secondary onboarding-import-skip-btn" id="btnOnboardingImportSkip">
+                            <span>Přeskočit</span>
+                        </button>
+                        <button type="button" class="mc-btn mc-btn-primary onboarding-finish-btn" id="btnOnboardingImportConfirm">
+                            <span id="onboardingImportConfirmLabel">Pokračovat bez importu</span>
+                            <svg class="ui-icon-svg ui-icon-svg--xs" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                                <polyline points="12 5 19 12 12 19"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="js/lib/skinview3d.bundle.js"></script>
-    <script src="js/tauri-bridge.js?v=1.6.12"></script>
-    <script src="js/app.js?v=1.9.23"></script>
+    <script src="js/tauri-bridge.js?v=1.6.15"></script>
+    <script src="js/app.js?v=1.9.29"></script>
     <script src="js/servers-warden.js?v=1.0.8"></script>
-    <script src="js/profiles-launch.js?v=1.0.18"></script>
+    <script src="js/profiles-launch.js?v=1.0.21"></script>
     <script src="js/mods-catalog.js?v=1.0.14"></script>
-    <script src="js/skin-auth.js?v=1.0.3"></script>
-    <script src="js/settings-modals.js?v=1.0.22"></script>
-    <script src="js/plasma-updater.js?v=1.0.6"></script>
+    <script src="js/skin-auth.js?v=1.0.4"></script>
+    <script src="js/settings-modals.js?v=1.0.28"></script>
+    <script src="js/onboarding.js?v=1.0.2"></script>
+    <script src="js/plasma-updater.js?v=1.0.7"></script>
 </body>
 
 </html>

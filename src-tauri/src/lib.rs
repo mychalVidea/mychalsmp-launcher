@@ -9,6 +9,7 @@ pub mod services;
 pub mod skin;
 pub mod vault;
 pub mod warden;
+pub mod window_layout;
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -42,6 +43,45 @@ fn save_config(cfg: Value) -> Value {
         crate::services::set_launcher_discord_activity(Some(&saved), false);
     }
     saved
+}
+
+#[tauri::command]
+async fn apply_onboarding_setup(mode: String) -> Value {
+    let current_cfg = crate::config::load_config();
+    let sys_info = crate::services::get_system_info();
+    let (updated_cfg, mut result) =
+        match crate::config::apply_onboarding_preset(&current_cfg, &sys_info, &mode) {
+            Ok(pair) => pair,
+            Err(err) => return json!({ "success": false, "error": err }),
+        };
+
+    let saved = crate::config::save_config(&updated_cfg);
+    crate::launcher::invalidate_prewarmed_launch_cache();
+
+    if result.get("mode").and_then(|v| v.as_str()) == Some("optimized") {
+        if let Some(pid) = result
+            .get("profileId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            let base_dir = crate::config::get_default_game_dir();
+            let prof_dir = crate::config::resolve_profile_dir(&saved, Some(pid));
+            let _ = std::fs::create_dir_all(prof_dir.join("mods"));
+            let _ = crate::profiles::ensure_shared_saves_link(&base_dir, &prof_dir);
+            let _ = crate::profiles::ensure_shared_config_link(&base_dir, &prof_dir);
+        }
+    }
+
+    let mut sanitized = saved;
+    if let Some(ms) = sanitized.get("microsoftAccount").cloned() {
+        if ms.is_object() {
+            sanitized["microsoftAccount"] = crate::vault::sanitize_account_for_renderer(&ms);
+        }
+    }
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("config".to_string(), sanitized);
+    }
+    result
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -359,10 +399,6 @@ async fn execute_game_launch(
             .to_string();
 
         let target_os = crate::launcher::TargetOs::current();
-        if !is_shadow {
-            crate::launcher::reset_launch_timeline(&pid_clone);
-        }
-        let tl_stage1 = std::time::Instant::now();
         let (java_path, manifest) = {
             let _inflight = crate::launcher::prewarm_inflight_lock().lock().await;
             if let Some(prewarmed) = crate::launcher::get_fresh_prewarmed_launch_entry(
@@ -374,14 +410,6 @@ async fn execute_game_launch(
             )
             .await
             {
-                if !is_shadow {
-                    crate::launcher::record_launch_timeline_phase(
-                        &app_clone,
-                        "java_manifest",
-                        "Prewarm (Java + assety)",
-                        tl_stage1.elapsed().as_millis() as u64,
-                    );
-                }
                 let _ = app_clone.emit(
                     "launch-progress",
                     json!({ "percent": 60, "text": "Prostředí přednačteno — okamžité spuštění..." }),
@@ -473,15 +501,6 @@ async fn execute_game_launch(
                     return;
                 }
 
-                if !is_shadow {
-                    crate::launcher::record_launch_timeline_phase(
-                        &app_clone,
-                        "java_manifest",
-                        "Java + manifest + klient",
-                        tl_stage1.elapsed().as_millis() as u64,
-                    );
-                }
-                let tl_libs = std::time::Instant::now();
                 let app_lib = app_clone.clone();
                 let app_ast = app_clone.clone();
                 crate::launcher::reset_download_progress_bytes();
@@ -563,15 +582,6 @@ async fn execute_game_launch(
                     );
                     return;
                 }
-                if !is_shadow {
-                    crate::launcher::record_launch_timeline_phase(
-                        &app_clone,
-                        "libs_assets",
-                        "Knihovny a assety",
-                        tl_libs.elapsed().as_millis() as u64,
-                    );
-                }
-
                 crate::launcher::store_prewarmed_launch_entry(
                     crate::launcher::PrewarmedLaunchEntry {
                         profile_id: pid_clone.clone(),
@@ -598,7 +608,6 @@ async fn execute_game_launch(
             })
             .unwrap_or(false);
 
-        let tl_mods = std::time::Instant::now();
         let is_external_modpack = profile
             .get("modpackProjectId")
             .and_then(|v| v.as_str())
@@ -665,15 +674,6 @@ async fn execute_game_launch(
             }
         }
         crate::mods::ensure_default_options_and_servers(&prof_dir);
-        if !is_shadow {
-            crate::launcher::record_launch_timeline_phase(
-                &app_clone,
-                "mods_check",
-                "Warden a kontrola modů",
-                tl_mods.elapsed().as_millis() as u64,
-            );
-        }
-        let tl_spec = std::time::Instant::now();
 
         let auth_type = cfg
             .get("authType")
@@ -847,15 +847,6 @@ async fn execute_game_launch(
                 spec.game_args.push("--quickPlayMultiplayer".to_string());
                 spec.game_args.push(srv.clone());
             }
-        }
-
-        if !is_shadow {
-            crate::launcher::record_launch_timeline_phase(
-                &app_clone,
-                "jvm_spec",
-                "Příprava JVM / AOT",
-                tl_spec.elapsed().as_millis() as u64,
-            );
         }
 
         let spawn_res = if is_shadow {
@@ -1229,8 +1220,10 @@ fn resolve_mod_collisions(profile_id: Option<String>) -> Value {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-fn discover_installed_profiles() -> Value {
-    json!(crate::profiles::discover_installed_profiles())
+async fn discover_installed_profiles(limit: Option<usize>) -> Value {
+    tokio::task::spawn_blocking(move || json!(crate::profiles::discover_installed_profiles(limit)))
+        .await
+        .unwrap_or_else(|_| json!([]))
 }
 
 #[tauri::command]
@@ -1243,6 +1236,25 @@ async fn confirm_import_profile(app: AppHandle, data: Value) -> Value {
     tokio::task::spawn_blocking(move || crate::profiles::confirm_import_profile(Some(&app), &data))
         .await
         .unwrap_or_else(|e| json!({ "success": false, "error": format!("Import selhal: {}", e) }))
+}
+
+#[tauri::command]
+async fn import_external_profiles_batch(app: AppHandle, data: Value) -> Value {
+    tokio::task::spawn_blocking(move || {
+        crate::profiles::import_external_profiles_batch(Some(&app), &data)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        json!({
+            "success": false,
+            "error": format!("Hromadný import selhal: {}", e),
+            "importedCount": 0,
+            "failedCount": 0,
+            "seededGlobalConfig": false,
+            "importedProfileIds": [],
+            "results": []
+        })
+    })
 }
 
 #[tauri::command]
@@ -1629,8 +1641,14 @@ pub fn wake_main_window<R: Runtime>(app: &AppHandle<R>) {
                 .map(|u| u.as_str().starts_with("about:blank"))
                 .unwrap_or(false);
             if !is_blank {
+                if win.is_minimized().unwrap_or(false) {
+                    let _ = win.unminimize();
+                }
+                let was_maximized = crate::window_layout::apply_default_geometry_and_center(&win);
+                if was_maximized {
+                    let _ = win.emit("window-maximize-change", false);
+                }
                 let _ = win.show();
-                let _ = win.unminimize();
                 let _ = win.set_focus();
                 let _ = app_h.emit("window-restored-from-tray", ());
                 return;
@@ -1645,31 +1663,44 @@ pub fn wake_main_window<R: Runtime>(app: &AppHandle<R>) {
 
         let build_res = if let Some(win_cfg) = app_h.config().app.windows.first().cloned() {
             match WebviewWindowBuilder::from_config(&app_h, &win_cfg) {
-                Ok(b) => b.visible(true).focused(true).build(),
+                Ok(b) => b.visible(false).focused(true).build(),
                 Err(_) => WebviewWindowBuilder::new(&app_h, "main", WebviewUrl::App("index.html".into()))
                     .title("SMPClient")
-                    .inner_size(1080.0, 700.0)
-                    .min_inner_size(980.0, 640.0)
+                    .inner_size(
+                        crate::window_layout::DEFAULT_WINDOW_WIDTH,
+                        crate::window_layout::DEFAULT_WINDOW_HEIGHT,
+                    )
+                    .min_inner_size(
+                        crate::window_layout::MIN_WINDOW_WIDTH,
+                        crate::window_layout::MIN_WINDOW_HEIGHT,
+                    )
                     .decorations(false)
                     .center()
-                    .visible(true)
+                    .visible(false)
                     .focused(true)
                     .build(),
             }
         } else {
             WebviewWindowBuilder::new(&app_h, "main", WebviewUrl::App("index.html".into()))
                 .title("SMPClient")
-                .inner_size(1080.0, 700.0)
-                .min_inner_size(980.0, 640.0)
+                .inner_size(
+                    crate::window_layout::DEFAULT_WINDOW_WIDTH,
+                    crate::window_layout::DEFAULT_WINDOW_HEIGHT,
+                )
+                .min_inner_size(
+                    crate::window_layout::MIN_WINDOW_WIDTH,
+                    crate::window_layout::MIN_WINDOW_HEIGHT,
+                )
                 .decorations(false)
                 .center()
-                .visible(true)
+                .visible(false)
                 .focused(true)
                 .build()
         };
 
         WAKE_IN_PROGRESS.store(false, Ordering::SeqCst);
         if let Ok(win) = build_res {
+            let _ = crate::window_layout::apply_default_geometry_and_center(&win);
             let _ = win.show();
             let _ = win.unminimize();
             let _ = win.set_focus();
@@ -2337,33 +2368,76 @@ fn copy_to_clipboard(text: String) -> bool {
     crate::services::copy_to_clipboard(&text)
 }
 
-#[tauri::command]
-fn get_latest_game_log() -> Value {
-    let base = crate::config::get_default_game_dir();
-    let tail = crate::crash::read_latest_log_tail(&base, 1000);
-    json!({ "log": tail })
+fn resolve_target_profile_dir(profile_id: Option<&str>) -> std::path::PathBuf {
+    let cfg = crate::config::load_config();
+    let effective_pid: Option<String> = profile_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            crate::launcher::get_active_session()
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        });
+    crate::config::resolve_profile_dir(&cfg, effective_pid.as_deref())
 }
 
 #[tauri::command]
-fn open_log_in_editor() -> Value {
-    let base = crate::config::get_default_game_dir();
-    let log_path = base.join("logs").join("latest.log");
-    if log_path.exists() {
-        let _ = open::that_detached(&log_path);
-        json!({ "success": true, "path": log_path.to_string_lossy() })
-    } else {
-        json!({ "success": false, "error": "Soubor latest.log zatím neexistuje." })
+fn get_latest_game_log(profile_id: Option<String>) -> Value {
+    let prof_dir = resolve_target_profile_dir(profile_id.as_deref());
+    let log_path = prof_dir.join("logs").join("latest.log");
+    let tail = crate::crash::read_latest_log_tail(&prof_dir, 2000);
+    json!({
+        "log": tail,
+        "path": log_path.to_string_lossy()
+    })
+}
+
+#[tauri::command]
+fn open_log_in_editor(profile_id: Option<String>) -> Value {
+    let prof_dir = resolve_target_profile_dir(profile_id.as_deref());
+    let log_path = prof_dir.join("logs").join("latest.log");
+    if !log_path.is_file() {
+        return json!({
+            "success": false,
+            "path": log_path.to_string_lossy(),
+            "error": "Soubor latest.log pro vybraný profil zatím neexistuje."
+        });
+    }
+    match open::that_detached(&log_path) {
+        Ok(()) => json!({ "success": true, "path": log_path.to_string_lossy() }),
+        Err(e) => json!({
+            "success": false,
+            "path": log_path.to_string_lossy(),
+            "error": format!("Nepodařilo se otevřít latest.log: {}", e)
+        }),
     }
 }
 
 #[tauri::command]
-fn open_logs_folder() {
-    let base = crate::config::get_default_game_dir();
-    let logs_dir = base.join("logs");
+fn open_logs_folder(profile_id: Option<String>) -> Value {
+    let prof_dir = resolve_target_profile_dir(profile_id.as_deref());
+    let logs_dir = prof_dir.join("logs");
     if !logs_dir.exists() {
-        let _ = std::fs::create_dir_all(&logs_dir);
+        if let Err(e) = std::fs::create_dir_all(&logs_dir) {
+            return json!({
+                "success": false,
+                "path": logs_dir.to_string_lossy(),
+                "error": format!("Nepodařilo se vytvořit složku s logy: {}", e)
+            });
+        }
     }
-    let _ = open::that_detached(&logs_dir);
+    match open::that_detached(&logs_dir) {
+        Ok(()) => json!({ "success": true, "path": logs_dir.to_string_lossy() }),
+        Err(e) => json!({
+            "success": false,
+            "path": logs_dir.to_string_lossy(),
+            "error": format!("Nepodařilo se otevřít složku s logy: {}", e)
+        }),
+    }
 }
 
 async fn save_log_dialog_nonblocking(app: AppHandle, filter_name: &str, ext: &str, text: String) -> Value {
@@ -2383,25 +2457,39 @@ async fn save_log_dialog_nonblocking(app: AppHandle, filter_name: &str, ext: &st
         if let Some(path) = file_path.as_path().map(|p| p.to_path_buf()) {
             let res = tokio::task::spawn_blocking(move || std::fs::write(&path, text.as_bytes()).map(|_| path))
                 .await;
-            if let Ok(Ok(saved_path)) = res {
-                return json!({ "success": true, "path": saved_path.to_string_lossy() });
-            }
+            return match res {
+                Ok(Ok(saved_path)) => json!({ "success": true, "path": saved_path.to_string_lossy() }),
+                Ok(Err(e)) => json!({ "success": false, "canceled": false, "error": format!("Nelze uložit soubor: {}", e) }),
+                Err(e) => json!({ "success": false, "canceled": false, "error": format!("Chyba zápisu: {}", e) }),
+            };
         }
     }
     json!({ "success": false, "canceled": true })
 }
 
 #[tauri::command]
-async fn download_log_mog(app: AppHandle, custom_text: Option<String>) -> Value {
-    let base = crate::config::get_default_game_dir();
-    let text = custom_text.unwrap_or_else(|| crate::crash::read_latest_log_tail(&base, 2000));
+async fn download_log_mog(
+    app: AppHandle,
+    custom_text: Option<String>,
+    profile_id: Option<String>,
+) -> Value {
+    let prof_dir = resolve_target_profile_dir(profile_id.as_deref());
+    let text = custom_text
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::crash::read_latest_log_tail(&prof_dir, 2000));
     save_log_dialog_nonblocking(app, "Mychal Log", "mog", text).await
 }
 
 #[tauri::command]
-async fn download_log_myco(app: AppHandle, custom_text: Option<String>) -> Value {
-    let base = crate::config::get_default_game_dir();
-    let text = custom_text.unwrap_or_else(|| crate::crash::read_latest_log_tail(&base, 2000));
+async fn download_log_myco(
+    app: AppHandle,
+    custom_text: Option<String>,
+    profile_id: Option<String>,
+) -> Value {
+    let prof_dir = resolve_target_profile_dir(profile_id.as_deref());
+    let text = custom_text
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::crash::read_latest_log_tail(&prof_dir, 2000));
     save_log_dialog_nonblocking(app, "MYCO Log", "myco", text).await
 }
 
@@ -2498,11 +2586,6 @@ async fn mod_bisect_cancel(profile_id: Option<String>) -> Value {
         .unwrap_or_else(|e| json!({ "success": false, "active": false, "error": e.to_string() }))
 }
 
-#[tauri::command]
-fn get_last_launch_timeline() -> Value {
-    crate::launcher::get_last_launch_timeline()
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 14. Tauri v2 Application Runner
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2550,6 +2633,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            apply_onboarding_setup,
             ping_server,
             ping_servers_batch,
             login_offline,
@@ -2579,6 +2663,7 @@ pub fn run() {
             discover_installed_profiles,
             import_profile_dialog,
             confirm_import_profile,
+            import_external_profiles_batch,
             preview_profile_upgrade,
             upgrade_profile,
             open_profile_folder,
@@ -2643,13 +2728,18 @@ pub fn run() {
             mod_bisect_start,
             mod_bisect_report,
             mod_bisect_cancel,
-            get_last_launch_timeline,
             trim_memory,
             is_tray_available_cmd,
             set_active_tab,
             consume_pending_post_launch_events
         ])
         .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = crate::window_layout::apply_default_geometry_and_center(&win);
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+
             let cfg = crate::config::load_config();
             crate::services::set_launcher_discord_activity(Some(&cfg), true);
             let app_sync = app.handle().clone();

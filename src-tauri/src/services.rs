@@ -30,6 +30,11 @@ pub fn format_bytes(bytes: u64) -> String {
 // 1. Cleaner Cache Scanner & Cleaner
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn is_ready_aot_cache_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".aot") || lower.ends_with(".jsa")
+}
+
 pub fn scan_launcher_cache() -> Value {
     let base_dir = get_default_game_dir();
     let cfg = load_config();
@@ -136,6 +141,8 @@ pub fn scan_launcher_cache() -> Value {
     // (natives/, runtime/ live JREs, saves/, and config/ are NEVER touched)
     let mut aot_count = 0;
     let mut aot_bytes = 0u64;
+    let mut aot_temp_count = 0;
+    let mut aot_temp_bytes = 0u64;
     let mut shaders_count = 0;
     let mut shaders_bytes = 0u64;
 
@@ -164,8 +171,14 @@ pub fn scan_launcher_cache() -> Value {
                             .map(|d| d.as_millis() as u64)
                             .unwrap_or(0);
                         let cat = if p.starts_with(&aot_dir) {
-                            aot_count += 1;
-                            aot_bytes += size;
+                            let fname = entry.file_name().to_string_lossy();
+                            if is_ready_aot_cache_filename(&fname) {
+                                aot_count += 1;
+                                aot_bytes += size;
+                            } else {
+                                aot_temp_count += 1;
+                                aot_temp_bytes += size;
+                            }
                             "aot"
                         } else if p.starts_with(&shaders_dir) {
                             shaders_count += 1;
@@ -292,7 +305,14 @@ pub fn scan_launcher_cache() -> Value {
         "breakdown": {
             "logs": { "count": logs_count, "bytes": logs_bytes, "formatted": format_bytes(logs_bytes) },
             "crashes": { "count": crashes_count, "bytes": crashes_bytes, "formatted": format_bytes(crashes_bytes) },
-            "aot": { "count": aot_count, "bytes": aot_bytes, "formatted": format_bytes(aot_bytes) },
+            "aot": {
+                "count": aot_count,
+                "bytes": aot_bytes,
+                "formatted": format_bytes(aot_bytes),
+                "tempCount": aot_temp_count,
+                "tempBytes": aot_temp_bytes,
+                "tempFormatted": format_bytes(aot_temp_bytes)
+            },
             "shaders": { "count": shaders_count, "bytes": shaders_bytes, "formatted": format_bytes(shaders_bytes) },
             "temps": { "count": temps_count, "bytes": temps_bytes, "formatted": format_bytes(temps_bytes) },
             "oldJars": { "count": old_jars_count, "bytes": old_jars_bytes, "formatted": format_bytes(old_jars_bytes) }
@@ -921,6 +941,7 @@ pub fn get_system_info() -> Value {
     json!({
         "platform": caps.platform,
         "arch": caps.arch,
+        "latestSupportedVersion": crate::config::LATEST_SUPPORTED_MC_VERSION,
         "totalRamGB": total_ram_gb,
         "recommendedRamGB": recommended_ram_gb,
         "maxAllowedRamGB": max_allowed_ram_gb,
@@ -944,10 +965,18 @@ pub fn get_system_info() -> Value {
         "systemGlfwPath": caps.system_glfw_path,
         "systemGlfwWayland": caps.system_glfw_wayland,
         "hasVulkan": caps.has_vulkan,
+        "recommendedBackend": if caps.has_vulkan { "vulkan" } else { "opengl" },
         "hasMimalloc": caps.has_mimalloc,
         "mimallocPath": caps.mimalloc_path,
         "audioServer": caps.audio_server,
-        "audioLatencyMs": caps.audio_latency_ms
+        "audioLatencyMs": caps.audio_latency_ms,
+        "osDistro": caps.os_distro,
+        "cpuScheduler": caps.cpu_scheduler,
+        "thpMode": caps.thp_mode,
+        "isGamescope": caps.is_gamescope,
+        "isImmutable": caps.is_immutable,
+        "powerProfile": caps.power_profile,
+        "winHagsEnabled": caps.win_hags_enabled
     })
 }
 
@@ -990,6 +1019,20 @@ pub struct SystemCapabilities {
     pub mimalloc_path: Option<String>,
     pub audio_server: String,
     pub audio_latency_ms: Option<u32>,
+    #[serde(default)]
+    pub os_distro: Option<String>,
+    #[serde(default)]
+    pub cpu_scheduler: Option<String>,
+    #[serde(default)]
+    pub thp_mode: Option<String>,
+    #[serde(default)]
+    pub is_gamescope: bool,
+    #[serde(default)]
+    pub is_immutable: bool,
+    #[serde(default)]
+    pub power_profile: Option<String>,
+    #[serde(default)]
+    pub win_hags_enabled: Option<bool>,
 }
 
 impl Default for SystemCapabilities {
@@ -1021,6 +1064,13 @@ impl Default for SystemCapabilities {
             mimalloc_path: None,
             audio_server: "unknown".to_string(),
             audio_latency_ms: None,
+            os_distro: None,
+            cpu_scheduler: None,
+            thp_mode: None,
+            is_gamescope: false,
+            is_immutable: false,
+            power_profile: None,
+            win_hags_enabled: None,
         }
     }
 }
@@ -1583,6 +1633,184 @@ fn detect_linux_audio(path_env: Option<&str>) -> (String, Option<u32>) {
     ("alsa".to_string(), None)
 }
 
+fn strip_os_release_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn parse_os_release_info(content: &str) -> (Option<String>, Option<String>) {
+    let mut id = None;
+    let mut pretty = None;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(val) = trimmed.strip_prefix("ID=") {
+            let cleaned = strip_os_release_quotes(val).to_ascii_lowercase();
+            if !cleaned.is_empty() {
+                id = Some(cleaned);
+            }
+        } else if let Some(val) = trimmed.strip_prefix("PRETTY_NAME=") {
+            let cleaned = strip_os_release_quotes(val);
+            if !cleaned.is_empty() {
+                pretty = Some(cleaned);
+            }
+        }
+    }
+    (id, pretty)
+}
+
+pub fn parse_linux_sched_ext(state_raw: Option<&str>, ops_raw: Option<&str>) -> Option<String> {
+    let state = state_raw.map(str::trim).unwrap_or("");
+    if !state.eq_ignore_ascii_case("enabled") {
+        return None;
+    }
+    let ops = ops_raw.map(str::trim).unwrap_or("");
+    if ops.is_empty() {
+        Some("sched_ext".to_string())
+    } else {
+        Some(ops.to_string())
+    }
+}
+
+pub fn parse_linux_thp_mode(raw: &str) -> Option<String> {
+    if let Some(start) = raw.find('[') {
+        if let Some(rel_end) = raw[start + 1..].find(']') {
+            let active = raw[start + 1..start + 1 + rel_end].trim().to_ascii_lowercase();
+            if matches!(active.as_str(), "always" | "madvise" | "never") {
+                return Some(active);
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_is_gamescope_session(
+    gamescope_wl: Option<&str>,
+    xdg_desktop: Option<&str>,
+) -> bool {
+    if gamescope_wl.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    xdg_desktop
+        .map(|d| d.to_ascii_lowercase().contains("gamescope"))
+        .unwrap_or(false)
+}
+
+pub fn parse_linux_platform_profile(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "low-power" | "quiet" | "balanced" | "balanced-performance" | "performance" => {
+            Some(trimmed)
+        }
+        _ => None,
+    }
+}
+
+pub fn detect_linux_scheduler_from_signals(
+    scx_state: Option<&str>,
+    scx_ops: Option<&str>,
+    has_bore_sysfs: bool,
+    kernel_release: &str,
+    has_system76_scheduler: bool,
+) -> Option<String> {
+    if let Some(scx) = parse_linux_sched_ext(scx_state, scx_ops) {
+        return Some(scx);
+    }
+    let kr = kernel_release.trim().to_ascii_lowercase();
+    if has_bore_sysfs || kr.contains("cachyos") || kr.contains("bore") {
+        return Some("BORE".to_string());
+    }
+    if has_system76_scheduler {
+        return Some("system76".to_string());
+    }
+    if kr.contains("valve") || kr.contains("neptune") {
+        return Some("SteamOS Valve".to_string());
+    }
+    if kr.contains("-zen") {
+        return Some("Zen".to_string());
+    }
+    if kr.contains("-lqx") || kr.contains("liquorix") {
+        return Some("Liquorix".to_string());
+    }
+    if kr.contains("xanmod") {
+        return Some("XanMod".to_string());
+    }
+    if !kr.is_empty() {
+        Some("EEVDF/CFS".to_string())
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_distro_and_scheduler() -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+) {
+    let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let (id, pretty) = parse_os_release_info(&os_release);
+    let distro_label = pretty.or(id.clone());
+
+    let scx_state = fs::read_to_string("/sys/kernel/sched_ext/state").ok();
+    let scx_ops = fs::read_to_string("/sys/kernel/sched_ext/root/ops").ok();
+    let kernel_rel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let has_bore = Path::new("/proc/sys/kernel/sched_bore").exists();
+    let has_sys76 = Path::new("/usr/bin/system76-scheduler").is_file()
+        || Path::new("/run/system76-scheduler").exists();
+    let scheduler = detect_linux_scheduler_from_signals(
+        scx_state.as_deref(),
+        scx_ops.as_deref(),
+        has_bore,
+        &kernel_rel,
+        has_sys76,
+    );
+
+    let thp_raw =
+        fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    let thp_mode = parse_linux_thp_mode(&thp_raw);
+
+    let gamescope_wl = std::env::var("GAMESCOPE_WAYLAND_DISPLAY").ok();
+    let xdg_desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let is_gamescope =
+        detect_is_gamescope_session(gamescope_wl.as_deref(), xdg_desktop.as_deref());
+
+    let is_immutable = Path::new("/run/ostree-booted").exists()
+        || Path::new("/etc/steamos-release").is_file();
+
+    let power_raw = fs::read_to_string("/sys/firmware/acpi/platform_profile").unwrap_or_default();
+    let power_profile = parse_linux_platform_profile(&power_raw);
+
+    (
+        distro_label,
+        scheduler,
+        thp_mode,
+        is_gamescope,
+        is_immutable,
+        power_profile,
+    )
+}
+
+pub fn parse_windows_hags_output(raw: &str) -> Option<bool> {
+    match raw.trim() {
+        "2" => Some(true),
+        "1" => Some(false),
+        _ => None,
+    }
+}
+
 pub fn detect_system_capabilities() -> SystemCapabilities {
     static SYSTEM_CAPS_CACHE: std::sync::OnceLock<SystemCapabilities> = std::sync::OnceLock::new();
     SYSTEM_CAPS_CACHE
@@ -1709,11 +1937,26 @@ fn detect_system_capabilities_uncached() -> SystemCapabilities {
         let (audio_server, audio_latency_ms) = detect_linux_audio(path_env.as_deref());
         caps.audio_server = audio_server;
         caps.audio_latency_ms = audio_latency_ms;
+
+        let (os_distro, cpu_scheduler, thp_mode, is_gamescope, is_immutable, power_profile) =
+            detect_linux_distro_and_scheduler();
+        caps.os_distro = os_distro;
+        caps.cpu_scheduler = cpu_scheduler;
+        caps.thp_mode = thp_mode;
+        caps.is_gamescope = is_gamescope;
+        caps.is_immutable = is_immutable;
+        caps.power_profile = power_profile;
     }
 
     #[cfg(target_os = "windows")]
     {
         caps.audio_server = "wasapi".to_string();
+        if let Some(os_ver) = sysinfo::System::os_version() {
+            let trimmed = os_ver.trim();
+            if !trimmed.is_empty() {
+                caps.os_distro = Some(format!("Windows {}", trimmed));
+            }
+        }
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut ps_cmd = std::process::Command::new("powershell");
@@ -1723,7 +1966,7 @@ fn detect_system_capabilities_uncached() -> SystemCapabilities {
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                "$gpus = (Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name); $bat = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count; Write-Output ('BAT=' + $bat); $gpus | ForEach-Object { Write-Output ('GPU=' + $_) }",
+                "$gpus = (Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name); $bat = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count; $hags = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode; Write-Output ('BAT=' + $bat); Write-Output ('HAGS=' + $hags); $gpus | ForEach-Object { Write-Output ('GPU=' + $_) }",
             ])
             .creation_flags(CREATE_NO_WINDOW);
         if let Ok(output) = ps_cmd.output()
@@ -1733,6 +1976,8 @@ fn detect_system_capabilities_uncached() -> SystemCapabilities {
             for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
                 if let Some(bat_str) = line.strip_prefix("BAT=") {
                     caps.has_battery = bat_str.trim().parse::<u32>().unwrap_or(0) > 0;
+                } else if let Some(hags_str) = line.strip_prefix("HAGS=") {
+                    caps.win_hags_enabled = parse_windows_hags_output(hags_str);
                 } else if let Some(gpu_raw) = line.strip_prefix("GPU=") {
                     let vendor = classify_gpu_vendor(gpu_raw).to_string();
                     let is_dedicated = is_dedicated_gpu_model(gpu_raw, &vendor, false);
@@ -2320,8 +2565,84 @@ pub fn open_file_path(full_path: &str) -> Value {
     }
 }
 
-pub fn copy_to_clipboard(_text: &str) -> bool {
-    true
+fn write_text_via_command(program: &str, args: &[&str], text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = match Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(text.as_bytes()).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+pub fn copy_to_clipboard(text: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && write_text_via_command("wl-copy", &[], text)
+        {
+            return true;
+        }
+        if write_text_via_command("xclip", &["-selection", "clipboard"], text) {
+            return true;
+        }
+        if write_text_via_command("xsel", &["--clipboard", "--input"], text) {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let tmp_path = std::env::temp_dir().join(format!(
+            "smpclient-clip-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        if fs::write(&tmp_path, text.as_bytes()).is_err() {
+            return false;
+        }
+        let ok = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Get-Content -Raw -Encoding UTF8 -LiteralPath $env:SMP_CLIP_PATH | Set-Clipboard",
+            ])
+            .env("SMP_CLIP_PATH", &tmp_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let _ = fs::remove_file(&tmp_path);
+        ok
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = text;
+        false
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3413,6 +3734,87 @@ update: id:0 key:'clock.force-quantum' value:'0' type:''
         assert_eq!(parse_pipewire_latency_ms(defaults), Some(21));
 
         assert_eq!(parse_pipewire_latency_ms(""), None);
+    }
+
+    #[test]
+    fn test_is_ready_aot_cache_filename_excludes_temp_and_config() {
+        assert!(is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.aot"));
+        assert!(is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.jsa"));
+        assert!(is_ready_aot_cache_filename("PROFILE_ABCDEF123456.AOT"));
+        assert!(!is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.aot.tmp"));
+        assert!(!is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.aot.tmp.config"));
+        assert!(!is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.jsa.tmp"));
+        assert!(!is_ready_aot_cache_filename("mychalsmp-main_0123456789ab.jsa.tmp.config"));
+    }
+
+    #[test]
+    fn test_parse_os_release_sched_ext_thp_and_hags() {
+        let cachy = r#"
+NAME="CachyOS Linux"
+PRETTY_NAME="CachyOS"
+ID=cachyos
+"#;
+        assert_eq!(
+            parse_os_release_info(cachy),
+            (Some("cachyos".to_string()), Some("CachyOS".to_string()))
+        );
+        assert_eq!(
+            parse_linux_sched_ext(Some("enabled\n"), Some("lavd_1.0\n")),
+            Some("lavd_1.0".to_string())
+        );
+        assert_eq!(parse_linux_sched_ext(Some("disabled\n"), Some("lavd")), None);
+        assert_eq!(
+            parse_linux_thp_mode("always [madvise] never\n"),
+            Some("madvise".to_string())
+        );
+        assert_eq!(
+            parse_linux_thp_mode("[always] madvise never"),
+            Some("always".to_string())
+        );
+        assert_eq!(parse_linux_thp_mode("always madvise [never]"), Some("never".to_string()));
+        assert_eq!(parse_windows_hags_output("2"), Some(true));
+        assert_eq!(parse_windows_hags_output("1"), Some(false));
+        assert_eq!(parse_windows_hags_output(""), None);
+
+        // Cross-distro scheduler, Gamescope, and power profile detection
+        assert_eq!(
+            detect_linux_scheduler_from_signals(Some("enabled"), Some("scx_lavd"), false, "6.12-bazzite", false),
+            Some("scx_lavd".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.12-cachyos", false),
+            Some("BORE".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.11-pop", true),
+            Some("system76".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.5.0-valve22-neptune-65", false),
+            Some("SteamOS Valve".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.12.1-zen1-1-zen", false),
+            Some("Zen".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.12.1-lqx1", false),
+            Some("Liquorix".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.12.1-xanmod1", false),
+            Some("XanMod".to_string())
+        );
+        assert_eq!(
+            detect_linux_scheduler_from_signals(None, None, false, "6.11.0-generic", false),
+            Some("EEVDF/CFS".to_string())
+        );
+        assert!(detect_is_gamescope_session(Some("gamescope-0"), None));
+        assert!(detect_is_gamescope_session(None, Some("gamescope")));
+        assert!(!detect_is_gamescope_session(Some(""), Some("KDE")));
+        assert_eq!(parse_linux_platform_profile("low-power\n"), Some("low-power".to_string()));
+        assert_eq!(parse_linux_platform_profile("performance"), Some("performance".to_string()));
+        assert_eq!(parse_linux_platform_profile("unknown"), None);
     }
 }
 

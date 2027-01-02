@@ -12,6 +12,24 @@
         return defaultMode;
     }
 
+    function isLinuxOs() {
+        const currentPlatform = (window.api && window.api.platform) ? window.api.platform : '';
+        return currentPlatform === 'linux' && cachedSystemInfo?.platform !== 'windows';
+    }
+
+    function syncAotCacheVisibility() {
+        const showAot = isLinuxOs();
+        const toggleCard = document.getElementById('aotCacheToggleCard');
+        const cleanDetails = document.getElementById('aotCleanDetails');
+        const chk = document.getElementById('checkEnableAotCache');
+        if (toggleCard) toggleCard.style.display = showAot ? '' : 'none';
+        if (cleanDetails) {
+            cleanDetails.style.display = showAot ? '' : 'none';
+            if (!showAot) cleanDetails.open = false;
+        }
+        if (!showAot && chk) chk.checked = false;
+    }
+
     function syncPerformanceBootTogglesFromConfig(cfg = currentConfig) {
         const lazyMode = normalizeTriStateSetting(cfg?.modernfixLazyBoot, 'auto');
         const lazyRadio = document.querySelector(`input[name="modernfixLazyBoot"][value="${lazyMode}"]`);
@@ -20,9 +38,16 @@
             syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
         }
 
-        const aotMode = normalizeTriStateSetting(cfg?.enableAotCache, 'auto');
+        syncAotCacheVisibility();
         const checkEnableAotCache = document.getElementById('checkEnableAotCache');
-        if (checkEnableAotCache) checkEnableAotCache.checked = aotMode !== 'off';
+        if (checkEnableAotCache) {
+            if (!isLinuxOs()) {
+                checkEnableAotCache.checked = false;
+            } else {
+                const aotMode = normalizeTriStateSetting(cfg?.enableAotCache, 'off');
+                checkEnableAotCache.checked = aotMode !== 'off';
+            }
+        }
     }
 
     function syncSmpJreRuntimeHint() {
@@ -167,19 +192,36 @@
         const checkSystemGlfw = document.getElementById('checkSystemGlfw');
         const checkDiscordRpc = document.getElementById('checkDiscordRpc');
         const checkAutoUpdateMods = document.getElementById('checkAutoUpdateMods');
+        const checkAutoInstallOptMods = document.getElementById('checkAutoInstallOptMods');
         const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
         const checkCloseToTray = document.getElementById('checkCloseToTray');
         const loadingThemeSelected = document.querySelector('input[name="loadingTheme"]:checked')?.value || 'obsidian';
+        const uiCornerStyleRaw = document.querySelector('input[name="uiCornerStyle"]:checked')?.value || currentConfig?.uiCornerStyle || 'smpclient';
+        const uiCornerStyle = ['smpclient', 'custom', 'minecraft'].includes(String(uiCornerStyleRaw).trim().toLowerCase())
+            ? String(uiCornerStyleRaw).trim().toLowerCase()
+            : 'smpclient';
+        const uiCustomRadiusSliderEl = document.getElementById('uiCustomRadiusSlider');
+        const uiCustomRadiusSource = uiCustomRadiusSliderEl
+            ? uiCustomRadiusSliderEl.value
+            : currentConfig?.uiCustomRadius;
+        const uiCustomRadiusRaw = (uiCustomRadiusSource === null || uiCustomRadiusSource === undefined || uiCustomRadiusSource === '')
+            ? 12
+            : Number(uiCustomRadiusSource);
+        const uiCustomRadius = Number.isFinite(uiCustomRadiusRaw)
+            ? Math.max(0, Math.min(24, Math.round(uiCustomRadiusRaw)))
+            : 12;
         const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
         const checkEnableAotCache = document.getElementById('checkEnableAotCache');
         const modernfixLazyBoot = normalizeTriStateSetting(
             document.querySelector('input[name="modernfixLazyBoot"]:checked')?.value,
             'auto'
         );
-        const prevAotMode = normalizeTriStateSetting(currentConfig?.enableAotCache, 'auto');
-        const enableAotCache = checkEnableAotCache
-            ? (checkEnableAotCache.checked ? (prevAotMode === 'on' ? 'on' : 'auto') : 'off')
-            : prevAotMode;
+        const prevAotMode = normalizeTriStateSetting(currentConfig?.enableAotCache, 'off');
+        const enableAotCache = isLinuxOs()
+            ? (checkEnableAotCache
+                ? (checkEnableAotCache.checked ? (prevAotMode === 'auto' ? 'auto' : 'on') : false)
+                : prevAotMode)
+            : false;
         const checkUseSmpJre = document.getElementById('checkUseSmpJre');
         const jvmArgsInput = document.getElementById('jvmArgsInput');
         const customEnvVarsInput = document.getElementById('customEnvVarsInput');
@@ -203,9 +245,12 @@
             preferSystemGlfw: checkSystemGlfw ? checkSystemGlfw.checked : false,
             enableDiscordRpc: checkDiscordRpc ? checkDiscordRpc.checked : true,
             autoUpdateMods: checkAutoUpdateMods ? checkAutoUpdateMods.checked : true,
+            autoInstallOptimizationMods: checkAutoInstallOptMods ? checkAutoInstallOptMods.checked : true,
             screenshotToClipboard: checkScreenshotClipboard ? checkScreenshotClipboard.checked : true,
             closeToTray: checkCloseToTray ? checkCloseToTray.checked : true,
             loadingTheme: loadingThemeSelected,
+            uiCornerStyle,
+            uiCustomRadius,
             deepOptimizations: checkDeepOptimizations ? checkDeepOptimizations.checked : false,
             enableAotCache,
             modernfixLazyBoot,
@@ -213,7 +258,8 @@
             mods: {
                 ...(currentConfig?.mods || {})
             },
-            customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : null,
+            jvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : '',
+            customJvmArgs: jvmArgsInput ? jvmArgsInput.value.trim() : '',
             customEnvVars: customEnvVarsInput ? customEnvVarsInput.value.trim() : ''
         };
     }
@@ -294,17 +340,24 @@
         if (e.target && e.target.type === 'range' && e.target.classList.contains('slider') && !e.target._smoothController) {
             if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
                 e.preventDefault();
-                const min = parseFloat(e.target.min) || 2;
-                const max = parseFloat(e.target.max) || 16;
-                const nextVal = Math.min(max, Math.round(parseFloat(e.target.value) || min) + 1);
+                const parsedMin = parseFloat(e.target.min);
+                const parsedMax = parseFloat(e.target.max);
+                const parsedVal = parseFloat(e.target.value);
+                const min = Number.isFinite(parsedMin) ? parsedMin : 2;
+                const max = Number.isFinite(parsedMax) ? parsedMax : 16;
+                const cur = Number.isFinite(parsedVal) ? parsedVal : min;
+                const nextVal = Math.min(max, Math.round(cur) + 1);
                 e.target.value = nextVal;
                 updateSliderVisuals(e.target, null, true);
                 e.target.dispatchEvent(new Event('input', { bubbles: true }));
                 e.target.dispatchEvent(new Event('change', { bubbles: true }));
             } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
                 e.preventDefault();
-                const min = parseFloat(e.target.min) || 2;
-                const prevVal = Math.max(min, Math.round(parseFloat(e.target.value) || min) - 1);
+                const parsedMin = parseFloat(e.target.min);
+                const parsedVal = parseFloat(e.target.value);
+                const min = Number.isFinite(parsedMin) ? parsedMin : 2;
+                const cur = Number.isFinite(parsedVal) ? parsedVal : min;
+                const prevVal = Math.max(min, Math.round(cur) - 1);
                 e.target.value = prevVal;
                 updateSliderVisuals(e.target, null, true);
                 e.target.dispatchEvent(new Event('input', { bubbles: true }));
@@ -377,7 +430,15 @@
                 panel.classList.toggle('is-active', panel.dataset.settingsPanel === catId);
             });
             if (scrollPane) scrollPane.scrollTop = 0;
-            if (catId === 'performance') {
+            if (catId === 'general') {
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+                }
+                const customSlider = document.getElementById('uiCustomRadiusSlider');
+                if (customSlider && typeof updateSliderVisuals === 'function') {
+                    updateSliderVisuals(customSlider, null, false);
+                }
+            } else if (catId === 'performance') {
                 if (ramSlider && ramValueBadge) {
                     updateSliderVisuals(ramSlider, ramValueBadge);
                 }
@@ -398,6 +459,9 @@
         const syncActiveIndicator = (instant = true) => {
             const current = navBtns.find(b => b.classList.contains('is-active')) || navBtns[0];
             if (current) moveNavIndicator(current, instant);
+            if (typeof syncRadioSegIndicator === 'function') {
+                syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+            }
         };
         requestAnimationFrame(() => syncActiveIndicator(true));
         window.addEventListener('resize', () => syncActiveIndicator(true));
@@ -434,6 +498,10 @@
     // Auto-save listeners on all checkboxes & controls
     document.querySelectorAll('input[name="graphicsBackend"]').forEach(radio => {
         radio.addEventListener('change', () => {
+            const hasVulkan = cachedSystemInfo ? !!cachedSystemInfo.hasVulkan : true;
+            if (radio.checked && radio.value === 'opengl' && hasVulkan) {
+                showToast('OpenGL není doporučeno — může mít nižší výkon a novější verze Minecraftu ho nemusí podporovat.', 'warning');
+            }
             if (typeof syncRadioSegIndicator === 'function') {
                 syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
             }
@@ -441,6 +509,21 @@
             autoSaveSettings(true);
         });
     });
+
+    const btnSwitchBackToVulkan = document.getElementById('btnSwitchBackToVulkan');
+    if (btnSwitchBackToVulkan) {
+        btnSwitchBackToVulkan.addEventListener('click', () => {
+            const autoRadio = document.querySelector('input[name="graphicsBackend"][value="default"]');
+            if (autoRadio) {
+                autoRadio.checked = true;
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+                }
+                applyHardwareAndSessionGating(cachedSystemInfo);
+                autoSaveSettings(true);
+            }
+        });
+    }
 
     const winSettingCheckboxes = [
         'checkWinHighPriority',
@@ -478,6 +561,9 @@
 
     const checkAutoUpdateModsEl = document.getElementById('checkAutoUpdateMods');
     if (checkAutoUpdateModsEl) checkAutoUpdateModsEl.addEventListener('change', () => autoSaveSettings(true));
+
+    const checkAutoInstallOptModsEl = document.getElementById('checkAutoInstallOptMods');
+    if (checkAutoInstallOptModsEl) checkAutoInstallOptModsEl.addEventListener('change', () => autoSaveSettings(true));
 
     const checkScreenshotClipboardEl = document.getElementById('checkScreenshotClipboard');
     if (checkScreenshotClipboardEl) checkScreenshotClipboardEl.addEventListener('change', () => autoSaveSettings(true));
@@ -518,6 +604,82 @@
         });
     });
     syncLoadingThemeCurrentLabel();
+
+    // ── UI Corner Style ("Zaoblení rozhraní": SMPClient / Vlastní / Minecraft) ──
+    const customRadiusDrawerEl = document.getElementById('customRadiusDrawer');
+    const uiCustomRadiusSliderEl = document.getElementById('uiCustomRadiusSlider');
+    const uiCustomRadiusValueEl = document.getElementById('uiCustomRadiusValue');
+
+    function syncCornerStyleUiControls(style, radius) {
+        const normalizedStyle = ['smpclient', 'custom', 'minecraft'].includes(String(style || '').trim().toLowerCase())
+            ? String(style).trim().toLowerCase()
+            : 'smpclient';
+        const parsedRadius = (radius === null || radius === undefined || radius === '') ? NaN : Number(radius);
+        const normalizedRadius = Number.isFinite(parsedRadius)
+            ? Math.max(0, Math.min(24, Math.round(parsedRadius)))
+            : 12;
+
+        if (customRadiusDrawerEl) {
+            const isCustom = normalizedStyle === 'custom';
+            customRadiusDrawerEl.classList.toggle('is-open', isCustom);
+            customRadiusDrawerEl.setAttribute('aria-hidden', isCustom ? 'false' : 'true');
+        }
+        if (uiCustomRadiusValueEl) {
+            uiCustomRadiusValueEl.textContent = `${normalizedRadius} px`;
+        }
+        if (uiCustomRadiusSliderEl && typeof updateSliderVisuals === 'function') {
+            updateSliderVisuals(uiCustomRadiusSliderEl, null, false);
+        }
+        if (typeof syncRadioSegIndicator === 'function') {
+            syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+        }
+    }
+
+    document.querySelectorAll('input[name="uiCornerStyle"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            const rawRadius = uiCustomRadiusSliderEl
+                ? uiCustomRadiusSliderEl.value
+                : currentConfig?.uiCustomRadius;
+            const parsedRaw = (rawRadius === null || rawRadius === undefined || rawRadius === '') ? NaN : Number(rawRadius);
+            const applied = typeof window.applyUiCornerStyle === 'function'
+                ? window.applyUiCornerStyle(radio.value, rawRadius)
+                : { style: radio.value, radius: Number.isFinite(parsedRaw) ? Math.max(0, Math.min(24, Math.round(parsedRaw))) : 12 };
+            syncCornerStyleUiControls(applied.style, applied.radius);
+            autoSaveSettings(true);
+        });
+    });
+
+    if (uiCustomRadiusSliderEl) {
+        const readCustomRadius = () => {
+            const parsed = parseFloat(uiCustomRadiusSliderEl.value);
+            return Number.isFinite(parsed) ? Math.max(0, Math.min(24, Math.round(parsed))) : 12;
+        };
+
+        uiCustomRadiusSliderEl.addEventListener('input', () => {
+            const v = readCustomRadius();
+            if (uiCustomRadiusValueEl) {
+                uiCustomRadiusValueEl.textContent = `${v} px`;
+            }
+            if (typeof updateSliderVisuals === 'function') {
+                updateSliderVisuals(uiCustomRadiusSliderEl, null, false);
+            }
+            if (typeof window.applyUiCornerStyle === 'function') {
+                window.applyUiCornerStyle('custom', v);
+            }
+        });
+
+        uiCustomRadiusSliderEl.addEventListener('change', () => {
+            const v = readCustomRadius();
+            if (uiCustomRadiusValueEl) {
+                uiCustomRadiusValueEl.textContent = `${v} px`;
+            }
+            if (typeof window.applyUiCornerStyle === 'function') {
+                window.applyUiCornerStyle('custom', v);
+            }
+            autoSaveSettings(true);
+        });
+    }
 
     const checkDeepOptimizationsEl = document.getElementById('checkDeepOptimizations');
     if (checkDeepOptimizationsEl) {
@@ -584,9 +746,10 @@
     function getActiveGraphicsBackendMode(info) {
         const checked = document.querySelector('input[name="graphicsBackend"]:checked')?.value;
         const raw = String(checked || currentConfig?.graphicsBackend || 'default').toLowerCase();
-        if (raw === 'vulkan' && info?.hasVulkan !== false) return 'vulkan';
+        const hasVulkan = info?.hasVulkan !== false;
+        if ((raw === 'vulkan' || raw === 'default' || raw === 'auto') && hasVulkan) return 'vulkan';
         if (raw === 'opengl') return 'opengl';
-        return 'default';
+        return hasVulkan ? 'vulkan' : 'opengl';
     }
 
     function buildEnvVarSuggestions(info) {
@@ -1060,8 +1223,13 @@
                 }
                 const aotSizeHint = document.getElementById('aotCacheSizeHint');
                 if (aotSizeHint) {
-                    const aotFormatted = res.breakdown?.aot?.formatted || '0 B';
-                    aotSizeHint.textContent = `AOT: ${aotFormatted}`;
+                    const aotInfo = res.breakdown?.aot;
+                    const aotFormatted = aotInfo?.formatted || '0 B';
+                    if (aotInfo?.tempCount > 0 && aotInfo?.tempBytes > 0) {
+                        aotSizeHint.textContent = `AOT: ${aotFormatted} (dočasně ${aotInfo.tempFormatted})`;
+                    } else {
+                        aotSizeHint.textContent = `AOT: ${aotFormatted}`;
+                    }
                 }
                 setTimeout(() => setCacheBusy(false, '', 0), 380);
             } catch (err) {
@@ -1114,6 +1282,7 @@
         });
     }
 
+    syncAotCacheVisibility();
     const btnCleanAotCache = document.getElementById('btnCleanAotCache');
     if (btnCleanAotCache) {
         btnCleanAotCache.addEventListener('click', async () => {
@@ -1347,9 +1516,12 @@
         if (newProfileNameInput) {
             newProfileNameInput.value = `Nový profil ${count}`;
         }
-        const initialRecRam = Number(window._lastRecommendedRamGB) || 4;
+        const hasConfiguredRam = Number.isFinite(Number(currentConfig?.ramMax)) && Number(currentConfig?.ramMax) > 0;
+        const initialRecRam = hasConfiguredRam
+            ? Number(currentConfig.ramMax)
+            : (Number(window._lastRecommendedRamGB) || 4);
         applyNewProfileRamSelection(initialRecRam);
-        if (!window._lastRecommendedRamGB && window.api && typeof window.api.getSystemInfo === 'function') {
+        if (!hasConfiguredRam && !window._lastRecommendedRamGB && window.api && typeof window.api.getSystemInfo === 'function') {
             window.api.getSystemInfo().then((sysInfo) => {
                 if (sysInfo && sysInfo.recommendedRamGB) {
                     window._lastRecommendedRamGB = sysInfo.recommendedRamGB;
@@ -1361,6 +1533,10 @@
                     }
                 }
             }).catch(() => { });
+        }
+        const optCheck = document.getElementById('newProfileOptimizedCheck');
+        if (optCheck) {
+            optCheck.checked = currentConfig?.autoInstallOptimizationMods !== false;
         }
         setCreateProfileVersion('26.4.1');
         setCreateProfileLoader('fabric');
@@ -2704,6 +2880,9 @@
                         renderProfilesList();
                         renderModsProfileDropdown();
                         refreshVersionStatuses();
+                        if (typeof window.maybeShowOnboardingWizard === 'function') {
+                            window.maybeShowOnboardingWizard();
+                        }
                     }, 500);
                 } else {
                     showToast('Chyba při mazání dat: ' + (res?.error || 'Neznámá chyba'), 'error');

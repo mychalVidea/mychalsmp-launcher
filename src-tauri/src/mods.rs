@@ -390,8 +390,6 @@ pub const OPTIMIZATION_PACK_MODS: &[OptimizationModDef] = &[
     OptimizationModDef { id: "cloth-config", slug: "cloth-config", name: "Cloth Config API", file_prefix: "cloth-config" },
     OptimizationModDef { id: "fast-ip-ping", slug: "fast-ip-ping", name: "Fast IP Ping", file_prefix: "fast-ip-ping" },
     OptimizationModDef { id: "fastquit", slug: "fastquit", name: "FastQuit", file_prefix: "fastquit" },
-    OptimizationModDef { id: "indium", slug: "indium", name: "Indium", file_prefix: "indium" },
-    OptimizationModDef { id: "krypton", slug: "krypton", name: "Krypton", file_prefix: "krypton" },
     OptimizationModDef { id: "fabric-language-kotlin", slug: "fabric-language-kotlin", name: "Fabric Language Kotlin", file_prefix: "fabric-language-kotlin" },
     OptimizationModDef { id: "fzzy-config", slug: "fzzy-config", name: "Fzzy Config", file_prefix: "fzzy_config" },
     OptimizationModDef { id: "particle-core", slug: "particle-core", name: "Particle Core", file_prefix: "particle_core" },
@@ -3087,10 +3085,14 @@ pub async fn ensure_missing_optimization_mods_for_launch<R: tauri::Runtime>(
     mc_version: &str,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> usize {
+    let cfg = load_config();
+    if !crate::config::should_auto_install_optimization_mods(&cfg) {
+        return 0;
+    }
+
     let mods_dir = game_instance_dir.join("mods");
     let _ = fs::create_dir_all(&mods_dir);
 
-    let cfg = load_config();
     let enabled_mods = cfg.get("mods").cloned().unwrap_or_else(|| json!({}));
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3420,10 +3422,12 @@ pub fn ensure_default_options_and_servers(game_dir: &Path) {
     }
 
     // Sync shared options.txt (keybinds/video/audio) and merged servers.dat across all profiles/instances
-    if is_path_inside_default_game_dir(game_dir) {
+    if is_path_inside_default_game_dir(game_dir) && !is_isolated_config_dir(game_dir) {
         sync_shared_options_before_launch(game_dir);
     }
-    sync_shared_servers_before_launch(game_dir);
+    if !is_isolated_config_dir(game_dir) {
+        sync_shared_servers_before_launch(game_dir);
+    }
 
     // Ensure OneConfig does not hijack Right Shift (reserved for SMPClient's in-game HUD/menu)
     ensure_oneconfig_yields_right_shift(game_dir);
@@ -3513,6 +3517,15 @@ fn patch_oneconfig_json_file(cfg_path: &Path) -> bool {
         "profileSwitchToast",
         "allowNetworkRequests",
         "showFirstLaunchMessage",
+        "enableUISounds",
+        "enableUIClickSounds",
+        "enableUISliderSounds",
+        "enableUIMenuSounds",
+        "enableHudEditorSounds",
+        "enableUIAmbience",
+        "enableUIMusicDucking",
+        "marqueeSelectionAnim",
+        "animateSearchResults",
     ] {
         if obj_root.get(forced_false_key).and_then(|v| v.as_bool()) != Some(false) {
             obj_root.insert(forced_false_key.to_string(), json!(false));
@@ -3581,6 +3594,15 @@ pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
                 "profileSwitchToast": false,
                 "allowNetworkRequests": false,
                 "showFirstLaunchMessage": false,
+                "enableUISounds": false,
+                "enableUIClickSounds": false,
+                "enableUISliderSounds": false,
+                "enableUIMenuSounds": false,
+                "enableHudEditorSounds": false,
+                "enableUIAmbience": false,
+                "enableUIMusicDucking": false,
+                "marqueeSelectionAnim": false,
+                "animateSearchResults": false,
                 "oneConfigKeybind": {
                     "class": "org.polyfrost.oneconfig.api.ui.v1.keybind.OneConfigKeybind",
                     "keyCodes": ["key.keyboard.right.control"]
@@ -3610,6 +3632,14 @@ pub fn ensure_oneconfig_yields_right_shift(game_dir: &Path) -> bool {
     }
 
     any_changed
+}
+
+pub const ISOLATED_CONFIG_MARKER: &str = ".smpclient_isolated_config";
+
+/// Returns `true` when an instance directory opts out of global shared `options.txt` / `config/` sync
+/// (e.g. external profiles imported alongside existing SMPClient config or in a multi-profile batch).
+pub fn is_isolated_config_dir(dir: &Path) -> bool {
+    dir.join(ISOLATED_CONFIG_MARKER).is_file()
 }
 
 fn is_path_inside_default_game_dir(dir: &Path) -> bool {
@@ -3717,6 +3747,9 @@ pub fn merge_options_by_mtime(
 }
 
 fn sync_shared_options_before_launch(game_dir: &Path) {
+    if is_isolated_config_dir(game_dir) {
+        return;
+    }
     let shared_path = shared_options_txt_path();
     if let Some(parent) = shared_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -3726,6 +3759,9 @@ fn sync_shared_options_before_launch(game_dir: &Path) {
     if !shared_path.exists() {
         let mut newest: Option<(u128, std::path::PathBuf)> = None;
         for dir in collect_all_profile_dirs() {
+            if is_isolated_config_dir(&dir) {
+                continue;
+            }
             let cand = dir.join("options.txt");
             if cand.exists() {
                 let mt = file_mtime_nanos(&cand);
@@ -3760,6 +3796,9 @@ fn sync_shared_options_before_launch(game_dir: &Path) {
 }
 
 fn sync_shared_options_after_exit(game_dir: &Path) {
+    if is_isolated_config_dir(game_dir) {
+        return;
+    }
     let inst_path = game_dir.join("options.txt");
     let Ok(inst_raw) = fs::read_to_string(&inst_path) else {
         return;
@@ -3777,7 +3816,7 @@ fn sync_shared_options_after_exit(game_dir: &Path) {
         let _ = fs::write(&shared_path, &next_shared);
     }
     for dir in collect_all_profile_dirs() {
-        if dir == game_dir {
+        if dir == game_dir || is_isolated_config_dir(&dir) {
             continue;
         }
         let target = dir.join("options.txt");
@@ -3809,11 +3848,20 @@ fn merge_servers_dat_entries(
 }
 
 pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::PathBuf]) {
+    let base_dir = crate::config::get_default_game_dir();
+    sync_shared_servers_and_options_for_base(&base_dir, profile_dirs);
+}
+
+fn sync_shared_servers_and_options_for_base(
+    base_dir: &Path,
+    profile_dirs: &[std::path::PathBuf],
+) {
     if profile_dirs.is_empty() {
         return;
     }
-    // 1. Merge servers.dat across shared master + all profile dirs (newest first so order reflects latest played profile)
-    let shared_srv = shared_servers_dat_path();
+    let shared_dir = base_dir.join("shared");
+    // 1. Merge servers.dat across shared master + non-isolated profile dirs (newest first)
+    let shared_srv = shared_dir.join("servers.dat");
     if let Some(parent) = shared_srv.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -3822,6 +3870,9 @@ pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::P
         candidates.push((file_mtime_nanos(&shared_srv), shared_srv.clone()));
     }
     for dir in profile_dirs {
+        if is_isolated_config_dir(dir) {
+            continue;
+        }
         let p = dir.join("servers.dat");
         if p.exists() {
             candidates.push((file_mtime_nanos(&p), p));
@@ -3844,6 +3895,9 @@ pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::P
         let nbt = build_servers_dat_nbt(&merged_entries);
         let _ = fs::write(&shared_srv, &nbt);
         for dir in profile_dirs {
+            if is_isolated_config_dir(dir) {
+                continue;
+            }
             let target = dir.join("servers.dat");
             let same = fs::read(&target).ok().as_deref() == Some(nbt.as_slice());
             if !same {
@@ -3852,11 +3906,14 @@ pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::P
         }
     }
 
-    // 2. Sync shared options.txt from newest profile to all profiles (preserving per-version keys)
-    let shared_opt = shared_options_txt_path();
+    // 2. Sync shared options.txt from newest non-isolated profile to all non-isolated profiles
+    let shared_opt = shared_dir.join("options.txt");
     if !shared_opt.exists() {
         let mut newest_opt: Option<(u128, std::path::PathBuf)> = None;
         for dir in profile_dirs {
+            if is_isolated_config_dir(dir) {
+                continue;
+            }
             let p = dir.join("options.txt");
             if p.exists() {
                 let mt = file_mtime_nanos(&p);
@@ -3871,6 +3928,9 @@ pub fn sync_shared_servers_and_options_all_profiles(profile_dirs: &[std::path::P
     }
     if let Ok(shared_raw) = fs::read_to_string(&shared_opt) {
         for dir in profile_dirs {
+            if is_isolated_config_dir(dir) {
+                continue;
+            }
             let target = dir.join("options.txt");
             let existing = fs::read_to_string(&target).unwrap_or_default();
             let merged = merge_options_txt(&existing, &shared_raw);
@@ -3911,6 +3971,9 @@ fn collect_all_profile_dirs() -> Vec<std::path::PathBuf> {
 /// via `~/.mychalsmp/shared/servers.dat` using entry-level merging so a fresh profile
 /// never overwrites an existing player's server list.
 pub fn sync_shared_servers_before_launch(game_dir: &Path) {
+    if is_isolated_config_dir(game_dir) {
+        return;
+    }
     let shared_path = shared_servers_dat_path();
     if let Some(parent) = shared_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -3927,12 +3990,15 @@ pub fn sync_shared_servers_before_launch(game_dir: &Path) {
         .unwrap_or_default();
 
     let mut merged = if shared_entries.is_empty() {
-        // Bootstrap: collect entries across all existing profiles (newest first) so nothing from 26.3 is missed!
+        // Bootstrap: collect entries across all existing non-isolated profiles (newest first)
         let mut cands: Vec<(u128, std::path::PathBuf)> = Vec::new();
         if instance_servers.exists() {
             cands.push((file_mtime_nanos(&instance_servers), instance_servers.clone()));
         }
         for dir in collect_all_profile_dirs() {
+            if is_isolated_config_dir(&dir) {
+                continue;
+            }
             let p = dir.join("servers.dat");
             if p.exists() {
                 cands.push((file_mtime_nanos(&p), p));
@@ -3978,6 +4044,9 @@ pub fn sync_shared_servers_before_launch(game_dir: &Path) {
 /// After a profile/instance closes, pushes any updated `servers.dat` and `options.txt`
 /// to the shared master, mirrors them to every other profile/instance, and syncs newly added servers into launcher UI.
 pub fn sync_shared_servers_after_exit(game_dir: &Path) {
+    if is_isolated_config_dir(game_dir) {
+        return;
+    }
     if is_path_inside_default_game_dir(game_dir) {
         sync_shared_options_after_exit(game_dir);
     }
@@ -4007,7 +4076,7 @@ pub fn sync_shared_servers_after_exit(game_dir: &Path) {
     if shared_bytes.is_none() || inst_mtime >= shared_mtime {
         if fs::write(&shared_path, &inst_bytes).is_ok() {
             for dir in collect_all_profile_dirs() {
-                if dir == game_dir {
+                if dir == game_dir || is_isolated_config_dir(&dir) {
                     continue;
                 }
                 let target = dir.join("servers.dat");
@@ -4228,6 +4297,9 @@ fn find_newest_servers_dat_bytes() -> Option<(Vec<u8>, u64)> {
         }
     }
     for dir in collect_all_profile_dirs() {
+        if is_isolated_config_dir(&dir) {
+            continue;
+        }
         let p = dir.join("servers.dat");
         if p.exists() {
             let mt = file_mtime_nanos(&p);
@@ -4494,6 +4566,9 @@ pub fn push_config_servers_to_shared_dat(servers: &[Value]) {
         let _ = fs::write(&marker_path, &sig_str);
 
         for dir in collect_all_profile_dirs() {
+            if is_isolated_config_dir(&dir) {
+                continue;
+            }
             let target = dir.join("servers.dat");
             if fs::read(&target).ok().as_deref() != Some(nbt.as_slice()) {
                 let _ = fs::write(&target, &nbt);
@@ -5927,7 +6002,7 @@ mod tests {
 
         let mut unavailable = HashMap::new();
         let now = 1_000_000u64;
-        unavailable.insert("26.3|indium".to_string(), now - 60);
+        unavailable.insert("26.3|badoptimizations".to_string(), now - 60);
         unavailable.insert("26.3|rrls".to_string(), now - OPT_UNAVAILABLE_CACHE_TTL_SECS - 10);
 
         let enabled = json!({ "dynamic-fps": false });
@@ -5936,7 +6011,9 @@ mod tests {
 
         assert!(!missing_ids.contains(&"polydium"), "disabled jar must not be re-downloaded");
         assert!(!missing_ids.contains(&"ixeris"), "installed jar must be skipped");
-        assert!(!missing_ids.contains(&"indium"), "fresh unavailable cache entry must be skipped");
+        assert!(!missing_ids.contains(&"badoptimizations"), "fresh unavailable cache entry must be skipped");
+        assert!(!missing_ids.contains(&"indium"), "indium must not be auto-installed");
+        assert!(!missing_ids.contains(&"krypton"), "krypton must not be auto-installed");
         assert!(!missing_ids.contains(&"dynamic-fps"), "config-disabled mod must be skipped");
         assert!(!missing_ids.contains(&"iris"), "iris must default to disabled when omitted");
         assert!(missing_ids.contains(&"gnetum"), "gnetum should be auto-synced when missing");
@@ -5982,13 +6059,18 @@ mod tests {
         assert_eq!(after.get("profileSwitchToast").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(after.get("allowNetworkRequests").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(after.get("showFirstLaunchMessage").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("enableUISounds").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("enableUIAmbience").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("enableUIMusicDucking").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("marqueeSelectionAnim").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(after.get("animateSearchResults").and_then(|v| v.as_bool()), Some(false));
         // Second call is idempotent
         assert!(!ensure_oneconfig_yields_right_shift(&tmp));
 
         // Custom modified Right Shift (e.g. Ctrl+Right Shift) -> preserved untouched while flags stay false
         fs::write(
             &cfg_path,
-            r#"{"pauseMenuButton":false,"profileSwitchToast":false,"allowNetworkRequests":false,"showFirstLaunchMessage":false,"oneConfigKeybind":{"keyCodes":["key.keyboard.right.shift"],"mods":2}}"#,
+            r#"{"pauseMenuButton":false,"profileSwitchToast":false,"allowNetworkRequests":false,"showFirstLaunchMessage":false,"enableUISounds":false,"enableUIClickSounds":false,"enableUISliderSounds":false,"enableUIMenuSounds":false,"enableHudEditorSounds":false,"enableUIAmbience":false,"enableUIMusicDucking":false,"marqueeSelectionAnim":false,"animateSearchResults":false,"oneConfigKeybind":{"keyCodes":["key.keyboard.right.shift"],"mods":2}}"#,
         )
         .unwrap();
         assert!(!ensure_oneconfig_yields_right_shift(&tmp));
@@ -6005,6 +6087,9 @@ mod tests {
         assert_eq!(seeded.get("pauseMenuButton").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(seeded.get("allowNetworkRequests").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(seeded.get("showFirstLaunchMessage").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(seeded.get("enableUISounds").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(seeded.get("enableUIAmbience").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(seeded.get("marqueeSelectionAnim").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(
             seeded.pointer("/oneConfigKeybind/keyCodes/0").and_then(|v| v.as_str()),
             Some("key.keyboard.right.control")
@@ -6315,6 +6400,59 @@ mod tests {
         for i in 0..6 {
             assert!(cancel_mods.join(format!("m{}.jar", i)).exists());
         }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_sync_shared_servers_and_options_skips_isolated_profiles() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("smp_isolated_sync_{}", nanos));
+        let shared = base.join("shared");
+        let regular_dir = base.join("instances").join("regular");
+        let isolated_dir = base.join("instances").join("isolated");
+        fs::create_dir_all(&shared).unwrap();
+        fs::create_dir_all(&regular_dir).unwrap();
+        fs::create_dir_all(&isolated_dir).unwrap();
+
+        let shared_srv_bytes = build_servers_dat_nbt(&[ServersDatEntry {
+            name: "MYCHAL SMP".to_string(),
+            ip: "mychalsmp.net".to_string(),
+            port: 25565,
+            icon_data_url: None,
+        }]);
+        let iso_srv_bytes = build_servers_dat_nbt(&[ServersDatEntry {
+            name: "Private Server".to_string(),
+            ip: "private.example.org".to_string(),
+            port: 25565,
+            icon_data_url: None,
+        }]);
+
+        fs::write(shared.join("servers.dat"), &shared_srv_bytes).unwrap();
+        fs::write(shared.join("options.txt"), "fov:0.5\n").unwrap();
+        fs::write(isolated_dir.join(ISOLATED_CONFIG_MARKER), "1\n").unwrap();
+        fs::write(isolated_dir.join("servers.dat"), &iso_srv_bytes).unwrap();
+        fs::write(isolated_dir.join("options.txt"), "fov:0.99\n").unwrap();
+
+        sync_shared_servers_and_options_for_base(&base, &[regular_dir.clone(), isolated_dir.clone()]);
+
+        // Isolated profile must NOT leak into shared servers.dat or shared options.txt
+        let after_shared_srv = parse_servers_dat_entries(&fs::read(shared.join("servers.dat")).unwrap());
+        assert_eq!(after_shared_srv.len(), 1);
+        assert_eq!(after_shared_srv[0].ip, "mychalsmp.net");
+        assert_eq!(fs::read_to_string(shared.join("options.txt")).unwrap(), "fov:0.5\n");
+
+        // Regular profile receives shared servers.dat & options.txt
+        let reg_srv = parse_servers_dat_entries(&fs::read(regular_dir.join("servers.dat")).unwrap());
+        assert_eq!(reg_srv.len(), 1);
+        assert_eq!(reg_srv[0].ip, "mychalsmp.net");
+        assert_eq!(fs::read_to_string(regular_dir.join("options.txt")).unwrap(), "fov:0.5\n");
+
+        // Isolated profile keeps its own untouched servers.dat & options.txt
+        let iso_srv = parse_servers_dat_entries(&fs::read(isolated_dir.join("servers.dat")).unwrap());
+        assert_eq!(iso_srv.len(), 1);
+        assert_eq!(iso_srv[0].ip, "private.example.org");
+        assert_eq!(fs::read_to_string(isolated_dir.join("options.txt")).unwrap(), "fov:0.99\n");
 
         let _ = fs::remove_dir_all(&base);
     }

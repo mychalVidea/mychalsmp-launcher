@@ -73,213 +73,6 @@ pub fn reset_download_progress_bytes() {
     set_download_progress_bytes(0, 0);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Launch Timeline (real monotonic breakdown per launch phase)
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchTimelinePhase {
-    pub id: String,
-    pub label: String,
-    pub duration_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchTimelineSnapshot {
-    pub profile_id: String,
-    pub phases: Vec<LaunchTimelinePhase>,
-    pub total_ms: u64,
-    pub slowest_id: Option<String>,
-    pub completed: bool,
-    pub updated_at: u64,
-}
-
-struct LaunchTimelineState {
-    profile_id: String,
-    phases: Vec<LaunchTimelinePhase>,
-    spawned_at: Option<Instant>,
-    last_jvm_mark: Option<Instant>,
-    jvm_subphase_recorded: bool,
-    completed: bool,
-    updated_at: u64,
-}
-
-fn launch_timeline_slot() -> &'static Mutex<Option<LaunchTimelineState>> {
-    static SLOT: OnceLock<Mutex<Option<LaunchTimelineState>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
-}
-
-fn build_timeline_snapshot(st: &LaunchTimelineState) -> LaunchTimelineSnapshot {
-    let total_ms: u64 = st.phases.iter().map(|p| p.duration_ms).sum();
-    let slowest_id = st
-        .phases
-        .iter()
-        .max_by_key(|p| p.duration_ms)
-        .filter(|p| p.duration_ms > 0)
-        .map(|p| p.id.clone());
-    LaunchTimelineSnapshot {
-        profile_id: st.profile_id.clone(),
-        phases: st.phases.clone(),
-        total_ms,
-        slowest_id,
-        completed: st.completed,
-        updated_at: st.updated_at,
-    }
-}
-
-fn now_epoch_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-pub fn reset_launch_timeline(profile_id: &str) {
-    if let Ok(mut guard) = launch_timeline_slot().lock() {
-        *guard = Some(LaunchTimelineState {
-            profile_id: profile_id.to_string(),
-            phases: Vec::new(),
-            spawned_at: None,
-            last_jvm_mark: None,
-            jvm_subphase_recorded: false,
-            completed: false,
-            updated_at: now_epoch_ms(),
-        });
-    }
-}
-
-pub fn record_launch_timeline_phase<R: Runtime>(
-    app: &AppHandle<R>,
-    id: &str,
-    label: &str,
-    duration_ms: u64,
-) {
-    let snapshot = {
-        let Ok(mut guard) = launch_timeline_slot().lock() else {
-            return;
-        };
-        let Some(ref mut st) = *guard else {
-            return;
-        };
-        if let Some(existing) = st.phases.iter_mut().find(|p| p.id == id) {
-            existing.duration_ms = duration_ms;
-            existing.label = label.to_string();
-        } else {
-            st.phases.push(LaunchTimelinePhase {
-                id: id.to_string(),
-                label: label.to_string(),
-                duration_ms,
-            });
-        }
-        st.updated_at = now_epoch_ms();
-        build_timeline_snapshot(st)
-    };
-    let _ = app.emit("launch-timeline", &snapshot);
-}
-
-pub fn mark_launch_timeline_spawn() {
-    if let Ok(mut guard) = launch_timeline_slot().lock() {
-        if let Some(ref mut st) = *guard {
-            let now = Instant::now();
-            st.spawned_at = Some(now);
-            st.last_jvm_mark = Some(now);
-            st.jvm_subphase_recorded = false;
-            st.updated_at = now_epoch_ms();
-        }
-    }
-}
-
-fn mark_jvm_timeline_subphase<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str) {
-    let snapshot = {
-        let Ok(mut guard) = launch_timeline_slot().lock() else {
-            return;
-        };
-        let Some(ref mut st) = *guard else {
-            return;
-        };
-        if st.completed || st.phases.iter().any(|p| p.id == id) {
-            return;
-        }
-        if id == "jvm_first_out"
-            && st.phases.iter().any(|p| {
-                p.id == "jvm_boot" || p.id == "jvm_bootstrap" || p.id == "jvm_gpu"
-            })
-        {
-            return;
-        }
-        let Some(prev) = st.last_jvm_mark.or(st.spawned_at) else {
-            return;
-        };
-        let now = Instant::now();
-        let ms = now.duration_since(prev).as_millis() as u64;
-        st.last_jvm_mark = Some(now);
-        st.jvm_subphase_recorded = true;
-        st.phases.push(LaunchTimelinePhase {
-            id: id.to_string(),
-            label: label.to_string(),
-            duration_ms: ms,
-        });
-        st.updated_at = now_epoch_ms();
-        build_timeline_snapshot(st)
-    };
-    let _ = app.emit("launch-timeline", &snapshot);
-}
-
-fn finish_launch_timeline_window_ready<R: Runtime>(app: &AppHandle<R>) {
-    let snapshot = {
-        let Ok(mut guard) = launch_timeline_slot().lock() else {
-            return;
-        };
-        let Some(ref mut st) = *guard else {
-            return;
-        };
-        if st.completed {
-            return;
-        }
-        let now = Instant::now();
-        if st.jvm_subphase_recorded {
-            if let Some(prev) = st.last_jvm_mark.take() {
-                let ms = now.duration_since(prev).as_millis() as u64;
-                if !st.phases.iter().any(|p| p.id == "jvm_assets") {
-                    st.phases.push(LaunchTimelinePhase {
-                        id: "jvm_assets".to_string(),
-                        label: "Textury a zvuk".to_string(),
-                        duration_ms: ms,
-                    });
-                }
-            }
-            st.spawned_at = None;
-        } else if let Some(t) = st.spawned_at.take() {
-            let ms = now.duration_since(t).as_millis() as u64;
-            if let Some(existing) = st.phases.iter_mut().find(|p| p.id == "game_init") {
-                existing.duration_ms = ms;
-            } else {
-                st.phases.push(LaunchTimelinePhase {
-                    id: "game_init".to_string(),
-                    label: "Start JVM -> okno".to_string(),
-                    duration_ms: ms,
-                });
-            }
-        }
-        st.completed = true;
-        st.updated_at = now_epoch_ms();
-        build_timeline_snapshot(st)
-    };
-    let _ = app.emit("launch-timeline", &snapshot);
-}
-
-pub fn get_last_launch_timeline() -> Value {
-    if let Ok(guard) = launch_timeline_slot().lock() {
-        if let Some(ref st) = *guard {
-            return serde_json::to_value(build_timeline_snapshot(st))
-                .unwrap_or_else(|_| json!({ "phases": [] }));
-        }
-    }
-    json!({ "phases": [], "totalMs": 0, "completed": false })
-}
-
 const PREWARM_CACHE_TTL_SECS: u64 = 900;
 const PAGE_CACHE_MIN_FREE_RAM_MB: u64 = 2048;
 const PAGE_CACHE_MAX_MODS_BYTES: u64 = 192 * 1024 * 1024;
@@ -955,6 +748,8 @@ pub fn apply_capability_launch_tuning(
     let mut high_priority = false;
 
     // 1. Render API backend (--graphicsBackend on MC 26.2+)
+    // "default" / "auto" picks Vulkan whenever hardware Vulkan is available (~99% of GPUs),
+    // otherwise falls back to OpenGL.
     let requested_backend = config
         .get("graphicsBackend")
         .and_then(|v| v.as_str())
@@ -963,18 +758,33 @@ pub fn apply_capability_launch_tuning(
         .to_lowercase();
     let effective_backend = match requested_backend.as_str() {
         "vulkan" if caps.has_vulkan => "vulkan",
+        "vulkan" => "default",
         "opengl" => "opengl",
-        _ => "default",
+        "default" | "auto" | "" => {
+            if caps.has_vulkan {
+                "vulkan"
+            } else {
+                "opengl"
+            }
+        }
+        _ => {
+            if caps.has_vulkan {
+                "vulkan"
+            } else {
+                "opengl"
+            }
+        }
     };
-    let is_vulkan_backend = effective_backend == "vulkan";
 
     let version_hint = extract_mc_version_from_game_args(game_args);
+    let backend_arg_supported = supports_graphics_backend(version_hint, classpath_paths);
+    let is_vulkan_backend = backend_arg_supported && effective_backend == "vulkan";
     let already_has_backend_arg = game_args
         .iter()
         .any(|a| a == "--graphicsBackend" || a.starts_with("--graphicsBackend="));
     if (effective_backend == "vulkan" || effective_backend == "opengl")
         && !already_has_backend_arg
-        && supports_graphics_backend(version_hint, classpath_paths)
+        && backend_arg_supported
     {
         game_args.push("--graphicsBackend".to_string());
         game_args.push(effective_backend.to_string());
@@ -982,7 +792,9 @@ pub fn apply_capability_launch_tuning(
 
     // 2. OS & Hardware/Session Capability-Gated Performance Tuning
     if target_os == TargetOs::Linux {
-        let want_wayland = cfg_bool(config, "enableNativeWayland", false);
+        // Gamescope (SteamOS / Bazzite / ChimeraOS) manages its own compositor/scaling:
+        // avoid overriding GLFW/SDL to raw Wayland inside Gamescope.
+        let want_wayland = cfg_bool(config, "enableNativeWayland", false) && !caps.is_gamescope;
         if want_wayland && caps.has_wayland {
             env_vars.insert("GLFW_PLATFORM".to_string(), "wayland".to_string());
             env_vars.insert("SDL_VIDEODRIVER".to_string(), "wayland".to_string());
@@ -1086,11 +898,15 @@ pub fn apply_capability_launch_tuning(
             }
         }
 
-        // GameMode wrapper (prevent double-wrapping when libgamemodeauto is already preloaded)
+        // GameMode wrapper (prevent double-wrapping when libgamemodeauto is already preloaded;
+        // also skip inside Gamescope where SteamOS/Bazzite manages compositor/power scheduling)
         let host_has_gamemode = host_ld_preload
             .map(|v| v.contains("libgamemodeauto"))
             .unwrap_or(false);
-        if !host_has_gamemode && cfg_bool(config, "enableGameMode", true) && caps.has_gamemode_run
+        if !host_has_gamemode
+            && !caps.is_gamescope
+            && cfg_bool(config, "enableGameMode", true)
+            && caps.has_gamemode_run
         {
             if let Some(ref gm_path) = caps.gamemode_path {
                 if !gm_path.is_empty() {
@@ -1568,14 +1384,30 @@ fn apply_windows_game_process_tuning(pid: u32) {
     }
 }
 
-/// Returns whether Automatic „Silent 2-Stage AOT“ is enabled by config.
-/// Accepts `"auto"`, `"on"`, `"true"`, `true`, or missing as enabled; only `"off"`, `"false"`, or `false` disables it.
-pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
+/// Automatic „Silent 2-Stage AOT“ is Linux-only and defaults to OFF (`false`).
+#[inline]
+pub fn is_aot_cache_supported_on_os(is_linux: bool) -> bool {
+    is_linux
+}
+
+/// Platform-parameterized check for whether Automatic „Silent 2-Stage AOT“ is enabled.
+/// Always returns `false` on non-Linux systems (Windows/macOS) and defaults to `false` when unset.
+pub fn is_aot_cache_enabled_for_os(config: &serde_json::Value, is_linux: bool) -> bool {
+    if !is_aot_cache_supported_on_os(is_linux) {
+        return false;
+    }
     for key in ["enableAotCache", "aotCacheEnabled"] {
         match config.get(key) {
+            Some(serde_json::Value::Bool(true)) => return true,
             Some(serde_json::Value::Bool(false)) => return false,
             Some(serde_json::Value::String(s)) => {
                 let trimmed = s.trim();
+                if trimmed.eq_ignore_ascii_case("on")
+                    || trimmed.eq_ignore_ascii_case("true")
+                    || trimmed.eq_ignore_ascii_case("auto")
+                {
+                    return true;
+                }
                 if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("false") {
                     return false;
                 }
@@ -1583,12 +1415,21 @@ pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
             _ => {}
         }
     }
-    true
+    false
+}
+
+/// Returns whether Automatic „Silent 2-Stage AOT“ is enabled by config on the current host OS.
+/// Linux-only and default OFF.
+pub fn is_aot_cache_enabled(config: &serde_json::Value) -> bool {
+    is_aot_cache_enabled_for_os(config, cfg!(target_os = "linux"))
 }
 
 /// Returns whether the user explicitly forced AOT cache on (`aotCacheEnabled: true` or `enableAotCache: true` / `"on"` / `"true"`).
-/// Used to override the low-spec hardware gate (`total_ram_gb <= 8 || cpu_cores <= 4`) on first-time AOT training.
+/// Always returns `false` on non-Linux hosts.
 pub fn is_aot_cache_explicitly_forced(config: &serde_json::Value) -> bool {
+    if !is_aot_cache_supported_on_os(cfg!(target_os = "linux")) {
+        return false;
+    }
     for key in ["aotCacheEnabled", "enableAotCache"] {
         match config.get(key) {
             Some(serde_json::Value::Bool(true)) => return true,
@@ -1671,6 +1512,84 @@ pub fn is_profile_aot_cache_file(name: &str, safe_pid: &str) -> bool {
         suffix,
         ".aot" | ".jsa" | ".aot.tmp" | ".jsa.tmp" | ".aot.tmp.config" | ".jsa.tmp.config"
     )
+}
+
+pub const AOT_SHUTDOWN_IDLE_TIMEOUT_SECS: u64 = 180;
+pub const AOT_SHUTDOWN_MAX_TIMEOUT_SECS: u64 = 600;
+const AOT_PROMOTE_MAX_ATTEMPTS: usize = 12;
+const AOT_PROMOTE_RETRY_DELAY: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AotSaveSnapshot {
+    pub tmp_len: u64,
+    pub tmp_mtime_nanos: u128,
+    pub cfg_len: u64,
+    pub cfg_mtime_nanos: u128,
+}
+
+fn file_size_and_mtime(path: &Path) -> (u64, u128) {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            (meta.len(), mtime)
+        }
+        _ => (0, 0),
+    }
+}
+
+pub fn snapshot_aot_save_progress(tmp_path: &Path, cfg_path: &Path) -> AotSaveSnapshot {
+    let (tmp_len, tmp_mtime_nanos) = file_size_and_mtime(tmp_path);
+    let (cfg_len, cfg_mtime_nanos) = file_size_and_mtime(cfg_path);
+    AotSaveSnapshot {
+        tmp_len,
+        tmp_mtime_nanos,
+        cfg_len,
+        cfg_mtime_nanos,
+    }
+}
+
+pub fn should_stop_aot_watchdog(
+    elapsed_secs: u64,
+    idle_secs: u64,
+    idle_timeout_secs: u64,
+    max_timeout_secs: u64,
+) -> bool {
+    idle_secs >= idle_timeout_secs || elapsed_secs >= max_timeout_secs
+}
+
+pub fn promote_aot_cache_file_with_retry(
+    tmp_p: &Path,
+    final_p: &Path,
+    max_attempts: usize,
+    retry_delay: Duration,
+) -> std::io::Result<()> {
+    let attempts = max_attempts.max(1);
+    let mut last_err = None;
+    for attempt in 0..attempts {
+        if attempt > 0 && !retry_delay.is_zero() {
+            std::thread::sleep(retry_delay);
+        }
+        match fs::rename(tmp_p, final_p) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                // Retry on transient Windows sharing/AV locks (ERROR_SHARING_VIOLATION=32, ERROR_ACCESS_DENIED=5)
+                let retryable = e.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33));
+                last_err = Some(e);
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::Other, "AOT cache rename failed")
+    }))
 }
 
 /// Removes stale AOT/AppCDS cache files (including leftover `.tmp` / `.tmp.config`)
@@ -1760,10 +1679,14 @@ pub fn prepare_profile_aot_cache_with_hardware(
     total_ram_gb: u32,
     cpu_cores: usize,
 ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
-    if java_major < 21 || !is_aot_cache_enabled(config) {
+    if !is_aot_cache_supported_on_os(cfg!(target_os = "linux"))
+        || java_major < 21
+        || !is_aot_cache_enabled(config)
+    {
         eprintln!(
-            "[AOT] Skipped for profile '{}' (java_major={}, enabled={})",
+            "[AOT] Skipped for profile '{}' (linux={}, java_major={}, enabled={})",
             profile_id,
+            cfg!(target_os = "linux"),
             java_major,
             is_aot_cache_enabled(config)
         );
@@ -1925,6 +1848,13 @@ mod capability_gating_tests {
             mimalloc_path: None,
             audio_server: "pipewire".to_string(),
             audio_latency_ms: Some(21),
+            os_distro: Some("CachyOS".to_string()),
+            cpu_scheduler: Some("BORE".to_string()),
+            thp_mode: Some("madvise".to_string()),
+            is_gamescope: false,
+            is_immutable: false,
+            power_profile: None,
+            win_hags_enabled: None,
         }
     }
 
@@ -1936,7 +1866,7 @@ mod capability_gating_tests {
             "enableNvidiaBusyWait": true,
             "enableGameMode": true,
             "enableDiscreteGpu": true,
-            "graphicsBackend": "default"
+            "graphicsBackend": "opengl"
         });
         let mut jvm = Vec::new();
         let mut game = vec!["--version".into(), "26.3".into()];
@@ -2115,9 +2045,9 @@ mod capability_gating_tests {
         let mut caps = base_linux_nvidia_wayland_caps();
         caps.is_hybrid_gpu = true;
 
-        // Zink active on OpenGL/default: must use __GLX_VENDOR_LIBRARY_NAME=mesa & vblank_mode=0, NO nvidia GL flags
+        // Zink active on OpenGL: must use __GLX_VENDOR_LIBRARY_NAME=mesa & vblank_mode=0, NO nvidia GL flags
         let zink_cfg = serde_json::json!({
-            "graphicsBackend": "default",
+            "graphicsBackend": "opengl",
             "enableZink": true,
             "enableDiscreteGpu": true,
             "enableNvidiaThreadedOpt": true,
@@ -2196,6 +2126,35 @@ mod capability_gating_tests {
             None,
         );
         assert!(!game.contains(&"--graphicsBackend".to_string()));
+
+        // "default" on Vulkan-capable system auto-selects Vulkan (and falls back to OpenGL without Vulkan)
+        let mut game_auto = vec!["--version".into(), "26.3".into()];
+        let mut env_auto = HashMap::new();
+        apply_capability_launch_tuning(
+            &serde_json::json!({ "graphicsBackend": "default" }),
+            TargetOs::Linux,
+            &base_linux_nvidia_wayland_caps(),
+            &[],
+            &mut jvm,
+            &mut game_auto,
+            &mut env_auto,
+            None,
+        );
+        assert_eq!(game_auto, vec!["--version", "26.3", "--graphicsBackend", "vulkan"]);
+
+        let mut game_no_vk = vec!["--version".into(), "26.3".into()];
+        let mut env_no_vk = HashMap::new();
+        apply_capability_launch_tuning(
+            &serde_json::json!({ "graphicsBackend": "default" }),
+            TargetOs::Linux,
+            &caps,
+            &[],
+            &mut jvm,
+            &mut game_no_vk,
+            &mut env_no_vk,
+            None,
+        );
+        assert_eq!(game_no_vk, vec!["--version", "26.3", "--graphicsBackend", "opengl"]);
 
         // Old 1.21.11 -> never gets --graphicsBackend opengl
         let cfg_gl = serde_json::json!({ "graphicsBackend": "opengl" });
@@ -3139,6 +3098,31 @@ pub fn append_compact_object_headers_flag(
     }
 }
 
+/// Appends `-XX:+UseTransparentHugePages` strictly on Linux when `deepOptimizations` is enabled
+/// and kernel THP is active (`always` or `madvise`), never overriding explicit user flags.
+pub fn append_linux_thp_flag(
+    jvm_args: &mut Vec<String>,
+    target_os: TargetOs,
+    deep_opt_enabled: bool,
+    thp_mode: Option<&str>,
+) {
+    if target_os != TargetOs::Linux || !deep_opt_enabled {
+        return;
+    }
+    let supported = matches!(thp_mode, Some("always") | Some("madvise"));
+    if !supported {
+        return;
+    }
+    let has_thp_or_large_pages = jvm_args.iter().any(|a| {
+        a == "-XX:+UseTransparentHugePages"
+            || a == "-XX:-UseTransparentHugePages"
+            || a == "-XX:+UseLargePages"
+    });
+    if !has_thp_or_large_pages {
+        jvm_args.push("-XX:+UseTransparentHugePages".to_string());
+    }
+}
+
 /// Extracts a reliable process exit code, mapping Unix signal terminations (e.g. SIGSEGV=11)
 /// to POSIX `128 + signal` (e.g. `139`) instead of `0`, so signal crashes trigger crash analysis.
 fn extract_exit_code(status: std::process::ExitStatus) -> i32 {
@@ -3906,6 +3890,8 @@ pub async fn fetch_or_cache_mojang_manifest(
     // Fetch from Mojang version_manifest_v2.json
     let client = reqwest::Client::builder()
         .user_agent("MYCHALSMP-Launcher")
+        .pool_max_idle_per_host(16)
+        .tcp_nodelay(true)
         .build()?;
 
     let res = client.get(MOJANG_MANIFEST_URL).send().await?;
@@ -4452,6 +4438,8 @@ pub async fn ensure_vanilla_client_jar(
 
     let client = reqwest::Client::builder()
         .user_agent("MYCHALSMP-Launcher")
+        .pool_max_idle_per_host(16)
+        .tcp_nodelay(true)
         .build()?;
     let res = client.get(&url).send().await?;
     if !res.status().is_success() {
@@ -4664,51 +4652,24 @@ pub async fn ensure_libraries<F>(
 where
     F: Fn(u32, &str) + Send + Sync + 'static,
 {
+    #[derive(Clone)]
+    struct LibCheckItem {
+        lib_name: String,
+        dest: PathBuf,
+        url: Option<String>,
+        expected_sha1: Option<String>,
+        expected_size: Option<u64>,
+        required: bool,
+    }
+
     let lib_dir = central_root.join("libraries");
     fs::create_dir_all(&lib_dir)?;
 
-    let mut result = Vec::new();
-    let client = reqwest::Client::builder()
-        .user_agent("MYCHALSMP-Launcher")
-        .timeout(std::time::Duration::from_secs(30))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()?;
+    // Build deterministic ordered list of applicable library & native classifier JARs
+    let mut items: Vec<LibCheckItem> = Vec::new();
+    let mut total_lib_bytes: u64 = 0;
 
-    let total = libraries.len();
-    let total_lib_bytes: u64 = libraries
-        .iter()
-        .filter(|lib| {
-            evaluate_rules(lib.rules.as_deref(), target_os)
-                && library_matches_host_arch(&lib.name, target_os)
-        })
-        .map(|lib| {
-            let mut sum = 0u64;
-            if !is_classifiers_only(lib) {
-                if let Some(sz) = lib
-                    .downloads
-                    .as_ref()
-                    .and_then(|d| d.artifact.as_ref())
-                    .and_then(|a| a.size)
-                {
-                    sum += sz;
-                }
-            }
-            if let Some(ref d) = lib.downloads {
-                if let Some(ref classifiers) = d.classifiers {
-                    for (ckey, art) in classifiers {
-                        if classifier_matches_os(ckey, target_os) {
-                            sum += art.size.unwrap_or(0);
-                        }
-                    }
-                }
-            }
-            sum
-        })
-        .sum();
-    let mut done_lib_bytes: u64 = 0;
-    set_download_progress_bytes(0, total_lib_bytes);
-
-    for (i, lib) in libraries.iter().enumerate() {
+    for lib in libraries {
         if !evaluate_rules(lib.rules.as_deref(), target_os)
             || !library_matches_host_arch(&lib.name, target_os)
         {
@@ -4721,124 +4682,188 @@ where
                 lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()),
             );
             let dest = lib_dir.join(&rel_path);
-
-            let expected_sha1 = lib
-                .downloads
-                .as_ref()
-                .and_then(|d| d.artifact.as_ref())
-                .and_then(|a| a.sha1.as_deref());
-            let expected_size = lib
-                .downloads
-                .as_ref()
-                .and_then(|d| d.artifact.as_ref())
-                .and_then(|a| a.size);
-
-            let mut valid = false;
-            if let Ok(meta) = fs::metadata(&dest) {
-                if meta.is_file() && meta.len() > 0 {
-                    // Fast-path immutable library JARs when exact manifest byte size matches
-                    if expected_size.is_some_and(|s| s > 0 && meta.len() == s) {
-                        valid = true;
-                    } else {
-                        valid = match expected_sha1 {
-                            Some(sha) => verify_file_sha1(&dest, sha),
-                            None => is_jar_file_valid(&dest),
-                        };
-                    }
-                }
+            let art = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref());
+            let expected_size = art.and_then(|a| a.size);
+            if let Some(sz) = expected_size {
+                total_lib_bytes = total_lib_bytes.saturating_add(sz);
             }
-
-            if !valid {
-                let url = if let Some(ref d) = lib.downloads {
-                    d.artifact.as_ref().and_then(|a| a.url.clone())
-                } else if let Some(ref u) = lib.url {
-                    Some(format!("{}{}", u, rel_path))
-                } else {
-                    Some(format!("{}/{}", MOJANG_LIBRARIES_BASE, rel_path))
-                };
-
-                if let Some(dl_url) = url {
-                    if let Err(err) = download_and_verify_jar(&client, &dl_url, &dest, expected_sha1).await {
-                        return Err(LaunchError::LibraryError(format!(
-                            "Nepodařilo se stáhnout knihovnu {} ({}): {}",
-                            lib.name, dl_url, err
-                        )));
-                    }
-                    valid = dest.exists();
-                }
-            }
-
-            if valid && dest.exists() {
-                let art_size = lib
-                    .downloads
-                    .as_ref()
-                    .and_then(|d| d.artifact.as_ref())
-                    .and_then(|a| a.size)
-                    .unwrap_or_else(|| fs::metadata(&dest).map(|m| m.len()).unwrap_or(0));
-                done_lib_bytes = done_lib_bytes.saturating_add(art_size);
-                result.push(dest);
-            } else if lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()).is_some()
-                || lib.downloads.is_none()
-            {
-                return Err(LaunchError::LibraryError(format!(
-                    "Chybí nebo je poškozená povinná knihovna {}",
-                    lib.name
-                )));
-            }
+            let url = if let Some(ref d) = lib.downloads {
+                d.artifact.as_ref().and_then(|a| a.url.clone())
+            } else if let Some(ref u) = lib.url {
+                Some(format!("{}{}", u, rel_path))
+            } else {
+                Some(format!("{}/{}", MOJANG_LIBRARIES_BASE, rel_path))
+            };
+            let required = art.is_some() || lib.downloads.is_none();
+            items.push(LibCheckItem {
+                lib_name: lib.name.clone(),
+                dest,
+                url,
+                expected_sha1: art.and_then(|a| a.sha1.clone()),
+                expected_size,
+                required,
+            });
         }
 
-        // Also check and download native classifiers for target_os
         if let Some(ref d) = lib.downloads {
             if let Some(ref classifiers) = d.classifiers {
                 for (ckey, art) in classifiers {
                     if classifier_matches_os(ckey, target_os) {
                         let rel_native = resolve_library_relative_path(&lib.name, Some(art));
                         let dest_native = lib_dir.join(&rel_native);
-                        let expected_sha1 = art.sha1.as_deref();
-                        let expected_size = art.size;
-                        let mut native_valid = false;
-                        if let Ok(meta) = fs::metadata(&dest_native) {
-                            if meta.is_file() && meta.len() > 0 {
-                                // Fast-path immutable native JARs when exact manifest byte size matches
-                                if expected_size.is_some_and(|s| s > 0 && meta.len() == s) {
-                                    native_valid = true;
-                                } else {
-                                    native_valid = match expected_sha1 {
-                                        Some(sha) => verify_file_sha1(&dest_native, sha),
-                                        None => is_jar_file_valid(&dest_native),
-                                    };
-                                }
-                            }
+                        if let Some(sz) = art.size {
+                            total_lib_bytes = total_lib_bytes.saturating_add(sz);
                         }
-                        if !native_valid {
-                            if let Some(ref dl_url) = art.url {
-                                if let Err(err) =
-                                    download_and_verify_jar(&client, dl_url, &dest_native, expected_sha1).await
-                                {
-                                    return Err(LaunchError::LibraryError(format!(
-                                        "Nepodařilo se stáhnout nativní knihovnu {} ({}): {}",
-                                        lib.name, dl_url, err
-                                    )));
-                                }
-                                native_valid = dest_native.exists();
-                            }
-                        }
-                        if native_valid && dest_native.exists() {
-                            let n_size = art
-                                .size
-                                .unwrap_or_else(|| fs::metadata(&dest_native).map(|m| m.len()).unwrap_or(0));
-                            done_lib_bytes = done_lib_bytes.saturating_add(n_size);
-                            result.push(dest_native);
-                        }
+                        items.push(LibCheckItem {
+                            lib_name: lib.name.clone(),
+                            dest: dest_native,
+                            url: art.url.clone(),
+                            expected_sha1: art.sha1.clone(),
+                            expected_size: art.size,
+                            required: false,
+                        });
                     }
                 }
             }
         }
+    }
 
-        if total > 0 && i % 5 == 0 {
-            let pct = 20 + ((i as f64 / total as f64) * 28.0) as u32;
-            set_download_progress_bytes(done_lib_bytes.min(total_lib_bytes.max(done_lib_bytes)), total_lib_bytes);
-            on_progress(pct, &format!("Ověřování knihoven ({} z {})...", i + 1, total));
+    let total_items = items.len();
+    set_download_progress_bytes(0, total_lib_bytes);
+
+    // Phase 1: Batch stat/verify already-cached JARs off Tokio async worker threads
+    let check_items = items.clone();
+    let (missing_items, present_indices, cached_bytes) = tokio::task::spawn_blocking(move || {
+        let mut missing = Vec::new();
+        let mut present = Vec::with_capacity(check_items.len());
+        let mut cached_b: u64 = 0;
+
+        for (idx, item) in check_items.into_iter().enumerate() {
+            let mut valid = false;
+            let mut disk_size = 0u64;
+            if let Ok(meta) = fs::metadata(&item.dest) {
+                if meta.is_file() && meta.len() > 0 {
+                    disk_size = meta.len();
+                    if item.expected_size.is_some_and(|s| s > 0 && meta.len() == s) {
+                        valid = true;
+                    } else {
+                        valid = match item.expected_sha1.as_deref() {
+                            Some(sha) => verify_file_sha1(&item.dest, sha),
+                            None => is_jar_file_valid(&item.dest),
+                        };
+                    }
+                }
+            }
+            if valid {
+                cached_b = cached_b.saturating_add(item.expected_size.unwrap_or(disk_size));
+                present.push(idx);
+            } else {
+                missing.push((idx, item));
+            }
+        }
+        (missing, present, cached_b)
+    })
+    .await
+    .map_err(|e| LaunchError::LibraryError(format!("Chyba při kontrole knihoven: {}", e)))?;
+
+    let mut is_valid = vec![false; total_items];
+    for idx in present_indices {
+        is_valid[idx] = true;
+    }
+
+    if missing_items.is_empty() {
+        set_download_progress_bytes(total_lib_bytes, total_lib_bytes);
+        if total_items > 0 {
+            on_progress(48, &format!("Ověřeno {} knihoven.", total_items));
+        }
+        return Ok(items
+            .into_iter()
+            .zip(is_valid)
+            .filter_map(|(item, ok)| if ok && item.dest.exists() { Some(item.dest) } else { None })
+            .collect());
+    }
+
+    // Phase 2: Download missing libraries concurrently (12 parallel pooled HTTP streams)
+    let client = reqwest::Client::builder()
+        .user_agent("MYCHALSMP-Launcher")
+        .pool_max_idle_per_host(12)
+        .tcp_nodelay(true)
+        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let client_shared = Arc::new(client);
+    let done_count = Arc::new(std::sync::atomic::AtomicUsize::new(
+        total_items.saturating_sub(missing_items.len()),
+    ));
+    let done_bytes = Arc::new(std::sync::atomic::AtomicU64::new(cached_bytes));
+    let on_progress_shared = Arc::new(on_progress);
+    on_progress_shared(
+        20 + (((total_items.saturating_sub(missing_items.len())) as f64 / total_items.max(1) as f64) * 28.0) as u32,
+        &format!("Stahování knihoven ({} chybí)...", missing_items.len()),
+    );
+
+    let dl_results: Vec<Result<usize, LaunchError>> = futures_util::stream::iter(missing_items)
+        .map(|(idx, item)| {
+            let client = Arc::clone(&client_shared);
+            let done_count = Arc::clone(&done_count);
+            let done_bytes = Arc::clone(&done_bytes);
+            let on_progress = Arc::clone(&on_progress_shared);
+            async move {
+                let Some(dl_url) = item.url else {
+                    if item.required {
+                        return Err(LaunchError::LibraryError(format!(
+                            "Chybí nebo je poškozená povinná knihovna {}",
+                            item.lib_name
+                        )));
+                    }
+                    return Ok(usize::MAX);
+                };
+                if let Err(err) =
+                    download_and_verify_jar(&client, &dl_url, &item.dest, item.expected_sha1.as_deref()).await
+                {
+                    if item.required || !item.dest.exists() {
+                        return Err(LaunchError::LibraryError(format!(
+                            "Nepodařilo se stáhnout knihovnu {} ({}): {}",
+                            item.lib_name, dl_url, err
+                        )));
+                    }
+                }
+                let actual_size = item
+                    .expected_size
+                    .unwrap_or_else(|| fs::metadata(&item.dest).map(|m| m.len()).unwrap_or(0));
+                let cur_done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                let cur_bytes = done_bytes.fetch_add(actual_size, Ordering::Relaxed) + actual_size;
+                if total_items > 0 {
+                    let pct = 20 + ((cur_done as f64 / total_items as f64) * 28.0) as u32;
+                    set_download_progress_bytes(cur_bytes.min(total_lib_bytes.max(cur_bytes)), total_lib_bytes);
+                    on_progress(
+                        pct.min(48),
+                        &format!("Stahování knihoven ({} z {})...", cur_done, total_items),
+                    );
+                }
+                Ok(if item.dest.exists() { idx } else { usize::MAX })
+            }
+        })
+        .buffer_unordered(12)
+        .collect()
+        .await;
+
+    for res in dl_results {
+        let idx = res?;
+        if idx < total_items {
+            is_valid[idx] = true;
+        }
+    }
+
+    let mut result = Vec::with_capacity(total_items);
+    for (item, ok) in items.into_iter().zip(is_valid) {
+        if ok && item.dest.exists() {
+            result.push(item.dest);
+        } else if item.required {
+            return Err(LaunchError::LibraryError(format!(
+                "Chybí nebo je poškozená povinná knihovna {}",
+                item.lib_name
+            )));
         }
     }
     set_download_progress_bytes(total_lib_bytes, total_lib_bytes);
@@ -5132,6 +5157,8 @@ where
     let index_file = indexes_dir.join(format!("{}.json", asset_ref.id));
     let client = reqwest::Client::builder()
         .user_agent("MYCHALSMP-Launcher")
+        .pool_max_idle_per_host(16)
+        .tcp_nodelay(true)
         .build()?;
 
     if !index_file.exists() {
@@ -6093,8 +6120,10 @@ pub fn construct_launch_spec(
     }
 
     let caps = crate::services::detect_system_capabilities();
+    let deep_opt_on = cfg_bool(config, "deepOptimizations", false);
+    append_linux_thp_flag(&mut deduped_jvm, target_os, deep_opt_on, caps.thp_mode.as_deref());
     let low_vram_gpu = is_low_vram_gpu(&caps.gpu_name, detect_gpu_vram_mb(target_os));
-    if cfg_bool(config, "deepOptimizations", false) && low_vram_gpu {
+    if deep_opt_on && low_vram_gpu {
         deduped_jvm.push("-Dsmpclient.lowVram=true".to_string());
     }
     let host_ld_preload = std::env::var("LD_PRELOAD").ok();
@@ -6110,19 +6139,23 @@ pub fn construct_launch_spec(
     );
     apply_persistent_shader_cache_env(config, target_os, &caps, base_dir, &mut env_vars);
 
-    let (aot_cache_in, aot_output_tmp, aot_output_final) = prepare_profile_aot_cache_with_hardware(
-        config,
-        java_major,
-        base_dir,
-        profile_id,
-        &game_instance_dir,
-        java_path,
-        version,
-        loader,
-        &mut deduped_jvm,
-        detect_total_ram_gb(),
-        caps.cpu_cores,
-    );
+    let (aot_cache_in, aot_output_tmp, aot_output_final) = if target_os == TargetOs::Linux {
+        prepare_profile_aot_cache_with_hardware(
+            config,
+            java_major,
+            base_dir,
+            profile_id,
+            &game_instance_dir,
+            java_path,
+            version,
+            loader,
+            &mut deduped_jvm,
+            detect_total_ram_gb(),
+            caps.cpu_cores,
+        )
+    } else {
+        (None, None, None)
+    };
 
     Ok(LaunchSpec {
         executable: java_path.to_path_buf(),
@@ -6440,7 +6473,6 @@ fn signal_game_window_ready<R: Runtime>(
     target_progress: &std::sync::atomic::AtomicU32,
     current_progress: &std::sync::atomic::AtomicU32,
     presence: &Arc<Mutex<GamePresenceTracker>>,
-    complete_timeline: bool,
 ) {
     if !window_ready.swap(true, Ordering::SeqCst) {
         finished.store(true, Ordering::SeqCst);
@@ -6454,9 +6486,6 @@ fn signal_game_window_ready<R: Runtime>(
         if let Ok(mut tracker) = presence.lock() {
             tracker.on_window_ready();
         }
-    }
-    if complete_timeline {
-        finish_launch_timeline_window_ready(app);
     }
 }
 
@@ -6940,19 +6969,27 @@ async fn spawn_game_process_internal<R: Runtime>(
 
     // Auto-sync missing optimization pack mods for Fabric profiles (honors .jar.disabled & 24h unavailable cache)
     if !is_shadow && loader_type.eq_ignore_ascii_case("fabric") {
-        let added = crate::mods::ensure_missing_optimization_mods_for_launch(
-            app,
-            &profile_id,
-            &game_instance_dir,
-            &mc_version,
-            &IS_CANCELLED,
-        )
-        .await;
-        if added > 0 {
-            eprintln!("[OPT-SYNC] Automaticky doplněno {} optimalizačních módů pro MC {}", added, mc_version);
+        let launch_cfg = crate::config::load_config();
+        if crate::config::should_auto_install_optimization_mods(&launch_cfg) {
+            let added = crate::mods::ensure_missing_optimization_mods_for_launch(
+                app,
+                &profile_id,
+                &game_instance_dir,
+                &mc_version,
+                &IS_CANCELLED,
+            )
+            .await;
+            if added > 0 {
+                eprintln!("[OPT-SYNC] Automaticky doplněno {} optimalizačních módů pro MC {}", added, mc_version);
+            }
+            // Re-apply OneConfig defaults AFTER opt-sync so freshly downloaded OneConfig never shows the ESC button or steals Right Shift on first launch
+            crate::mods::ensure_oneconfig_yields_right_shift(&game_instance_dir);
+        } else {
+            eprintln!(
+                "[OPT-SYNC] Automatická instalace optimalizačních módů je vypnuta (autoInstallOptimizationMods=false) — přeskakuji pro MC {}.",
+                mc_version
+            );
         }
-        // Re-apply OneConfig defaults AFTER opt-sync so freshly downloaded OneConfig never shows the ESC button or steals Right Shift on first launch
-        crate::mods::ensure_oneconfig_yields_right_shift(&game_instance_dir);
     }
 
     // Runtime core JAR injection via -Dfabric.addMods (keeps smpclient.jar out of profile mods/)
@@ -7023,6 +7060,47 @@ async fn spawn_game_process_internal<R: Runtime>(
     } else if let Some(ref tmp_p) = spec.aot_output_tmp {
         let name = tmp_p.file_name().and_then(|n| n.to_str()).unwrap_or("cache.tmp");
         let _ = app.emit("launch-log", format!("[AOT] Training cache on exit -> {}", name));
+    }
+    {
+        let java_major_diag = get_java_major_version(&spec.executable);
+        let graal_jvmci = spec.jvm_args.iter().any(|a| a == "-XX:+UseJVMCICompiler");
+        let gc_flag = spec
+            .jvm_args
+            .iter()
+            .find(|a| a.starts_with("-XX:+Use") && a.ends_with("GC"))
+            .map(String::as_str)
+            .unwrap_or("default");
+        let mods_jar_count = fs::read_dir(game_instance_dir.join("mods"))
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|x| x.to_str())
+                            .is_some_and(|x| x.eq_ignore_ascii_case("jar"))
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let aot_mode = if spec.aot_cache_in.is_some() {
+            "warm"
+        } else if spec.aot_output_tmp.is_some() {
+            "train"
+        } else {
+            "off"
+        };
+        let diag_msg = format!(
+            "[LAUNCH] Java={} (major={}, graal_jvmci={}, gc={}, mods={}, aot={})",
+            spec.executable.display(),
+            java_major_diag,
+            graal_jvmci,
+            gc_flag,
+            mods_jar_count,
+            aot_mode
+        );
+        eprintln!("{}", diag_msg);
+        let _ = app.emit("launch-log", diag_msg);
     }
 
     let full_args = spec.build_full_args();
@@ -7196,7 +7274,6 @@ async fn spawn_game_process_internal<R: Runtime>(
         *slot = pid;
     }
     let launch_started_at = Instant::now();
-    mark_launch_timeline_spawn();
     let flushed_playtime_secs = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last_active_server = Arc::new(Mutex::new(quick_play_server.clone()));
 
@@ -7310,7 +7387,10 @@ async fn spawn_game_process_internal<R: Runtime>(
     let stopping_out = stopping_flag.clone();
     let exited_stop = process_exited.clone();
     let watchdog_pid = pid;
+    let watchdog_fired = Arc::new(AtomicBool::new(false));
+    let watchdog_fired_out = watchdog_fired.clone();
     let has_aot_output = spec.aot_output_tmp.is_some();
+    let aot_tmp_watch = spec.aot_output_tmp.clone();
 
     if let Some(out) = stdout {
         tokio::spawn(async move {
@@ -7343,12 +7423,8 @@ async fn spawn_game_process_internal<R: Runtime>(
                 let is_fabric_marker = line.contains("Loading Minecraft")
                     || line.contains("KnotClient")
                     || line.contains("Fabric Loader");
-                if !is_fabric_marker && !line.trim().is_empty() {
-                    mark_jvm_timeline_subphase(&app_out, "jvm_first_out", "První výstup JVM");
-                }
 
                 if is_fabric_marker {
-                    mark_jvm_timeline_subphase(&app_out, "jvm_boot", "Start Javy");
                     tp_out.store(68, Ordering::SeqCst);
                     if !promoted_out.load(Ordering::SeqCst) {
                         let _ = app_out.emit("shadow-handoff-progress", json!({ "stage": "loading-mods", "profileId": pid_out }));
@@ -7363,18 +7439,11 @@ async fn spawn_game_process_internal<R: Runtime>(
                 } else if line.contains("graphics adapter") || line.contains("Searching for graphics") {
                     tp_out.store(87, Ordering::SeqCst);
                 } else if line.contains("Backend library: LWJGL") || line.contains("Setting user:") {
-                    if line.contains("Setting user:") {
-                        mark_jvm_timeline_subphase(&app_out, "jvm_bootstrap", "Fabric a jádro hry");
-                    } else {
-                        mark_jvm_timeline_subphase(&app_out, "jvm_bootstrap", "Fabric a jádro hry");
-                        mark_jvm_timeline_subphase(&app_out, "jvm_gpu", "Grafika a okno");
-                    }
                     tp_out.store(95, Ordering::SeqCst);
                     if promoted_out.load(Ordering::SeqCst) {
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
                     }
                 } else if line.contains("Using graphics backend") || line.contains("GL_") {
-                    mark_jvm_timeline_subphase(&app_out, "jvm_gpu", "Grafika a okno");
                     tp_out.store(98, Ordering::SeqCst);
                     if promoted_out.load(Ordering::SeqCst) {
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
@@ -7392,7 +7461,6 @@ async fn spawn_game_process_internal<R: Runtime>(
                             &tp_out,
                             &cp_out,
                             &presence_out,
-                            true,
                         );
                         hide_main_window_to_tray_once(&app_out, &tray_hidden_out);
                     }
@@ -7422,33 +7490,85 @@ async fn spawn_game_process_internal<R: Runtime>(
                     if let Some(target_pid) = watchdog_pid {
                         let app_wd = app_out.clone();
                         let exited_wd = exited_stop.clone();
-                        let timeout_secs = if has_aot_output { 90 } else { 25 };
+                        let wd_fired = watchdog_fired_out.clone();
+                        let aot_tmp_wd = aot_tmp_watch.clone();
                         tokio::spawn(async move {
-                            let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-                            while tokio::time::Instant::now() < deadline {
+                            let started = tokio::time::Instant::now();
+                            if has_aot_output {
+                                let tmp_path = aot_tmp_wd.unwrap_or_default();
+                                let cfg_path = tmp_path.with_file_name(format!(
+                                    "{}.config",
+                                    tmp_path.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+                                ));
+                                let mut last_snap = snapshot_aot_save_progress(&tmp_path, &cfg_path);
+                                let mut last_progress = started;
+                                let mut last_log = started;
+                                loop {
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                    if exited_wd.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    let now = tokio::time::Instant::now();
+                                    let snap = snapshot_aot_save_progress(&tmp_path, &cfg_path);
+                                    if snap != last_snap {
+                                        last_snap = snap;
+                                        last_progress = now;
+                                    }
+                                    let elapsed_secs = now.duration_since(started).as_secs();
+                                    let idle_secs = now.duration_since(last_progress).as_secs();
+                                    if now.duration_since(last_log) >= Duration::from_secs(30) {
+                                        last_log = now;
+                                        let size_mb = snap.tmp_len as f64 / (1024.0 * 1024.0);
+                                        let prog_msg = format!(
+                                            "[AOT] Still saving cache... (elapsed={}s, idle={}s, tmp={:.1} MB)",
+                                            elapsed_secs, idle_secs, size_mb
+                                        );
+                                        eprintln!("{}", prog_msg);
+                                        let _ = app_wd.emit("launch-log", prog_msg);
+                                    }
+                                    if should_stop_aot_watchdog(
+                                        elapsed_secs,
+                                        idle_secs,
+                                        AOT_SHUTDOWN_IDLE_TIMEOUT_SECS,
+                                        AOT_SHUTDOWN_MAX_TIMEOUT_SECS,
+                                    ) {
+                                        wd_fired.store(true, Ordering::SeqCst);
+                                        mark_intentional_termination();
+                                        let msg = format!(
+                                            "[AOT] Shutdown watchdog timed out (elapsed={}s, idle={}s, tmp={:.1} MB) — force-stopping hung JVM (pid={}).",
+                                            elapsed_secs,
+                                            idle_secs,
+                                            snap.tmp_len as f64 / (1024.0 * 1024.0),
+                                            target_pid
+                                        );
+                                        eprintln!("{}", msg);
+                                        let _ = app_wd.emit("launch-log", msg);
+                                        terminate_pid_gracefully_then_kill(target_pid, &exited_wd).await;
+                                        return;
+                                    }
+                                }
+                            } else {
+                                let timeout_secs = 25u64;
+                                let deadline = started + Duration::from_secs(timeout_secs);
+                                while tokio::time::Instant::now() < deadline {
+                                    if exited_wd.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    tokio::time::sleep(Duration::from_millis(500)).await;
+                                }
                                 if exited_wd.load(Ordering::SeqCst) {
                                     return;
                                 }
-                                tokio::time::sleep(Duration::from_millis(500)).await;
-                            }
-                            if exited_wd.load(Ordering::SeqCst) {
-                                return;
-                            }
-                            mark_intentional_termination();
-                            let msg = if has_aot_output {
-                                format!(
-                                    "[AOT] Shutdown watchdog timed out after {}s — force-stopping hung JVM (pid={}).",
-                                    timeout_secs, target_pid
-                                )
-                            } else {
-                                format!(
+                                wd_fired.store(true, Ordering::SeqCst);
+                                mark_intentional_termination();
+                                let msg = format!(
                                     "[Launch] Shutdown watchdog timed out after {}s — force-stopping hung JVM (pid={}).",
                                     timeout_secs, target_pid
-                                )
-                            };
-                            eprintln!("{}", msg);
-                            let _ = app_wd.emit("launch-log", msg);
-                            terminate_pid_gracefully_then_kill(target_pid, &exited_wd).await;
+                                );
+                                eprintln!("{}", msg);
+                                let _ = app_wd.emit("launch-log", msg);
+                                terminate_pid_gracefully_then_kill(target_pid, &exited_wd).await;
+                            }
                         });
                     }
                 }
@@ -7473,9 +7593,6 @@ async fn spawn_game_process_internal<R: Runtime>(
                 }
                 if let Ok(mut tracker) = presence_err.lock() {
                     tracker.on_log_line(&line);
-                }
-                if !line.trim().is_empty() {
-                    mark_jvm_timeline_subphase(&app_err, "jvm_first_out", "První výstup JVM");
                 }
                 let _ = app_err.emit("launch-log", line);
             }
@@ -7503,7 +7620,6 @@ async fn spawn_game_process_internal<R: Runtime>(
                 &tp_timer,
                 &cp_timer,
                 &presence_timer,
-                false,
             );
             hide_main_window_to_tray_once(&app_tray_timer, &th_timer);
         }
@@ -7643,7 +7759,24 @@ async fn spawn_game_process_internal<R: Runtime>(
             match fs::metadata(tmp_p) {
                 Ok(meta) if meta.is_file() && meta.len() >= 512 * 1024 => {
                     let size_mb = meta.len() as f64 / (1024.0 * 1024.0);
-                    match fs::rename(tmp_p, final_p) {
+                    let tmp_move = tmp_p.clone();
+                    let final_move = final_p.clone();
+                    let rename_res = tokio::task::spawn_blocking(move || {
+                        promote_aot_cache_file_with_retry(
+                            &tmp_move,
+                            &final_move,
+                            AOT_PROMOTE_MAX_ATTEMPTS,
+                            AOT_PROMOTE_RETRY_DELAY,
+                        )
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            format!("join error: {}", e),
+                        ))
+                    });
+                    match rename_res {
                         Ok(()) => {
                             let safe_pid = sanitize_profile_id_for_aot(&profile_id);
                             let pruned = if let Some(aot_dir) = final_p.parent() {
@@ -7661,8 +7794,8 @@ async fn spawn_game_process_internal<R: Runtime>(
                         Err(e) => {
                             let _ = fs::remove_file(tmp_p);
                             let msg = format!(
-                                "[AOT] Discarded {} after rename error: {} (exit_code={})",
-                                tmp_name, e, exit_code
+                                "[AOT] Discarded {} after rename error ({} attempts): {} (raw_os_error={:?}, exit_code={})",
+                                tmp_name, AOT_PROMOTE_MAX_ATTEMPTS, e, e.raw_os_error(), exit_code
                             );
                             eprintln!("{}", msg);
                             let _ = app.emit("launch-log", msg);
@@ -7692,10 +7825,11 @@ async fn spawn_game_process_internal<R: Runtime>(
             let size_info = fs::metadata(tmp_p)
                 .map(|m| format!("{} bytes", m.len()))
                 .unwrap_or_else(|_| "missing".to_string());
+            let wd_hit = watchdog_fired.load(Ordering::SeqCst);
             let _ = fs::remove_file(tmp_p);
             let msg = format!(
-                "[AOT] Discarded {} after non-zero exit (exit_code={}, size={})",
-                tmp_name, exit_code, size_info
+                "[AOT] Discarded {} after non-zero exit (exit_code={}, watchdog={}, size={})",
+                tmp_name, exit_code, wd_hit, size_info
             );
             eprintln!("{}", msg);
             let _ = app.emit("launch-log", msg);
@@ -8890,7 +9024,7 @@ mod tests {
         amd_caps.has_nvidia_proprietary = false;
         amd_caps.has_amd_gpu = true;
         amd_caps.gpu_vendor = "amd".to_string();
-        let cfg_off = serde_json::json!({ "graphicsBackend": "default" });
+        let cfg_off = serde_json::json!({ "graphicsBackend": "opengl" });
         let mut jvm = Vec::new();
         let mut game = vec!["--version".into(), "26.3".into()];
         let mut env_off = HashMap::new();
@@ -8899,13 +9033,20 @@ mod tests {
         assert!(!env_off.contains_key("mesa_glthread"));
         assert!(!env_off.contains_key("MESA_SHADER_CACHE_MAX_SIZE"));
 
-        let cfg = serde_json::json!({ "graphicsBackend": "default", "deepOptimizations": true });
+        let cfg = serde_json::json!({ "graphicsBackend": "opengl", "deepOptimizations": true });
         let mut env = HashMap::new();
         apply_capability_launch_tuning(&cfg, TargetOs::Linux, &amd_caps, &[], &mut jvm, &mut game, &mut env, None);
         apply_persistent_shader_cache_env(&cfg, TargetOs::Linux, &amd_caps, &tmp, &mut env);
         assert_eq!(env.get("mesa_glthread").map(String::as_str), Some("true"));
         assert_eq!(env.get("MESA_SHADER_CACHE_MAX_SIZE").map(String::as_str), Some("4G"));
         assert!(!env.contains_key("__GL_SHADER_DISK_CACHE_SIZE"));
+
+        // Linux AMD default (auto -> Vulkan, Beta ON) -> RADV_PERFTEST=gpl, no mesa_glthread
+        let cfg_auto = serde_json::json!({ "graphicsBackend": "default", "deepOptimizations": true });
+        let mut env_auto = HashMap::new();
+        apply_capability_launch_tuning(&cfg_auto, TargetOs::Linux, &amd_caps, &[], &mut jvm, &mut game, &mut env_auto, None);
+        assert_eq!(env_auto.get("RADV_PERFTEST").map(String::as_str), Some("gpl"));
+        assert!(!env_auto.contains_key("mesa_glthread"));
 
         // Linux AMD Vulkan (Beta ON) -> RADV_PERFTEST=gpl, no mesa_glthread
         let cfg_vk = serde_json::json!({ "graphicsBackend": "vulkan", "deepOptimizations": true });
@@ -8953,14 +9094,18 @@ mod tests {
         let cfg_off_upper = serde_json::json!({ "enableAotCache": "OFF" });
         let cfg_off_bool = serde_json::json!({ "enableAotCache": false });
 
-        // 0. Explicit "off" / false disables AOT cache; Java < 21 is also disabled
-        for disabled_cfg in [&cfg_off_str, &cfg_off_upper, &cfg_off_bool] {
+        // 0. Default (missing), explicit "off" / false disable AOT cache; Java < 21 is also disabled
+        for disabled_cfg in [&cfg_empty, &cfg_off_str, &cfg_off_upper, &cfg_off_bool] {
             let mut jvm = vec!["-XX:+UseZGC".to_string()];
             let (in0, tmp0, fin0) = prepare_profile_aot_cache_with_hardware(
                 disabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
             );
             assert!(in0.is_none() && tmp0.is_none() && fin0.is_none());
             assert_eq!(jvm.len(), 1);
+        }
+        // 0a. Non-Linux (Windows/macOS) ALWAYS disables AOT even if explicitly forced on
+        for forced_cfg in [&cfg_auto, &cfg_on, &cfg_true, &serde_json::json!({ "aotCacheEnabled": true })] {
+            assert!(!is_aot_cache_enabled_for_os(forced_cfg, false));
         }
         let mut jvm17 = vec!["-XX:+UseZGC".to_string()];
         let (in17, tmp17, fin17) = prepare_profile_aot_cache_with_hardware(
@@ -9001,8 +9146,8 @@ mod tests {
             assert!(jvm_forced.iter().any(|a| a.starts_with("-XX:AOTCacheOutput=")));
         }
 
-        // 1. Default-on without deepOptimizations (missing / "auto" / "on" / true) -> Stage 1 Java 25 training on normal/strong PCs
-        for enabled_cfg in [&cfg_empty, &cfg_auto, &cfg_on, &cfg_true] {
+        // 1. Explicit enable on Linux ("auto" / "on" / true) -> Stage 1 Java 25 training on normal/strong PCs
+        for enabled_cfg in [&cfg_auto, &cfg_on, &cfg_true] {
             let mut jvm = vec!["-XX:+UseZGC".to_string()];
             let (in1, tmp1, fin1) = prepare_profile_aot_cache_with_hardware(
                 enabled_cfg, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm, 16, 8,
@@ -9018,15 +9163,15 @@ mod tests {
         // Simulate successful Stage 1 training run (>= 512 KB cache written)
         let mut jvm1 = vec!["-XX:+UseZGC".to_string()];
         let (_, _, fin1) = prepare_profile_aot_cache_with_hardware(
-            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm1, 16, 8,
+            &cfg_on, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm1, 16, 8,
         );
         let fin1 = fin1.unwrap();
         fs::write(&fin1, vec![0u8; 600 * 1024]).unwrap();
 
-        // 2. Stage 1 warm launch -> emits -XX:AOTCache=... (even on low-spec hosts!)
+        // 2. Stage 1 warm launch -> emits -XX:AOTCache=... (even on low-spec hosts when enabled!)
         let mut jvm2 = vec!["-XX:+UseZGC".to_string()];
         let (in2, tmp2, fin2) = prepare_profile_aot_cache_with_hardware(
-            &cfg_empty, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm2, 8, 4,
+            &cfg_on, 25, &tmp, "p1", &prof_dir, &java25, "26.3", "fabric", &mut jvm2, 8, 4,
         );
         assert_eq!(in2, Some(fin1.clone()));
         assert!(tmp2.is_none() && fin2.is_none());
@@ -9035,7 +9180,7 @@ mod tests {
         // 3. Stage 2 Java 21 (and 24) AppCDS fallback training -> emits -XX:ArchiveClassesAtExit=...jsa.tmp
         let mut jvm21_t = vec!["-XX:+UseZGC".to_string()];
         let (in21_t, tmp21_t, fin21_t) = prepare_profile_aot_cache_with_hardware(
-            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_t, 16, 8,
+            &cfg_on, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_t, 16, 8,
         );
         assert!(in21_t.is_none());
         let tmp21_p = tmp21_t.expect("expected .jsa.tmp training output");
@@ -9056,7 +9201,7 @@ mod tests {
         // 4. Stage 2 warm launch -> emits -XX:SharedArchiveFile=...jsa
         let mut jvm21_w = vec!["-XX:+UseZGC".to_string()];
         let (in21_w, tmp21_w, fin21_w) = prepare_profile_aot_cache_with_hardware(
-            &cfg_empty, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_w, 8, 4,
+            &cfg_on, 21, &tmp, "p1", &prof_dir, &java21, "26.3", "fabric", &mut jvm21_w, 8, 4,
         );
         assert_eq!(in21_w, Some(fin21_p.clone()));
         assert!(tmp21_w.is_none() && fin21_w.is_none());
@@ -9065,7 +9210,7 @@ mod tests {
         // 5. Java 24 also uses safe AppCDS fallback (JDK 24 lacks JEP 514 -XX:AOTCacheOutput)
         let mut jvm24 = vec!["-XX:+UseZGC".to_string()];
         let (_, tmp24, fin24) = prepare_profile_aot_cache_with_hardware(
-            &cfg_empty, 24, &tmp, "p1", &prof_dir, &PathBuf::from("/opt/jdk24/bin/java"), "26.3", "fabric", &mut jvm24, 16, 8,
+            &cfg_on, 24, &tmp, "p1", &prof_dir, &PathBuf::from("/opt/jdk24/bin/java"), "26.3", "fabric", &mut jvm24, 16, 8,
         );
         assert!(tmp24.unwrap().to_string_lossy().ends_with(".jsa.tmp"));
         assert!(fin24.unwrap().to_string_lossy().ends_with(".jsa"));
@@ -9082,7 +9227,7 @@ mod tests {
         let mods_dir = prof_dir.join("mods");
         fs::create_dir_all(&mods_dir).unwrap();
         let java25 = PathBuf::from("/opt/jdk25/bin/java");
-        let cfg = serde_json::json!({});
+        let cfg = serde_json::json!({ "enableAotCache": "on" });
 
         // 1. Small JAR (<= 128 KB): mtime change keeps exact same hash/path
         let jar_path = mods_dir.join("alpha.jar");
@@ -9172,7 +9317,7 @@ mod tests {
         let aot_dir = tmp.join("cache").join("aot");
         fs::create_dir_all(&aot_dir).unwrap();
         let java25 = PathBuf::from("/opt/jdk25/bin/java");
-        let cfg = serde_json::json!({});
+        let cfg = serde_json::json!({ "enableAotCache": "on" });
 
         // Seed an old warm cache for `smp`, leftover sidecars, and unrelated profiles (`smp_pvp`, `other`)
         let old_smp = aot_dir.join("smp_aaaaaaaaaaaa.aot");
@@ -9407,6 +9552,109 @@ mod tests {
         assert!(!ensure_menu_blur_for_weak_gpu(&tmp, true));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_aot_watchdog_idle_and_max_timeout() {
+        // Still actively writing (idle < 180s, total < 600s) -> must NOT stop
+        assert!(!should_stop_aot_watchdog(95, 10, 180, 600));
+        assert!(!should_stop_aot_watchdog(300, 179, 180, 600));
+        // Idle hit 180s -> stop
+        assert!(should_stop_aot_watchdog(180, 180, 180, 600));
+        assert!(should_stop_aot_watchdog(220, 181, 180, 600));
+        // Absolute max cap hit even while still writing -> stop
+        assert!(should_stop_aot_watchdog(600, 1, 180, 600));
+    }
+
+    #[test]
+    fn test_snapshot_aot_save_progress_detects_growth() {
+        let tmp = std::env::temp_dir().join(format!("smp_aot_snap_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let aot_tmp = tmp.join("p_0123456789ab.aot.tmp");
+        let aot_cfg = tmp.join("p_0123456789ab.aot.tmp.config");
+
+        let s0 = snapshot_aot_save_progress(&aot_tmp, &aot_cfg);
+        assert_eq!(s0.tmp_len, 0);
+        assert_eq!(s0.cfg_len, 0);
+
+        fs::write(&aot_cfg, b"config").unwrap();
+        let s1 = snapshot_aot_save_progress(&aot_tmp, &aot_cfg);
+        assert_ne!(s0, s1);
+
+        fs::write(&aot_tmp, vec![1u8; 4096]).unwrap();
+        let s2 = snapshot_aot_save_progress(&aot_tmp, &aot_cfg);
+        assert_ne!(s1, s2);
+        assert_eq!(s2.tmp_len, 4096);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_promote_aot_cache_file_with_retry_promotes_cleanly() {
+        let tmp = std::env::temp_dir().join(format!("smp_aot_promote_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("p_0123456789ab.aot.tmp");
+        let dst = tmp.join("p_0123456789ab.aot");
+
+        fs::write(&src, vec![42u8; 1024]).unwrap();
+        fs::write(&dst, vec![1u8; 512]).unwrap();
+        promote_aot_cache_file_with_retry(&src, &dst, 3, Duration::from_millis(0)).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::metadata(&dst).unwrap().len(), 1024);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_linux_thp_flag_gating() {
+        let mut args = vec!["-XX:+UseZGC".to_string()];
+        append_linux_thp_flag(&mut args, TargetOs::Linux, true, Some("madvise"));
+        assert!(args.contains(&"-XX:+UseTransparentHugePages".to_string()));
+
+        let mut args_never = vec!["-XX:+UseZGC".to_string()];
+        append_linux_thp_flag(&mut args_never, TargetOs::Linux, true, Some("never"));
+        assert!(!args_never.contains(&"-XX:+UseTransparentHugePages".to_string()));
+
+        let mut args_win = vec!["-XX:+UseZGC".to_string()];
+        append_linux_thp_flag(&mut args_win, TargetOs::Windows, true, Some("always"));
+        assert!(!args_win.contains(&"-XX:+UseTransparentHugePages".to_string()));
+
+        let mut args_off = vec!["-XX:+UseZGC".to_string()];
+        append_linux_thp_flag(&mut args_off, TargetOs::Linux, false, Some("always"));
+        assert!(!args_off.contains(&"-XX:+UseTransparentHugePages".to_string()));
+
+        let mut args_opt_out = vec!["-XX:-UseTransparentHugePages".to_string()];
+        append_linux_thp_flag(&mut args_opt_out, TargetOs::Linux, true, Some("always"));
+        assert!(!args_opt_out.contains(&"-XX:+UseTransparentHugePages".to_string()));
+    }
+
+    #[test]
+    fn test_gamescope_skips_wayland_override_and_gamemode() {
+        let mut caps = capability_gating_tests::base_linux_nvidia_wayland_caps();
+        caps.is_gamescope = true;
+        let cfg = serde_json::json!({
+            "enableNativeWayland": true,
+            "enableGameMode": true,
+            "graphicsBackend": "default"
+        });
+        let mut jvm = Vec::new();
+        let mut game = vec!["--version".to_string(), "26.3".to_string()];
+        let mut env = HashMap::new();
+        let (wrapper, _) = apply_capability_launch_tuning(
+            &cfg,
+            TargetOs::Linux,
+            &caps,
+            &[],
+            &mut jvm,
+            &mut game,
+            &mut env,
+            None,
+        );
+        assert!(wrapper.is_none());
+        assert!(!env.contains_key("GLFW_PLATFORM"));
+        assert!(!env.contains_key("SDL_VIDEODRIVER"));
     }
 }
 

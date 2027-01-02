@@ -293,9 +293,38 @@ fn merge_config_dir_into(src_dir: &Path, shared_dir: &Path) {
     }
 }
 
+/// Copies a directory recursively while skipping any file whose lowercased filename matches `skip_lower_filename`.
+fn copy_dir_recursive_skip_file(src: &Path, dest: &Path, skip_lower_filename: &str) -> std::io::Result<()> {
+    if !src.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let fname = entry.file_name();
+        let src_path = entry.path();
+        let dest_path = dest.join(&fname);
+        if file_type.is_dir() {
+            copy_dir_recursive_skip_file(&src_path, &dest_path, skip_lower_filename)?;
+        } else if !skip_lower_filename.is_empty()
+            && fname.to_string_lossy().eq_ignore_ascii_case(skip_lower_filename)
+        {
+            continue;
+        } else {
+            let _ = fs::copy(&src_path, &dest_path);
+        }
+    }
+    Ok(())
+}
+
 /// Ensures `profile_dir/config` points to the global shared `<base_dir>/shared/config` folder,
 /// safely migrating any existing profile-local mod configs first (newest file wins on conflict).
+/// Skips symlinking for profiles marked with `.smpclient_isolated_config`.
 pub fn ensure_shared_config_link(base_dir: &Path, profile_dir: &Path) -> Result<(), String> {
+    if crate::mods::is_isolated_config_dir(profile_dir) {
+        return Ok(());
+    }
     let shared_config = base_dir.join("shared").join("config");
     fs::create_dir_all(&shared_config)
         .map_err(|e| format!("Nelze vytvořit sdílenou složku config: {}", e))?;
@@ -336,15 +365,26 @@ pub fn ensure_shared_config_link(base_dir: &Path, profile_dir: &Path) -> Result<
 }
 
 /// Ensures every configured and on-disk SMPClient profile shares `<base_dir>/saves`,
-/// `<base_dir>/shared/config`, `<base_dir>/shared/servers.dat`, and `<base_dir>/shared/options.txt`.
+/// `<base_dir>/shared/config`, `<base_dir>/shared/servers.dat`, and `<base_dir>/shared/options.txt`,
+/// while strictly preserving `isolatedConfig` profiles.
 pub fn sync_shared_saves_all_profiles() {
     let cfg = load_config();
     let base_dir = get_default_game_dir();
     let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut isolated_dirs: HashSet<PathBuf> = HashSet::new();
     if let Some(profiles) = cfg.get("profiles").and_then(|v| v.as_array()) {
         for p in profiles {
             if let Some(pid) = p.get("id").and_then(|v| v.as_str()) {
-                dirs.push(resolve_profile_dir(&cfg, Some(pid)));
+                let pdir = resolve_profile_dir(&cfg, Some(pid));
+                if p.get("isolatedConfig").and_then(|v| v.as_bool()) == Some(true) {
+                    if pdir.is_dir() {
+                        let _ = fs::write(pdir.join(crate::mods::ISOLATED_CONFIG_MARKER), "1\n");
+                    }
+                    isolated_dirs.insert(pdir.clone());
+                }
+                if !dirs.contains(&pdir) {
+                    dirs.push(pdir);
+                }
             }
         }
     }
@@ -361,9 +401,54 @@ pub fn sync_shared_saves_all_profiles() {
     }
     for d in &dirs {
         let _ = ensure_shared_saves_link(&base_dir, d);
-        let _ = ensure_shared_config_link(&base_dir, d);
+        if !isolated_dirs.contains(d) && !crate::mods::is_isolated_config_dir(d) {
+            let _ = ensure_shared_config_link(&base_dir, d);
+        }
     }
     crate::mods::sync_shared_servers_and_options_all_profiles(&dirs);
+}
+
+fn dir_has_user_config_files(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if path.is_file() {
+            if name != "selfnametag.json" && !name.starts_with(".smpclient") {
+                return true;
+            }
+        } else if path.is_dir() && dir_has_user_config_files(&path) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detects whether SMPClient already has any global or profile-level Minecraft game config on disk.
+pub fn has_existing_global_mc_config(base_dir: &Path) -> bool {
+    if base_dir.join("shared").join("options.txt").is_file() {
+        return true;
+    }
+    if base_dir.join("options.txt").is_file() {
+        return true;
+    }
+    if dir_has_user_config_files(&base_dir.join("shared").join("config")) {
+        return true;
+    }
+    for sub in ["instances", "profiles"] {
+        let root = base_dir.join(sub);
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.join("options.txt").is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Copies all non-mod profile user data uniformly during import and upgrade.
@@ -376,57 +461,155 @@ fn copy_extra_profile_assets(
 ) -> Vec<String> {
     let mut copied = Vec::new();
     if copy_options {
-        let opt_src = src_dir.join("options.txt");
-        if opt_src.exists() && fs::copy(&opt_src, dest_dir.join("options.txt")).is_ok() {
-            copied.push("options.txt".to_string());
+        for opt_file in ["options.txt", "optionsof.txt", "optionsshaders.txt", "hotbar.nbt"] {
+            let src = src_dir.join(opt_file);
+            if src.is_file() && fs::copy(&src, dest_dir.join(opt_file)).is_ok() {
+                copied.push(opt_file.to_string());
+            }
         }
     }
-    let servers_src = src_dir.join("servers.dat");
-    if servers_src.exists() && !dest_dir.join("servers.dat").exists() {
-        if fs::copy(&servers_src, dest_dir.join("servers.dat")).is_ok() {
-            copied.push("servers.dat".to_string());
+    if copy_options || copy_config {
+        let servers_src = src_dir.join("servers.dat");
+        if servers_src.is_file() && !dest_dir.join("servers.dat").exists() {
+            if fs::copy(&servers_src, dest_dir.join("servers.dat")).is_ok() {
+                copied.push("servers.dat".to_string());
+            }
         }
     }
     if copy_config {
         let cfg_src = src_dir.join("config");
-        if cfg_src.exists() && copy_dir_recursive(&cfg_src, &dest_dir.join("config")).is_ok() {
+        if cfg_src.is_dir() && copy_dir_recursive(&cfg_src, &dest_dir.join("config")).is_ok() {
             copied.push("config/".to_string());
+        }
+        let def_cfg_src = src_dir.join("defaultconfigs");
+        if def_cfg_src.is_dir()
+            && copy_dir_recursive(&def_cfg_src, &dest_dir.join("defaultconfigs")).is_ok()
+        {
+            copied.push("defaultconfigs/".to_string());
         }
     }
     if copy_packs {
         for pack_dir in ["resourcepacks", "shaderpacks"] {
             let p_src = src_dir.join(pack_dir);
-            if p_src.exists() && copy_dir_recursive(&p_src, &dest_dir.join(pack_dir)).is_ok() {
+            if p_src.is_dir() && copy_dir_recursive(&p_src, &dest_dir.join(pack_dir)).is_ok() {
                 copied.push(format!("{}/", pack_dir));
             }
         }
     }
-    for extra_dir in [
-        "datapacks",
-        "screenshots",
-        "schematics",
-        "xaero",
-        "XaeroWaypoints",
-        "XaeroWorldMap",
-        "journeymap",
-    ] {
-        let e_src = src_dir.join(extra_dir);
-        if e_src.exists() && copy_dir_recursive(&e_src, &dest_dir.join(extra_dir)).is_ok() {
-            copied.push(format!("{}/", extra_dir));
+    if copy_options || copy_config {
+        for extra_dir in [
+            "datapacks",
+            "screenshots",
+            "schematics",
+            "xaero",
+            "XaeroWaypoints",
+            "XaeroWorldMap",
+            "journeymap",
+        ] {
+            let e_src = src_dir.join(extra_dir);
+            if e_src.is_dir() && copy_dir_recursive(&e_src, &dest_dir.join(extra_dir)).is_ok() {
+                copied.push(format!("{}/", extra_dir));
+            }
         }
     }
     copied
 }
 
-/// Scans an external directory (Prism, CurseForge, Modrinth, .minecraft)
-/// to detect Minecraft version, loader, mods count, and available configs.
+fn file_mtime_ms(path: &Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn parse_timestamp_value_ms(val: &Value) -> i64 {
+    if let Some(n) = val.as_i64() {
+        return if n > 0 && n < 10_000_000_000 {
+            n.saturating_mul(1000)
+        } else {
+            n.max(0)
+        };
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() || trimmed.starts_with("0001-") {
+            return 0;
+        }
+        if let Ok(n) = trimmed.parse::<i64>() {
+            return if n > 0 && n < 10_000_000_000 {
+                n.saturating_mul(1000)
+            } else {
+                n.max(0)
+            };
+        }
+        if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+            return dt.timestamp_millis().max(0);
+        }
+    }
+    0
+}
+
+fn normalize_detected_loader(raw: &str) -> &'static str {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.contains("neoforge") {
+        "neoforge"
+    } else if lower.contains("fabric") || lower.contains("quilt") {
+        "fabric"
+    } else if lower.contains("forge") {
+        "forge"
+    } else {
+        "vanilla"
+    }
+}
+
+fn compute_instance_last_played_ms(
+    inst_dir: &Path,
+    effective_game_dir: &Path,
+    metadata_ts_ms: i64,
+) -> i64 {
+    let mut best = metadata_ts_ms.max(0);
+
+    let opt = effective_game_dir.join("options.txt");
+    if opt.is_file() {
+        best = best.max(file_mtime_ms(&opt));
+    }
+
+    let latest_log = effective_game_dir.join("logs").join("latest.log");
+    if latest_log.is_file() {
+        best = best.max(file_mtime_ms(&latest_log));
+    }
+
+    let saves_dir = effective_game_dir.join("saves");
+    if let Ok(entries) = fs::read_dir(&saves_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let level_dat = p.join("level.dat");
+                if level_dat.is_file() {
+                    best = best.max(file_mtime_ms(&level_dat));
+                }
+            }
+        }
+    }
+
+    if best == 0 {
+        best = file_mtime_ms(inst_dir);
+    }
+    best
+}
+
+/// Scans an external directory (Prism, MultiMC, PolyMC, CurseForge, Modrinth, ATLauncher, GDLauncher, .minecraft)
+/// to detect Minecraft version, loader, mods count, last played metadata, and available configs.
 pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
     if !dir_path.exists() {
         return Err("Vybraná složka neexistuje.".to_string());
     }
 
     let mut detected_version = "26.3".to_string();
-    let mut detected_loader = "fabric".to_string();
+    let mut detected_loader = "vanilla".to_string();
+    let mut metadata_last_played_ms: i64 = 0;
     let instance_name = dir_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -434,24 +617,36 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
         .to_string();
     let mut name = instance_name;
 
-    // 1. Prism / MultiMC instance.cfg check
+    // 1. Prism / MultiMC / PolyMC instance.cfg check
     let instance_cfg_path = dir_path.join("instance.cfg");
-    if instance_cfg_path.exists() {
+    if instance_cfg_path.is_file() {
         if let Ok(content) = fs::read_to_string(&instance_cfg_path) {
             let re_ver = Regex::new(r"IntendedVersion=([^\r\n]+)").unwrap();
-            let re_name = Regex::new(r"name=([^\r\n]+)").unwrap();
+            let re_name = Regex::new(r"(?m)^name=([^\r\n]+)").unwrap();
+            let re_last_launch = Regex::new(r"(?m)^lastLaunchTime=(\d+)").unwrap();
             if let Some(cap) = re_ver.captures(&content) {
-                detected_version = cap[1].trim().to_string();
+                let v = cap[1].trim();
+                if !v.is_empty() {
+                    detected_version = v.to_string();
+                }
             }
             if let Some(cap) = re_name.captures(&content) {
-                name = cap[1].trim().to_string();
+                let n = cap[1].trim();
+                if !n.is_empty() {
+                    name = n.to_string();
+                }
+            }
+            if let Some(cap) = re_last_launch.captures(&content) {
+                if let Ok(ts) = cap[1].trim().parse::<i64>() {
+                    metadata_last_played_ms = metadata_last_played_ms.max(ts);
+                }
             }
         }
     }
 
-    // 2. mmc-pack.json check (MultiMC / Prism component list)
+    // 2. mmc-pack.json check (MultiMC / Prism / PolyMC component list)
     let mmc_pack_path = dir_path.join("mmc-pack.json");
-    if mmc_pack_path.exists() {
+    if mmc_pack_path.is_file() {
         if let Ok(content) = fs::read_to_string(&mmc_pack_path) {
             if let Ok(json_data) = serde_json::from_str::<Value>(&content) {
                 if let Some(components) = json_data.get("components").and_then(|c| c.as_array()) {
@@ -463,9 +658,11 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
                             .unwrap_or("");
                         if uid == "net.minecraft" {
                             if let Some(ver) = comp.get("version").and_then(|v| v.as_str()) {
-                                detected_version = ver.to_string();
+                                if !ver.trim().is_empty() {
+                                    detected_version = ver.trim().to_string();
+                                }
                             }
-                        } else if uid == "net.fabricmc.fabric-loader" {
+                        } else if uid == "net.fabricmc.fabric-loader" || uid == "org.quiltmc.quilt-loader" {
                             detected_loader = "fabric".to_string();
                         } else if uid == "net.minecraftforge" {
                             detected_loader = "forge".to_string();
@@ -480,44 +677,87 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
 
     // 3. CurseForge minecraftinstance.json
     let curse_json_path = dir_path.join("minecraftinstance.json");
-    if curse_json_path.exists() {
+    if curse_json_path.is_file() {
         if let Ok(content) = fs::read_to_string(&curse_json_path) {
             if let Ok(c_data) = serde_json::from_str::<Value>(&content) {
                 if let Some(gv) = c_data.get("gameVersion").and_then(|v| v.as_str()) {
-                    detected_version = gv.to_string();
+                    if !gv.trim().is_empty() {
+                        detected_version = gv.trim().to_string();
+                    }
                 }
                 if let Some(c_name) = c_data.get("name").and_then(|v| v.as_str()) {
-                    name = c_name.to_string();
+                    if !c_name.trim().is_empty() {
+                        name = c_name.trim().to_string();
+                    }
                 }
                 if let Some(b_name) = c_data
                     .pointer("/baseModLoader/name")
                     .and_then(|v| v.as_str())
                 {
-                    let b_lower = b_name.to_lowercase();
-                    if b_lower.contains("fabric") || b_lower.contains("quilt") {
-                        detected_loader = "fabric".to_string();
-                    } else if b_lower.contains("neoforge") {
-                        detected_loader = "neoforge".to_string();
-                    } else if b_lower.contains("forge") {
-                        detected_loader = "forge".to_string();
+                    detected_loader = normalize_detected_loader(b_name).to_string();
+                }
+                if let Some(lp) = c_data.get("lastPlayed") {
+                    metadata_last_played_ms = metadata_last_played_ms.max(parse_timestamp_value_ms(lp));
+                }
+            }
+        }
+    }
+
+    // 4. Modrinth App profile.json
+    let modrinth_profile_path = dir_path.join("profile.json");
+    if modrinth_profile_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&modrinth_profile_path) {
+            if let Ok(m_data) = serde_json::from_str::<Value>(&content) {
+                if let Some(m_name) = m_data
+                    .pointer("/metadata/name")
+                    .or_else(|| m_data.get("name"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !m_name.trim().is_empty() {
+                        name = m_name.trim().to_string();
+                    }
+                }
+                if let Some(gv) = m_data
+                    .pointer("/metadata/game_version")
+                    .or_else(|| m_data.get("game_version"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !gv.trim().is_empty() {
+                        detected_version = gv.trim().to_string();
+                    }
+                }
+                if let Some(ldr) = m_data
+                    .pointer("/metadata/loader")
+                    .or_else(|| m_data.get("loader"))
+                    .and_then(|v| v.as_str())
+                {
+                    detected_loader = normalize_detected_loader(ldr).to_string();
+                }
+                for ts_ptr in ["/metadata/last_played", "/last_played", "/metadata/date_modified", "/date_modified"] {
+                    if let Some(ts_val) = m_data.pointer(ts_ptr) {
+                        metadata_last_played_ms = metadata_last_played_ms.max(parse_timestamp_value_ms(ts_val));
                     }
                 }
             }
         }
     }
 
-    // 4. Modrinth modrinth.index.json
+    // 5. Modrinth modrinth.index.json
     let modrinth_index_path = dir_path.join("modrinth.index.json");
-    if modrinth_index_path.exists() {
+    if modrinth_index_path.is_file() {
         if let Ok(content) = fs::read_to_string(&modrinth_index_path) {
             if let Ok(m_data) = serde_json::from_str::<Value>(&content) {
-                if let Some(game) = m_data.get("game").and_then(|v| v.as_str()) {
-                    detected_version = game.to_string();
-                }
                 if let Some(m_name) = m_data.get("name").and_then(|v| v.as_str()) {
-                    name = m_name.to_string();
+                    if !m_name.trim().is_empty() {
+                        name = m_name.trim().to_string();
+                    }
                 }
                 if let Some(deps) = m_data.get("dependencies").and_then(|d| d.as_object()) {
+                    if let Some(mc_ver) = deps.get("minecraft").and_then(|v| v.as_str()) {
+                        if !mc_ver.trim().is_empty() {
+                            detected_version = mc_ver.trim().to_string();
+                        }
+                    }
                     if deps.contains_key("fabric-loader") || deps.contains_key("quilt-loader") {
                         detected_loader = "fabric".to_string();
                     } else if deps.contains_key("neoforge") {
@@ -530,13 +770,77 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
         }
     }
 
-    // Subdirectory check (support .minecraft or minecraft inside MultiMC / Prism)
+    // 6. ATLauncher instance.json
+    let atlauncher_json_path = dir_path.join("instance.json");
+    if atlauncher_json_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&atlauncher_json_path) {
+            if let Ok(a_data) = serde_json::from_str::<Value>(&content) {
+                if let Some(a_name) = a_data
+                    .pointer("/launcher/name")
+                    .or_else(|| a_data.get("name"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !a_name.trim().is_empty() {
+                        name = a_name.trim().to_string();
+                    }
+                }
+                if let Some(a_ver) = a_data.get("id").and_then(|v| v.as_str()) {
+                    let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
+                    if let Some(cap) = re_ver.captures(a_ver) {
+                        detected_version = cap[1].to_string();
+                    }
+                }
+                if let Some(ldr_type) = a_data
+                    .pointer("/launcher/loaderVersion/type")
+                    .and_then(|v| v.as_str())
+                {
+                    detected_loader = normalize_detected_loader(ldr_type).to_string();
+                }
+                if let Some(lp) = a_data
+                    .pointer("/launcher/lastPlayed")
+                    .or_else(|| a_data.get("lastPlayed"))
+                {
+                    metadata_last_played_ms = metadata_last_played_ms.max(parse_timestamp_value_ms(lp));
+                }
+            }
+        }
+    }
+
+    // 7. GDLauncher config.json
+    let gdl_json_path = dir_path.join("config.json");
+    if gdl_json_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&gdl_json_path) {
+            if let Ok(g_data) = serde_json::from_str::<Value>(&content) {
+                if g_data.get("loader").map(|v| v.is_object()).unwrap_or(false) {
+                    if let Some(mc_ver) = g_data
+                        .pointer("/loader/mcVersion")
+                        .and_then(|v| v.as_str())
+                    {
+                        if !mc_ver.trim().is_empty() {
+                            detected_version = mc_ver.trim().to_string();
+                        }
+                    }
+                    if let Some(ldr_type) = g_data
+                        .pointer("/loader/loaderType")
+                        .and_then(|v| v.as_str())
+                    {
+                        detected_loader = normalize_detected_loader(ldr_type).to_string();
+                    }
+                    if let Some(lp) = g_data.get("lastPlayed") {
+                        metadata_last_played_ms = metadata_last_played_ms.max(parse_timestamp_value_ms(lp));
+                    }
+                }
+            }
+        }
+    }
+
+    // Subdirectory check (support .minecraft or minecraft inside MultiMC / Prism / PolyMC, including Vanilla!)
     let mut effective_game_dir = dir_path.to_path_buf();
     let sub_mc = dir_path.join(".minecraft");
     let sub_mc_alt = dir_path.join("minecraft");
-    if sub_mc.exists() && sub_mc.join("mods").exists() {
+    if sub_mc.is_dir() {
         effective_game_dir = sub_mc;
-    } else if sub_mc_alt.exists() && sub_mc_alt.join("mods").exists() {
+    } else if sub_mc_alt.is_dir() {
         effective_game_dir = sub_mc_alt;
     }
 
@@ -544,7 +848,7 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
     let mods_dir = effective_game_dir.join("mods");
     let mut mod_count = 0;
     let mut mod_files = Vec::new();
-    if mods_dir.exists() {
+    if mods_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&mods_dir) {
             for entry in entries.flatten() {
                 let fname = entry.file_name().to_string_lossy().to_string();
@@ -573,6 +877,8 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
         }
     }
 
+    let last_played_ms = compute_instance_last_played_ms(dir_path, &effective_game_dir, metadata_last_played_ms);
+
     // Summarize packs, worlds, config & options via shared helper
     let mut obj = json!({
         "originalDir": dir_path.to_string_lossy(),
@@ -581,7 +887,8 @@ pub fn scan_instance_directory(dir_path: &Path) -> Result<Value, String> {
         "detectedVersion": detected_version,
         "detectedLoader": detected_loader,
         "modCount": mod_count,
-        "modFiles": mod_files.into_iter().take(50).collect::<Vec<_>>()
+        "modFiles": mod_files.into_iter().take(50).collect::<Vec<_>>(),
+        "lastPlayedMs": last_played_ms
     });
     if let Some(map) = obj.as_object_mut() {
         map.extend(summarize_instance_assets(&effective_game_dir));
@@ -630,9 +937,13 @@ fn summarize_instance_assets(effective_game_dir: &Path) -> serde_json::Map<Strin
     let screenshots_count = count_visible_entries(&effective_game_dir.join("screenshots"));
     let datapacks_count = count_visible_entries(&effective_game_dir.join("datapacks"));
 
-    let has_config = effective_game_dir.join("config").exists();
-    let has_options = effective_game_dir.join("options.txt").exists();
-    let has_shaderpacks = effective_game_dir.join("shaderpacks").exists();
+    let has_config = effective_game_dir.join("config").is_dir();
+    let has_options = effective_game_dir.join("options.txt").is_file();
+    let has_servers = effective_game_dir.join("servers.dat").is_file();
+    let has_hotbar = effective_game_dir.join("hotbar.nbt").is_file();
+    let has_options_of = effective_game_dir.join("optionsof.txt").is_file();
+    let has_options_shaders = effective_game_dir.join("optionsshaders.txt").is_file();
+    let has_shaderpacks = effective_game_dir.join("shaderpacks").is_dir();
     let has_screenshots = screenshots_count > 0;
     let has_datapacks = datapacks_count > 0;
     let has_maps = ["xaero", "XaeroWaypoints", "XaeroWorldMap", "journeymap"]
@@ -640,13 +951,22 @@ fn summarize_instance_assets(effective_game_dir: &Path) -> serde_json::Map<Strin
         .any(|d| effective_game_dir.join(d).exists());
 
     let mut map = serde_json::Map::new();
+    // Legacy keys (kept for full backward compatibility with manual import modal)
     map.insert("rpCount".to_string(), json!(rp_count));
     map.insert("spCount".to_string(), json!(sp_count));
     map.insert("worldsCount".to_string(), json!(worlds_count));
     map.insert("screenshotsCount".to_string(), json!(screenshots_count));
     map.insert("datapacksCount".to_string(), json!(datapacks_count));
+    // Canonical keys for onboarding / batch import contract
+    map.insert("worldCount".to_string(), json!(worlds_count));
+    map.insert("resourcePackCount".to_string(), json!(rp_count));
+    map.insert("shaderPackCount".to_string(), json!(sp_count));
     map.insert("hasConfig".to_string(), json!(has_config));
     map.insert("hasOptions".to_string(), json!(has_options));
+    map.insert("hasServers".to_string(), json!(has_servers));
+    map.insert("hasHotbar".to_string(), json!(has_hotbar));
+    map.insert("hasOptionsOf".to_string(), json!(has_options_of));
+    map.insert("hasOptionsShaders".to_string(), json!(has_options_shaders));
     map.insert("hasShaderpacks".to_string(), json!(has_shaderpacks));
     map.insert("hasScreenshots".to_string(), json!(has_screenshots));
     map.insert("hasDatapacks".to_string(), json!(has_datapacks));
@@ -667,38 +987,121 @@ fn emit_transfer_progress(app: Option<&AppHandle>, event: &str, stage: &str, sta
     }
 }
 
-/// Automatically discovers profiles and instances across installed launchers
-/// (.minecraft, Lunar, Prism, MultiMC, Modrinth, CurseForge).
-pub fn discover_installed_profiles() -> Vec<Value> {
-    let mut candidates: Vec<Value> = Vec::new();
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let mut seen_dirs: HashSet<String> = HashSet::new();
+fn emit_import_batch_progress(
+    app: Option<&AppHandle>,
+    current: usize,
+    total: usize,
+    name: &str,
+    stage: &str,
+    status: &str,
+    percent: u32,
+) {
+    if let Some(a) = app {
+        let _ = a.emit(
+            "import-progress",
+            json!({
+                "current": current,
+                "total": total,
+                "name": name,
+                "stage": stage,
+                "status": status,
+                "percent": percent.min(100)
+            }),
+        );
+    }
+}
 
-    let mut add_candidate = |cand: Value| {
-        if let Some(game_dir) = cand.get("gameDir").and_then(|g| g.as_str()) {
-            let norm = game_dir.trim().to_lowercase();
-            if !seen_dirs.contains(&norm) {
-                seen_dirs.insert(norm);
-                candidates.push(cand);
+fn resolve_official_version_id(raw_v_id: &str, mc_dir: &Path) -> String {
+    let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
+    if let Some(cap) = re_ver.captures(raw_v_id) {
+        return cap[1].to_string();
+    }
+    let lower = raw_v_id.trim().to_ascii_lowercase();
+    if !lower.is_empty() && lower != "latest-release" && lower != "latest-snapshot" {
+        return raw_v_id.trim().to_string();
+    }
+    // Inspect newest numeric folder in .minecraft/versions/ when profile uses "latest-release"
+    let versions_dir = mc_dir.join("versions");
+    if let Ok(entries) = fs::read_dir(&versions_dir) {
+        let mut best: Option<(i64, String)> = None;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
             }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if let Some(cap) = re_ver.captures(&fname) {
+                let mt = file_mtime_ms(&p);
+                if best.as_ref().map(|(b, _)| mt > *b).unwrap_or(true) {
+                    best = Some((mt, cap[1].to_string()));
+                }
+            }
+        }
+        if let Some((_, ver)) = best {
+            return ver;
+        }
+    }
+    crate::config::LATEST_SUPPORTED_MC_VERSION.to_string()
+}
+
+/// Automatically discovers profiles and instances across installed Windows & Linux launchers
+/// (Official .minecraft, Lunar, Prism, MultiMC, PolyMC, Modrinth, CurseForge, ATLauncher, GDLauncher, Feather).
+pub fn discover_installed_profiles(limit: Option<usize>) -> Vec<Value> {
+    let mut raw_candidates: Vec<Value> = Vec::new();
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let own_base_dir = get_default_game_dir();
+    let own_base_canon = fs::canonicalize(&own_base_dir).unwrap_or_else(|_| own_base_dir.clone());
+
+    let push_scanned_instance = |candidates: &mut Vec<Value>,
+                                 id_prefix: &str,
+                                 source_name: &str,
+                                 source_icon: &str,
+                                 inst_dir: &Path,
+                                 sub_name: &str| {
+        if let Ok(scan) = scan_instance_directory(inst_dir) {
+            let eff_dir = scan
+                .get("effectiveGameDir")
+                .and_then(|v| v.as_str())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| inst_dir.to_path_buf());
+            let ts = scan
+                .get("lastPlayedMs")
+                .and_then(|v| v.as_i64())
+                .unwrap_or_else(|| compute_instance_last_played_ms(inst_dir, &eff_dir, 0));
+
+            candidates.push(json!({
+                "id": format!("{}-{}", id_prefix, sub_name),
+                "source": source_name,
+                "sourceIcon": source_icon,
+                "name": scan.get("name").and_then(|v| v.as_str()).unwrap_or(sub_name),
+                "version": scan.get("detectedVersion").and_then(|v| v.as_str()).unwrap_or("26.3"),
+                "loader": scan.get("detectedLoader").and_then(|v| v.as_str()).unwrap_or("vanilla"),
+                "gameDir": eff_dir.to_string_lossy(),
+                "sourceDir": inst_dir.to_string_lossy(),
+                "modCount": scan.get("modCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                "lastPlayedMs": ts,
+                "lastPlayedTimestamp": ts,
+                "lastPlayedFormatted": format_discovered_last_played(ts)
+            }));
         }
     };
 
-    // ── 1. Vanilla Minecraft (.minecraft) ──────────────────────────────────
-    let mut dot_mc_paths = vec![
-        home.join(".minecraft"),
-        home.join(".var/app/com.mojang.Minecraft/.minecraft"),
-    ];
-    if cfg!(target_os = "windows") {
+    // ── 1. Official Minecraft Launcher (.minecraft) ────────────────────────
+    let mut dot_mc_paths: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
         if let Ok(appdata) = std::env::var("APPDATA") {
             dot_mc_paths.push(PathBuf::from(appdata).join(".minecraft"));
         }
-    } else if cfg!(target_os = "macos") {
-        dot_mc_paths.push(home.join("Library/Application Support/minecraft"));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        dot_mc_paths.push(home.join(".minecraft"));
+        dot_mc_paths.push(home.join(".var/app/com.mojang.Minecraft/.minecraft"));
     }
 
     for mc_dir in dot_mc_paths {
-        if !mc_dir.exists() {
+        if !mc_dir.is_dir() {
             continue;
         }
 
@@ -706,9 +1109,10 @@ pub fn discover_installed_profiles() -> Vec<Value> {
             mc_dir.join("launcher_profiles.json"),
             mc_dir.join("launcher_profiles_microsoft_store.json"),
         ];
+        let mut found_official_profile = false;
 
         for pf in profiles_files {
-            if !pf.exists() {
+            if !pf.is_file() {
                 continue;
             }
             if let Ok(content) = fs::read_to_string(&pf) {
@@ -718,6 +1122,8 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                             let p_name = prof
                                 .get("name")
                                 .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
                                 .unwrap_or(prof_key);
                             let v_id = prof
                                 .get("lastVersionId")
@@ -734,30 +1140,22 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                                 detected_loader = "forge";
                             }
 
-                            let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
-                            let detected_version = re_ver
-                                .captures(v_id)
-                                .map(|c| c[1].to_string())
-                                .unwrap_or_else(|| {
-                                    if !v_id.is_empty() {
-                                        v_id.to_string()
-                                    } else {
-                                        "26.3".to_string()
-                                    }
-                                });
+                            let detected_version = resolve_official_version_id(v_id, &mc_dir);
 
                             let effective_dir = prof
                                 .get("gameDir")
                                 .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
                                 .map(PathBuf::from)
                                 .unwrap_or_else(|| mc_dir.clone());
-                            if !effective_dir.exists() {
+                            if !effective_dir.is_dir() {
                                 continue;
                             }
 
                             let mut mod_count = 0;
                             let mods_path = effective_dir.join("mods");
-                            if mods_path.exists() {
+                            if mods_path.is_dir() {
                                 if let Ok(entries) = fs::read_dir(&mods_path) {
                                     mod_count = entries
                                         .flatten()
@@ -774,26 +1172,14 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                                 detected_loader = "fabric";
                             }
 
-                            let mut ts: i64 = 0;
-                            if let Some(last_used) =
-                                prof.get("lastUsed").and_then(|v| v.as_str())
-                            {
-                                if let Ok(parsed) = DateTime::parse_from_rfc3339(last_used) {
-                                    ts = parsed.timestamp_millis();
-                                }
-                            }
-                            if ts == 0 {
-                                if let Ok(meta) = fs::metadata(effective_dir.join("options.txt")) {
-                                    if let Ok(mtime) = meta.modified() {
-                                        ts = mtime
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .map(|d| d.as_millis() as i64)
-                                            .unwrap_or(0);
-                                    }
-                                }
-                            }
+                            let meta_ts = prof
+                                .get("lastUsed")
+                                .map(parse_timestamp_value_ms)
+                                .unwrap_or(0);
+                            let ts = compute_instance_last_played_ms(&effective_dir, &effective_dir, meta_ts);
 
-                            add_candidate(json!({
+                            found_official_profile = true;
+                            raw_candidates.push(json!({
                                 "id": format!("vanilla-{}", prof_key),
                                 "source": "Minecraft Launcher",
                                 "sourceIcon": "minecraft",
@@ -801,7 +1187,9 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                                 "version": detected_version,
                                 "loader": detected_loader,
                                 "gameDir": effective_dir.to_string_lossy(),
+                                "sourceDir": effective_dir.to_string_lossy(),
                                 "modCount": mod_count,
+                                "lastPlayedMs": ts,
                                 "lastPlayedTimestamp": ts,
                                 "lastPlayedFormatted": format_discovered_last_played(ts)
                             }));
@@ -810,109 +1198,127 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                 }
             }
         }
-    }
 
-    // ── 2. Lunar Client (.lunarclient) ─────────────────────────────────────
-    let mut lunar_roots = vec![home.join(".lunarclient")];
-    if cfg!(target_os = "windows") {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            lunar_roots.push(PathBuf::from(appdata).join(".lunarclient"));
-        }
-    }
-
-    for l_root in lunar_roots {
-        let multiver_dir = l_root.join("offline/multiver");
-        if multiver_dir.exists() {
-            if let Ok(entries) = fs::read_dir(&multiver_dir) {
-                for sub in entries.flatten() {
-                    let sub_path = sub.path();
-                    if !sub_path.is_dir() {
-                        continue;
-                    }
-                    let sub_name = sub.file_name().to_string_lossy().to_string();
-                    let v_clean = sub_name.trim_start_matches('v').replace('_', ".");
-                    let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
-                    let detected_version = re_ver
-                        .captures(&v_clean)
-                        .map(|c| c[1].to_string())
-                        .unwrap_or(v_clean);
-
-                    let mut mod_count = 0;
-                    let mods_path = sub_path.join("mods");
-                    if mods_path.exists() {
-                        if let Ok(m_entries) = fs::read_dir(&mods_path) {
-                            mod_count = m_entries
-                                .flatten()
-                                .filter(|e| {
-                                    e.file_name()
-                                        .to_string_lossy()
-                                        .to_lowercase()
-                                        .ends_with(".jar")
-                                })
-                                .count();
-                        }
-                    }
-
-                    let mut ts: i64 = 0;
-                    let opt_path = sub_path.join("options.txt");
-                    let stat_path = if opt_path.exists() {
-                        opt_path
-                    } else {
-                        sub_path.clone()
-                    };
-                    if let Ok(meta) = fs::metadata(&stat_path) {
-                        if let Ok(mtime) = meta.modified() {
-                            ts = mtime
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
-                        }
-                    }
-
-                    add_candidate(json!({
-                        "id": format!("lunar-{}", sub_name),
-                        "source": "Lunar Client",
-                        "sourceIcon": "lunar",
-                        "name": format!("Lunar Client ({})", sub_name),
-                        "version": detected_version,
-                        "loader": "fabric",
-                        "gameDir": sub_path.to_string_lossy(),
-                        "modCount": mod_count,
-                        "lastPlayedTimestamp": ts,
-                        "lastPlayedFormatted": format_discovered_last_played(ts)
-                    }));
+        // Fallback when raw .minecraft exists without launcher_profiles*.json
+        if !found_official_profile {
+            let has_useful_data = mc_dir.join("options.txt").is_file()
+                || mc_dir.join("saves").is_dir()
+                || mc_dir.join("mods").is_dir()
+                || mc_dir.join("resourcepacks").is_dir();
+            if has_useful_data {
+                let mut mod_count = 0;
+                if let Ok(entries) = fs::read_dir(mc_dir.join("mods")) {
+                    mod_count = entries
+                        .flatten()
+                        .filter(|e| e.file_name().to_string_lossy().to_lowercase().ends_with(".jar"))
+                        .count();
                 }
+                let detected_version = resolve_official_version_id("", &mc_dir);
+                let detected_loader = if mod_count > 0 { "fabric" } else { "vanilla" };
+                let ts = compute_instance_last_played_ms(&mc_dir, &mc_dir, 0);
+                raw_candidates.push(json!({
+                    "id": "vanilla-default",
+                    "source": "Minecraft Launcher",
+                    "sourceIcon": "minecraft",
+                    "name": "Minecraft (.minecraft)",
+                    "version": detected_version,
+                    "loader": detected_loader,
+                    "gameDir": mc_dir.to_string_lossy(),
+                    "sourceDir": mc_dir.to_string_lossy(),
+                    "modCount": mod_count,
+                    "lastPlayedMs": ts,
+                    "lastPlayedTimestamp": ts,
+                    "lastPlayedFormatted": format_discovered_last_played(ts)
+                }));
             }
         }
     }
 
-    // ── 3. Prism Launcher & MultiMC ────────────────────────────────────────
-    let mut prism_roots = vec![
-        home.join(".local/share/PrismLauncher/instances"),
-        home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"),
-        home.join(".local/share/multimc/instances"),
-        home.join("MultiMC/instances"),
-    ];
-    if cfg!(target_os = "windows") {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            prism_roots.push(PathBuf::from(&appdata).join("PrismLauncher/instances"));
-            prism_roots.push(PathBuf::from(&appdata).join("MultiMC/instances"));
+    // ── 2. Lunar Client (.lunarclient) ─────────────────────────────────────
+    let lunar_root = home.join(".lunarclient");
+    let multiver_dir = lunar_root.join("offline/multiver");
+    let lunar_settings_opt = lunar_root.join("settings/game/options.txt");
+    let lunar_settings_ts = if lunar_settings_opt.is_file() {
+        file_mtime_ms(&lunar_settings_opt)
+    } else {
+        0
+    };
+    if multiver_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&multiver_dir) {
+            for sub in entries.flatten() {
+                let sub_path = sub.path();
+                if !sub_path.is_dir() {
+                    continue;
+                }
+                let sub_name = sub.file_name().to_string_lossy().to_string();
+                let v_clean = sub_name.trim_start_matches('v').replace('_', ".");
+                let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
+                let detected_version = re_ver
+                    .captures(&v_clean)
+                    .map(|c| c[1].to_string())
+                    .unwrap_or(v_clean);
+
+                let mut mod_count = 0;
+                let mods_path = sub_path.join("mods");
+                if mods_path.is_dir() {
+                    if let Ok(m_entries) = fs::read_dir(&mods_path) {
+                        mod_count = m_entries
+                            .flatten()
+                            .filter(|e| {
+                                e.file_name()
+                                    .to_string_lossy()
+                                    .to_lowercase()
+                                    .ends_with(".jar")
+                            })
+                            .count();
+                    }
+                }
+
+                let ts = compute_instance_last_played_ms(&sub_path, &sub_path, lunar_settings_ts);
+
+                raw_candidates.push(json!({
+                    "id": format!("lunar-{}", sub_name),
+                    "source": "Lunar Client",
+                    "sourceIcon": "lunar",
+                    "name": format!("Lunar Client ({})", sub_name),
+                    "version": detected_version,
+                    "loader": "fabric",
+                    "gameDir": sub_path.to_string_lossy(),
+                    "sourceDir": sub_path.to_string_lossy(),
+                    "modCount": mod_count,
+                    "lastPlayedMs": ts,
+                    "lastPlayedTimestamp": ts,
+                    "lastPlayedFormatted": format_discovered_last_played(ts)
+                }));
+            }
         }
     }
 
-    for p_root in prism_roots {
-        if !p_root.exists() {
+    // ── 3. Prism Launcher, MultiMC & PolyMC ────────────────────────────────
+    let mut prism_roots: Vec<(PathBuf, &str, &str, &str)> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let ap = PathBuf::from(&appdata);
+            prism_roots.push((ap.join("PrismLauncher/instances"), "prism", "Prism Launcher", "prism"));
+            prism_roots.push((ap.join("MultiMC/instances"), "multimc", "MultiMC", "prism"));
+            prism_roots.push((ap.join("PolyMC/instances"), "polymc", "PolyMC", "prism"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        prism_roots.push((home.join(".local/share/PrismLauncher/instances"), "prism", "Prism Launcher", "prism"));
+        prism_roots.push((home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"), "prism", "Prism Launcher", "prism"));
+        prism_roots.push((home.join(".local/share/multimc/instances"), "multimc", "MultiMC", "prism"));
+        prism_roots.push((home.join("MultiMC/instances"), "multimc", "MultiMC", "prism"));
+        prism_roots.push((home.join(".local/share/PolyMC/instances"), "polymc", "PolyMC", "prism"));
+        prism_roots.push((home.join(".var/app/org.polymc.PolyMC/data/PolyMC/instances"), "polymc", "PolyMC", "prism"));
+    }
+
+    for (p_root, id_prefix, source_name, source_icon) in prism_roots {
+        if !p_root.is_dir() {
             continue;
         }
-        let is_prism = p_root
-            .to_string_lossy()
-            .to_lowercase()
-            .contains("prism");
-        let source_name = if is_prism {
-            "Prism Launcher"
-        } else {
-            "MultiMC"
-        };
         if let Ok(entries) = fs::read_dir(&p_root) {
             for sub in entries.flatten() {
                 let inst_dir = sub.path();
@@ -920,59 +1326,39 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                 if !inst_dir.is_dir() || sub_name.starts_with('.') {
                     continue;
                 }
-                if let Ok(scan) = scan_instance_directory(&inst_dir) {
-                    let mut ts: i64 = 0;
-                    let eff_dir = scan
-                        .get("effectiveGameDir")
-                        .and_then(|v| v.as_str())
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| inst_dir.clone());
-                    let opt_path = eff_dir.join("options.txt");
-                    let stat_path = if opt_path.exists() {
-                        opt_path
-                    } else {
-                        inst_dir.clone()
-                    };
-                    if let Ok(meta) = fs::metadata(&stat_path) {
-                        if let Ok(mtime) = meta.modified() {
-                            ts = mtime
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
-                        }
-                    }
-
-                    add_candidate(json!({
-                        "id": format!("prism-{}", sub_name),
-                        "source": source_name,
-                        "sourceIcon": "prism",
-                        "name": scan.get("name").and_then(|v| v.as_str()).unwrap_or(&sub_name),
-                        "version": scan.get("detectedVersion").and_then(|v| v.as_str()).unwrap_or("26.3"),
-                        "loader": scan.get("detectedLoader").and_then(|v| v.as_str()).unwrap_or("fabric"),
-                        "gameDir": eff_dir.to_string_lossy(),
-                        "modCount": scan.get("modCount").and_then(|v| v.as_u64()).unwrap_or(0),
-                        "lastPlayedTimestamp": ts,
-                        "lastPlayedFormatted": format_discovered_last_played(ts)
-                    }));
-                }
+                push_scanned_instance(
+                    &mut raw_candidates,
+                    id_prefix,
+                    source_name,
+                    source_icon,
+                    &inst_dir,
+                    &sub_name,
+                );
             }
         }
     }
 
-    // ── 4. Modrinth App ────────────────────────────────────────────────────
-    let mut modrinth_roots = vec![
-        home.join(".local/share/ModrinthApp/profiles"),
-        home.join(".var/app/com.modrinth.ModrinthApp/data/ModrinthApp/profiles"),
-        home.join(".config/ModrinthApp/profiles"),
-    ];
-    if cfg!(target_os = "windows") {
+    // ── 4. Modrinth App (ModrinthApp & legacy com.modrinth.theseus) ────────
+    let mut modrinth_roots: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
         if let Ok(appdata) = std::env::var("APPDATA") {
-            modrinth_roots.push(PathBuf::from(appdata).join("ModrinthApp/profiles"));
+            let ap = PathBuf::from(&appdata);
+            modrinth_roots.push(ap.join("ModrinthApp/profiles"));
+            modrinth_roots.push(ap.join("com.modrinth.theseus/profiles"));
         }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        modrinth_roots.push(home.join(".local/share/ModrinthApp/profiles"));
+        modrinth_roots.push(home.join(".var/app/com.modrinth.ModrinthApp/data/ModrinthApp/profiles"));
+        modrinth_roots.push(home.join(".config/ModrinthApp/profiles"));
+        modrinth_roots.push(home.join(".local/share/com.modrinth.theseus/profiles"));
+        modrinth_roots.push(home.join(".config/com.modrinth.theseus/profiles"));
     }
 
     for m_root in modrinth_roots {
-        if !m_root.exists() {
+        if !m_root.is_dir() {
             continue;
         }
         if let Ok(entries) = fs::read_dir(&m_root) {
@@ -982,59 +1368,37 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                 if !prof_dir.is_dir() || sub_name.starts_with('.') {
                     continue;
                 }
-                if let Ok(scan) = scan_instance_directory(&prof_dir) {
-                    let mut ts: i64 = 0;
-                    let eff_dir = scan
-                        .get("effectiveGameDir")
-                        .and_then(|v| v.as_str())
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| prof_dir.clone());
-                    let opt_path = eff_dir.join("options.txt");
-                    let stat_path = if opt_path.exists() {
-                        opt_path
-                    } else {
-                        prof_dir.clone()
-                    };
-                    if let Ok(meta) = fs::metadata(&stat_path) {
-                        if let Ok(mtime) = meta.modified() {
-                            ts = mtime
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
-                        }
-                    }
-
-                    add_candidate(json!({
-                        "id": format!("modrinth-{}", sub_name),
-                        "source": "Modrinth App",
-                        "sourceIcon": "modrinth",
-                        "name": scan.get("name").and_then(|v| v.as_str()).unwrap_or(&sub_name),
-                        "version": scan.get("detectedVersion").and_then(|v| v.as_str()).unwrap_or("26.3"),
-                        "loader": scan.get("detectedLoader").and_then(|v| v.as_str()).unwrap_or("fabric"),
-                        "gameDir": eff_dir.to_string_lossy(),
-                        "modCount": scan.get("modCount").and_then(|v| v.as_u64()).unwrap_or(0),
-                        "lastPlayedTimestamp": ts,
-                        "lastPlayedFormatted": format_discovered_last_played(ts)
-                    }));
-                }
+                push_scanned_instance(
+                    &mut raw_candidates,
+                    "modrinth",
+                    "Modrinth App",
+                    "modrinth",
+                    &prof_dir,
+                    &sub_name,
+                );
             }
         }
     }
 
     // ── 5. CurseForge ──────────────────────────────────────────────────────
-    let mut curse_roots = vec![
-        home.join("curseforge/minecraft/Instances"),
-        home.join(".local/share/curseforge/minecraft/Instances"),
-        home.join("Documents/curseforge/minecraft/Instances"),
-    ];
-    if cfg!(target_os = "windows") {
+    let mut curse_roots: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
         if let Ok(userprofile) = std::env::var("USERPROFILE") {
-            curse_roots.push(PathBuf::from(userprofile).join("curseforge/minecraft/Instances"));
+            let up = PathBuf::from(&userprofile);
+            curse_roots.push(up.join("curseforge/minecraft/Instances"));
+            curse_roots.push(up.join("Documents/curseforge/minecraft/Instances"));
         }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        curse_roots.push(home.join("curseforge/minecraft/Instances"));
+        curse_roots.push(home.join(".local/share/curseforge/minecraft/Instances"));
+        curse_roots.push(home.join("Documents/curseforge/minecraft/Instances"));
     }
 
     for c_root in curse_roots {
-        if !c_root.exists() {
+        if !c_root.is_dir() {
             continue;
         }
         if let Ok(entries) = fs::read_dir(&c_root) {
@@ -1044,55 +1408,177 @@ pub fn discover_installed_profiles() -> Vec<Value> {
                 if !inst_dir.is_dir() || sub_name.starts_with('.') {
                     continue;
                 }
-                if let Ok(scan) = scan_instance_directory(&inst_dir) {
-                    let mut ts: i64 = 0;
-                    let eff_dir = scan
-                        .get("effectiveGameDir")
-                        .and_then(|v| v.as_str())
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| inst_dir.clone());
-                    let opt_path = eff_dir.join("options.txt");
-                    let stat_path = if opt_path.exists() {
-                        opt_path
-                    } else {
-                        inst_dir.clone()
-                    };
-                    if let Ok(meta) = fs::metadata(&stat_path) {
-                        if let Ok(mtime) = meta.modified() {
-                            ts = mtime
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
-                        }
-                    }
+                push_scanned_instance(
+                    &mut raw_candidates,
+                    "curse",
+                    "CurseForge",
+                    "curseforge",
+                    &inst_dir,
+                    &sub_name,
+                );
+            }
+        }
+    }
 
-                    add_candidate(json!({
-                        "id": format!("curse-{}", sub_name),
-                        "source": "CurseForge",
-                        "sourceIcon": "curseforge",
-                        "name": scan.get("name").and_then(|v| v.as_str()).unwrap_or(&sub_name),
-                        "version": scan.get("detectedVersion").and_then(|v| v.as_str()).unwrap_or("26.3"),
-                        "loader": scan.get("detectedLoader").and_then(|v| v.as_str()).unwrap_or("fabric"),
-                        "gameDir": eff_dir.to_string_lossy(),
-                        "modCount": scan.get("modCount").and_then(|v| v.as_u64()).unwrap_or(0),
-                        "lastPlayedTimestamp": ts,
-                        "lastPlayedFormatted": format_discovered_last_played(ts)
-                    }));
+    // ── 6. ATLauncher ──────────────────────────────────────────────────────
+    let mut atlauncher_roots: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            atlauncher_roots.push(PathBuf::from(appdata).join("ATLauncher/instances"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        atlauncher_roots.push(home.join(".local/share/ATLauncher/instances"));
+        atlauncher_roots.push(home.join(".var/app/com.atlauncher.ATLauncher/data/ATLauncher/instances"));
+    }
+
+    for at_root in atlauncher_roots {
+        if !at_root.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&at_root) {
+            for sub in entries.flatten() {
+                let inst_dir = sub.path();
+                let sub_name = sub.file_name().to_string_lossy().to_string();
+                if !inst_dir.is_dir() || sub_name.starts_with('.') {
+                    continue;
+                }
+                push_scanned_instance(
+                    &mut raw_candidates,
+                    "atlauncher",
+                    "ATLauncher",
+                    "atlauncher",
+                    &inst_dir,
+                    &sub_name,
+                );
+            }
+        }
+    }
+
+    // ── 7. GDLauncher (Next & Carbon) ──────────────────────────────────────
+    let mut gdl_roots: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let ap = PathBuf::from(&appdata);
+            gdl_roots.push(ap.join("gdlauncher_next/instances"));
+            gdl_roots.push(ap.join("gdlauncher_carbon/data/instances"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        gdl_roots.push(home.join(".config/gdlauncher_next/instances"));
+        gdl_roots.push(home.join(".config/gdlauncher_carbon/data/instances"));
+    }
+
+    for g_root in gdl_roots {
+        if !g_root.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&g_root) {
+            for sub in entries.flatten() {
+                let inst_dir = sub.path();
+                let sub_name = sub.file_name().to_string_lossy().to_string();
+                if !inst_dir.is_dir() || sub_name.starts_with('.') {
+                    continue;
+                }
+                push_scanned_instance(
+                    &mut raw_candidates,
+                    "gdlauncher",
+                    "GDLauncher",
+                    "gdlauncher",
+                    &inst_dir,
+                    &sub_name,
+                );
+            }
+        }
+    }
+
+    // ── 8. Feather Client (Windows %APPDATA%\.feather\user-mods) ───────────
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let feather_mods = PathBuf::from(&appdata).join(".feather/user-mods");
+            if feather_mods.is_dir() {
+                if let Ok(entries) = fs::read_dir(&feather_mods) {
+                    let re_ver = Regex::new(r"(\d+\.\d+(\.\d+)?)").unwrap();
+                    for sub in entries.flatten() {
+                        let sub_path = sub.path();
+                        if !sub_path.is_dir() {
+                            continue;
+                        }
+                        let sub_name = sub.file_name().to_string_lossy().to_string();
+                        let mod_count = fs::read_dir(&sub_path)
+                            .ok()
+                            .map(|rd| {
+                                rd.flatten()
+                                    .filter(|e| {
+                                        e.file_name()
+                                            .to_string_lossy()
+                                            .to_lowercase()
+                                            .ends_with(".jar")
+                                    })
+                                    .count()
+                            })
+                            .unwrap_or(0);
+                        if mod_count == 0 {
+                            continue;
+                        }
+                        let detected_version = re_ver
+                            .captures(&sub_name)
+                            .map(|c| c[1].to_string())
+                            .unwrap_or_else(|| sub_name.clone());
+                        let ts = file_mtime_ms(&sub_path);
+                        raw_candidates.push(json!({
+                            "id": format!("feather-{}", sub_name),
+                            "source": "Feather Client",
+                            "sourceIcon": "feather",
+                            "name": format!("Feather Client ({})", detected_version),
+                            "version": detected_version,
+                            "loader": "fabric",
+                            "gameDir": sub_path.to_string_lossy(),
+                            "sourceDir": sub_path.to_string_lossy(),
+                            "modCount": mod_count,
+                            "lastPlayedMs": ts,
+                            "lastPlayedTimestamp": ts,
+                            "lastPlayedFormatted": format_discovered_last_played(ts)
+                        }));
+                    }
                 }
             }
         }
     }
 
-    // Sort descending by lastPlayedTimestamp, enrich top 10 with shared asset summary
-    candidates.sort_by(|a, b| {
-        let ts_a = a.get("lastPlayedTimestamp").and_then(|v| v.as_i64()).unwrap_or(0);
-        let ts_b = b.get("lastPlayedTimestamp").and_then(|v| v.as_i64()).unwrap_or(0);
+    // Sort descending by lastPlayedMs FIRST so deduplication always keeps the most recently played profile per gameDir
+    raw_candidates.sort_by(|a, b| {
+        let ts_a = a.get("lastPlayedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+        let ts_b = b.get("lastPlayedMs").and_then(|v| v.as_i64()).unwrap_or(0);
         ts_b.cmp(&ts_a)
     });
 
-    candidates
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+    let mut deduped: Vec<Value> = Vec::new();
+    for cand in raw_candidates {
+        let Some(gd_str) = cand.get("gameDir").and_then(|g| g.as_str()) else {
+            continue;
+        };
+        let gd_path = PathBuf::from(gd_str);
+        let canon = fs::canonicalize(&gd_path).unwrap_or(gd_path);
+        if canon.starts_with(&own_base_canon) {
+            continue;
+        }
+        let norm = canon.to_string_lossy().trim().to_lowercase();
+        if seen_dirs.insert(norm) {
+            deduped.push(cand);
+        }
+    }
+
+    let max_items = limit.unwrap_or(10).clamp(1, 50);
+    deduped
         .into_iter()
-        .take(10)
+        .take(max_items)
         .map(|mut cand| {
             if let Some(gd) = cand.get("gameDir").and_then(|v| v.as_str()).map(PathBuf::from) {
                 let summary = summarize_instance_assets(&gd);
@@ -1125,12 +1611,72 @@ pub async fn import_profile_dialog(app: &AppHandle) -> Value {
     json!({ "canceled": true })
 }
 
-/// Confirms the import of an external instance into MYCHAL SMP Launcher.
-pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
+/// Copies external mods into `dest_mods`, handling both normal `mods/` folder layout
+/// and Feather Client's flat `user-mods/<ver>` directory layout.
+fn copy_external_mods(effective_dir: &Path, dest_mods: &Path) -> usize {
+    let mods_src = effective_dir.join("mods");
+    let source_dir = if mods_src.is_dir() {
+        mods_src
+    } else {
+        // Feather Client user-mods/<ver> stores JARs directly inside effective_dir
+        let has_direct_jars = fs::read_dir(effective_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let l = e.file_name().to_string_lossy().to_lowercase();
+                    l.ends_with(".jar") || l.ends_with(".jar.disabled")
+                })
+            })
+            .unwrap_or(false);
+        if has_direct_jars {
+            effective_dir.to_path_buf()
+        } else {
+            return 0;
+        }
+    };
+
+    let _ = fs::create_dir_all(dest_mods);
+    let mut imported_mod_count = 0usize;
+    if let Ok(entries) = fs::read_dir(&source_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let lower = fname.to_lowercase();
+            if lower.ends_with(".jar")
+                || lower.ends_with(".jar.disabled")
+                || fname == ".modrinth-registry.json"
+                || fname == ".mod_meta.json"
+            {
+                if fs::copy(entry.path(), dest_mods.join(&fname)).is_ok()
+                    && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"))
+                {
+                    imported_mod_count += 1;
+                }
+            }
+        }
+    }
+    imported_mod_count
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_single_external_profile_into_base(
+    app: Option<&AppHandle>,
+    base_dir: &Path,
+    cfg: &mut Value,
+    data: &Value,
+    profile_id: String,
+    should_seed_global: bool,
+    apply_global_ram: bool,
+    sync_live_servers_config: bool,
+    current_idx: usize,
+    total_count: usize,
+) -> Value {
     let source_dir = match data
         .get("sourceDir")
         .or_else(|| data.get("originalDir"))
+        .or_else(|| data.get("gameDir"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
     {
         Some(s) => PathBuf::from(s),
         None => return json!({ "success": false, "error": "Chybí zdrojová složka instance." }),
@@ -1139,132 +1685,256 @@ pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
     let effective_dir = data
         .get("effectiveDir")
         .or_else(|| data.get("effectiveGameDir"))
+        .or_else(|| data.get("gameDir"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| source_dir.clone());
+        .unwrap_or_else(|| {
+            let sub_mc = source_dir.join(".minecraft");
+            let sub_mc_alt = source_dir.join("minecraft");
+            if sub_mc.is_dir() {
+                sub_mc
+            } else if sub_mc_alt.is_dir() {
+                sub_mc_alt
+            } else {
+                source_dir.clone()
+            }
+        });
+
+    if !effective_dir.exists() {
+        return json!({
+            "success": false,
+            "error": format!("Zdrojová složka neexistuje: {}", effective_dir.display())
+        });
+    }
 
     let name = data
         .get("name")
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or("Importovaný profil")
         .to_string();
     let version = data
         .get("version")
         .or_else(|| data.get("detectedVersion"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or("26.3")
         .to_string();
     let loader = data
         .get("loader")
         .or_else(|| data.get("detectedLoader"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or("fabric")
         .to_string();
 
-    let timestamp = Utc::now().timestamp_millis();
-    let profile_id = format!("imported-{}", timestamp);
-    let base_dir = get_default_game_dir();
     let instance_dir = base_dir.join("instances").join(&profile_id);
-
     if let Err(e) = fs::create_dir_all(&instance_dir) {
         return json!({ "success": false, "error": format!("Nelze vytvořit složku instance: {}", e) });
     }
 
-    // Stage 1: Settings, options.txt, servers.dat, config/, datapacks, screenshots, maps
-    emit_transfer_progress(
+    let base_pct = ((current_idx.saturating_sub(1)) * 100 / total_count.max(1)) as u32;
+    let span_pct = (100 / total_count.max(1)).max(1) as u32;
+    let pct_at = |frac: u32| (base_pct + (span_pct * frac) / 100).min(99);
+
+    // Stage 1: Settings, options*, hotbar.nbt, servers.dat, config/, defaultconfigs/, screenshots, maps
+    emit_import_batch_progress(
         app,
-        "import-progress",
+        current_idx,
+        total_count,
+        &name,
         "settings",
         "Přenáším nastavení hry, configy, screenshoty a mapy...",
-        15,
+        pct_at(15),
     );
-    let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, true, true, false);
 
-    // Stage 2: Merge worlds into global shared saves folder and link instance saves -> shared saves
-    emit_transfer_progress(
-        app,
-        "import-progress",
-        "worlds",
-        "Migruji světy do sdíleného úložiště SMPClient...",
-        40,
-    );
-    let imported_worlds = merge_world_folders_into(&effective_dir.join("saves"), &base_dir.join("saves"), true);
-    let _ = ensure_shared_saves_link(&base_dir, &instance_dir);
+    if should_seed_global {
+        // Seed global shared/options.txt + instance options.txt (preserving imported video settings)
+        let opt_src = effective_dir.join("options.txt");
+        if opt_src.is_file() {
+            let shared_opt = base_dir.join("shared").join("options.txt");
+            if let Some(parent) = shared_opt.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::copy(&opt_src, &shared_opt);
+            if fs::copy(&opt_src, instance_dir.join("options.txt")).is_ok() {
+                let _ = fs::write(instance_dir.join(".smpclient_video_defaults_v1"), "1\n");
+            }
+        }
+        for extra_opt in ["optionsof.txt", "optionsshaders.txt", "hotbar.nbt"] {
+            let src = effective_dir.join(extra_opt);
+            if src.is_file() {
+                let _ = fs::copy(&src, instance_dir.join(extra_opt));
+            }
+        }
 
-    // Stage 3: Resource packs & shaders
-    emit_transfer_progress(
-        app,
-        "import-progress",
-        "packs",
-        "Přenáším resource packy a shader packy...",
-        65,
-    );
-    let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, false, false, true);
+        // Seed global shared/config/ (skipping selfnametag.json) and link instance_dir/config -> shared/config
+        let shared_cfg = base_dir.join("shared").join("config");
+        let _ = fs::create_dir_all(&shared_cfg);
+        let cfg_src = effective_dir.join("config");
+        if cfg_src.is_dir() {
+            let _ = copy_dir_recursive_skip_file(&cfg_src, &shared_cfg, "selfnametag.json");
+        }
+        let _ = ensure_shared_config_link(base_dir, &instance_dir);
+        let def_cfg_src = effective_dir.join("defaultconfigs");
+        if def_cfg_src.is_dir() {
+            let _ = copy_dir_recursive(&def_cfg_src, &instance_dir.join("defaultconfigs"));
+        }
 
-    // Stage 4: Copy mods (including disabled mods and Modrinth registries) + install core SMPClient mods
-    emit_transfer_progress(
-        app,
-        "import-progress",
-        "mods",
-        "Přenáším módy a nastavuji prostředí SMPClient...",
-        85,
-    );
-    let mods_src = effective_dir.join("mods");
-    let mut imported_mod_count = 0;
-    if mods_src.exists() {
-        let dest_mods = instance_dir.join("mods");
-        let _ = fs::create_dir_all(&dest_mods);
-        if let Ok(entries) = fs::read_dir(&mods_src) {
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_string();
-                let lower = fname.to_lowercase();
-                if lower.ends_with(".jar")
-                    || lower.ends_with(".jar.disabled")
-                    || fname == ".modrinth-registry.json"
-                    || fname == ".mod_meta.json"
-                {
-                    if fs::copy(entry.path(), dest_mods.join(&fname)).is_ok()
-                        && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"))
-                    {
-                        imported_mod_count += 1;
+        // Merge imported servers.dat into shared/servers.dat while preserving MYCHAL SMP defaults
+        let servers_src = effective_dir.join("servers.dat");
+        if servers_src.is_file() {
+            if sync_live_servers_config {
+                if let Some(default_srvs) = cfg.get("servers").and_then(|v| v.as_array()) {
+                    crate::mods::push_config_servers_to_shared_dat(default_srvs);
+                }
+                let _ = fs::copy(&servers_src, instance_dir.join("servers.dat"));
+                crate::mods::sync_shared_servers_before_launch(&instance_dir);
+                let _ = crate::mods::sync_servers_dat_into_config();
+                let refreshed = load_config();
+                if let Some(srvs) = refreshed.get("servers").cloned() {
+                    cfg["servers"] = srvs;
+                }
+            } else {
+                let _ = fs::copy(&servers_src, instance_dir.join("servers.dat"));
+                let shared_srv = base_dir.join("shared").join("servers.dat");
+                if !shared_srv.exists() {
+                    if let Some(parent) = shared_srv.parent() {
+                        let _ = fs::create_dir_all(parent);
                     }
+                    let _ = fs::copy(&servers_src, &shared_srv);
                 }
             }
         }
-    }
-    if loader == "fabric" {
-        let _ = crate::mods::ensure_core_smpclient_mods(None, &instance_dir, &loader);
+
+        // Copy extra per-profile directories (datapacks, screenshots, schematics, maps)
+        for extra_dir in [
+            "datapacks",
+            "screenshots",
+            "schematics",
+            "xaero",
+            "XaeroWaypoints",
+            "XaeroWorldMap",
+            "journeymap",
+        ] {
+            let e_src = effective_dir.join(extra_dir);
+            if e_src.is_dir() {
+                let _ = copy_dir_recursive(&e_src, &instance_dir.join(extra_dir));
+            }
+        }
+    } else {
+        // Isolated mode: keep ALL options/config/servers strictly inside instance_dir
+        // and write `.smpclient_isolated_config` so global shared/options.txt & shared/config/ are NEVER overwritten.
+        let _ = fs::write(instance_dir.join(crate::mods::ISOLATED_CONFIG_MARKER), "1\n");
+        let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, true, true, false);
+        if instance_dir.join("options.txt").is_file() {
+            let _ = fs::write(instance_dir.join(".smpclient_video_defaults_v1"), "1\n");
+        }
     }
 
-    let source_base = source_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("neznámo");
+    // Stage 2: Merge worlds non-destructively into shared saves folder & link saves/
+    emit_import_batch_progress(
+        app,
+        current_idx,
+        total_count,
+        &name,
+        "worlds",
+        "Migruji světy do sdíleného úložiště SMPClient...",
+        pct_at(40),
+    );
+    let imported_worlds =
+        merge_world_folders_into(&effective_dir.join("saves"), &base_dir.join("saves"), true);
+    let _ = ensure_shared_saves_link(base_dir, &instance_dir);
+
+    // Stage 3: Resource packs & shaders
+    emit_import_batch_progress(
+        app,
+        current_idx,
+        total_count,
+        &name,
+        "packs",
+        "Přenáším resource packy a shader packy...",
+        pct_at(65),
+    );
+    let _ = copy_extra_profile_assets(&effective_dir, &instance_dir, false, false, true);
+
+    // Stage 4: Copy mods + ensure OneConfig yields Right Shift
+    emit_import_batch_progress(
+        app,
+        current_idx,
+        total_count,
+        &name,
+        "mods",
+        "Přenáším módy a nastavuji prostředí SMPClient...",
+        pct_at(85),
+    );
+    let imported_mod_count = copy_external_mods(&effective_dir, &instance_dir.join("mods"));
+    if loader.eq_ignore_ascii_case("fabric") {
+        let _ = crate::mods::ensure_core_smpclient_mods(None, &instance_dir, &loader);
+    }
+    let _ = crate::mods::ensure_oneconfig_yields_right_shift(&instance_dir);
+
+    let source_label = data
+        .get("source")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            source_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("neznámo")
+        });
     let desc_str = if imported_worlds > 0 {
-        format!("Importováno z {} • {} módů • {} světů (sdíleno)", source_base, imported_mod_count, imported_worlds)
+        format!(
+            "Importováno z {} • {} módů • {} světů (sdíleno)",
+            source_label, imported_mod_count, imported_worlds
+        )
     } else {
-        format!("Importováno z {} • {} módů", source_base, imported_mod_count)
+        format!("Importováno z {} • {} módů", source_label, imported_mod_count)
     };
-    let mut cfg = load_config();
-    let default_ram_max = cfg
+
+    let global_ram_max = cfg
         .get("ramMax")
         .and_then(|v| v.as_u64())
+        .or_else(|| {
+            cfg.pointer("/ram/max")
+                .and_then(|v| v.as_u64())
+                .map(|mb| (mb / 1024).max(1))
+        })
         .filter(|&r| r >= 2)
         .unwrap_or(4);
+    let profile_ram_max = if apply_global_ram {
+        global_ram_max
+    } else {
+        data.get("ramMax")
+            .and_then(|v| v.as_u64())
+            .filter(|&r| r >= 2)
+            .unwrap_or(global_ram_max)
+    };
+
+    let isolated_config = !should_seed_global;
     let new_profile = json!({
         "id": profile_id,
         "name": name,
         "version": version,
         "loader": loader,
-        "ramMax": default_ram_max,
+        "ramMax": profile_ram_max,
         "isImported": true,
-        "optimizedChosen": if loader == "fabric" { "optimized" } else { "vanilla" },
+        "isolatedConfig": isolated_config,
+        "optimizedChosen": if loader.eq_ignore_ascii_case("fabric") { "optimized" } else { "vanilla" },
         "desc": desc_str,
         "icon": "import",
         "lastPlayed": "Právě importováno",
         "playtimeSeconds": 0,
         "gameDir": instance_dir.to_string_lossy()
     });
+
     let mut profiles = cfg
         .get("profiles")
         .and_then(|p| p.as_array())
@@ -1272,20 +1942,188 @@ pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
         .unwrap_or_default();
     profiles.insert(0, new_profile.clone());
     cfg["profiles"] = Value::Array(profiles);
-    cfg["activeProfileId"] = json!(profile_id);
-    cfg["version"] = json!(version);
-    cfg["loader"] = json!(loader);
-
-    save_config(&cfg);
-    emit_transfer_progress(app, "import-progress", "done", "Přenos do SMPClient dokončen!", 100);
 
     json!({
         "success": true,
         "profile": new_profile,
         "profileId": profile_id,
+        "isolatedConfig": isolated_config,
+        "seededGlobalConfig": should_seed_global,
         "importedModCount": imported_mod_count,
         "importedWorldCount": imported_worlds
     })
+}
+
+/// Confirms the import of a single external instance into MYCHAL SMP Launcher.
+pub fn confirm_import_profile(app: Option<&AppHandle>, data: &Value) -> Value {
+    let base_dir = get_default_game_dir();
+    let mut cfg = load_config();
+    let should_seed_global = !has_existing_global_mc_config(&base_dir);
+    let timestamp = Utc::now().timestamp_millis();
+    let profile_id = format!("imported-{}", timestamp);
+
+    let res = import_single_external_profile_into_base(
+        app,
+        &base_dir,
+        &mut cfg,
+        data,
+        profile_id.clone(),
+        should_seed_global,
+        true,
+        true,
+        1,
+        1,
+    );
+
+    if res.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        if let Some(prof) = res.get("profile") {
+            cfg["activeProfileId"] = json!(profile_id);
+            cfg["selectedProfile"] = json!(profile_id);
+            if let Some(v) = prof.get("version") {
+                cfg["version"] = v.clone();
+            }
+            if let Some(l) = prof.get("loader") {
+                cfg["loader"] = l.clone();
+            }
+        }
+        save_config(&cfg);
+        emit_import_batch_progress(
+            app,
+            1,
+            1,
+            res.pointer("/profile/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Profil"),
+            "done",
+            "Přenos do SMPClient dokončen!",
+            100,
+        );
+    }
+    res
+}
+
+/// Pure testable core for batch-importing external launcher profiles into `base_dir`.
+///
+/// Smart Global Config rule:
+/// - If `!has_existing_global_mc_config(base_dir) && profiles.len() == 1`: seeds SMPClient's
+///   global `shared/options.txt`, `shared/config/`, and `shared/servers.dat` without touching
+///   `launcher-config.json` optimization keys.
+/// - Otherwise (SMPClient already has global config OR importing 2+ profiles): keeps each imported
+///   profile's config/options/servers isolated inside its own `instance_dir` with `isolatedConfig: true`
+///   and `.smpclient_isolated_config`, never overwriting SMPClient's global config.
+pub fn import_external_profiles_batch_in_dir(
+    app: Option<&AppHandle>,
+    base_dir: &Path,
+    cfg: &mut Value,
+    data: &Value,
+    sync_live_servers_config: bool,
+) -> Value {
+    let profiles_input = match data.get("profiles").and_then(|v| v.as_array()) {
+        Some(arr) if !arr.is_empty() => arr,
+        _ => {
+            return json!({
+                "success": false,
+                "error": "Nebyl vybrán žádný profil k importu.",
+                "importedCount": 0,
+                "failedCount": 0,
+                "seededGlobalConfig": false,
+                "importedProfileIds": [],
+                "results": []
+            });
+        }
+    };
+
+    let apply_global_ram = data
+        .get("applyGlobalRam")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let total = profiles_input.len();
+    let should_seed_global = !has_existing_global_mc_config(base_dir) && total == 1;
+    let base_ts = Utc::now().timestamp_millis();
+
+    let mut imported_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut imported_profile_ids: Vec<String> = Vec::new();
+    let mut results: Vec<Value> = Vec::with_capacity(total);
+    let mut first_imported_profile: Option<Value> = None;
+
+    for (idx, item) in profiles_input.iter().enumerate() {
+        let profile_id = format!("imported-{}-{}", base_ts, idx + 1);
+        let res = import_single_external_profile_into_base(
+            app,
+            base_dir,
+            cfg,
+            item,
+            profile_id.clone(),
+            should_seed_global,
+            apply_global_ram,
+            sync_live_servers_config,
+            idx + 1,
+            total,
+        );
+        if res.get("success").and_then(|v| v.as_bool()) == Some(true) {
+            imported_count += 1;
+            imported_profile_ids.push(profile_id);
+            if first_imported_profile.is_none() {
+                first_imported_profile = res.get("profile").cloned();
+            }
+        } else {
+            failed_count += 1;
+        }
+        results.push(res);
+    }
+
+    // Set activeProfileId if launcher had no active profile yet (e.g. fresh Basic onboarding)
+    let has_active = cfg
+        .get("activeProfileId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some();
+    if !has_active {
+        if let Some(first_prof) = first_imported_profile {
+            if let Some(pid) = first_prof.get("id").and_then(|v| v.as_str()) {
+                cfg["activeProfileId"] = json!(pid);
+                cfg["selectedProfile"] = json!(pid);
+            }
+            if let Some(ver) = first_prof.get("version") {
+                cfg["version"] = ver.clone();
+            }
+            if let Some(ldr) = first_prof.get("loader") {
+                cfg["loader"] = ldr.clone();
+            }
+        }
+    }
+
+    emit_import_batch_progress(
+        app,
+        total,
+        total,
+        "",
+        "done",
+        "Import profilů dokončen!",
+        100,
+    );
+
+    json!({
+        "success": imported_count > 0,
+        "importedCount": imported_count,
+        "failedCount": failed_count,
+        "seededGlobalConfig": should_seed_global && imported_count > 0,
+        "importedProfileIds": imported_profile_ids,
+        "results": results
+    })
+}
+
+/// Batch-imports one or more discovered external launcher profiles into MYCHAL SMP Launcher.
+pub fn import_external_profiles_batch(app: Option<&AppHandle>, data: &Value) -> Value {
+    let base_dir = get_default_game_dir();
+    let mut cfg = load_config();
+    let res = import_external_profiles_batch_in_dir(app, &base_dir, &mut cfg, data, true);
+    if res.get("importedCount").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
+        save_config(&cfg);
+    }
+    res
 }
 
 fn read_pack_registry(dir: &Path) -> Value {
@@ -3758,6 +4596,230 @@ mod tests {
         assert!(shared_cfg.join("sodium-options.json").exists(), "shared config must survive profile deletion");
         assert!(shared_cfg.join("voicechat").join("voicechat-client.properties").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_has_existing_global_mc_config_detection() {
+        let base = make_temp_dir("global_cfg_detect");
+        assert!(!has_existing_global_mc_config(&base));
+
+        // selfnametag.json alone inside shared/config must NOT count as user MC config
+        fs::create_dir_all(base.join("shared").join("config")).unwrap();
+        fs::write(base.join("shared").join("config").join("selfnametag.json"), b"{}").unwrap();
+        assert!(!has_existing_global_mc_config(&base));
+
+        // A real mod config file in shared/config DOES count
+        fs::write(base.join("shared").join("config").join("sodium-options.json"), b"{}").unwrap();
+        assert!(has_existing_global_mc_config(&base));
+        fs::remove_file(base.join("shared").join("config").join("sodium-options.json")).unwrap();
+        assert!(!has_existing_global_mc_config(&base));
+
+        // shared/options.txt counts
+        fs::write(base.join("shared").join("options.txt"), b"fov:0.5\n").unwrap();
+        assert!(has_existing_global_mc_config(&base));
+        fs::remove_file(base.join("shared").join("options.txt")).unwrap();
+        assert!(!has_existing_global_mc_config(&base));
+
+        // Any existing instance options.txt counts
+        fs::create_dir_all(base.join("instances").join("fabric-26-4-1")).unwrap();
+        fs::write(base.join("instances").join("fabric-26-4-1").join("options.txt"), b"fov:0.2\n").unwrap();
+        assert!(has_existing_global_mc_config(&base));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_scan_instance_directory_prism_vanilla_resolves_dot_minecraft_and_loader() {
+        let inst = make_temp_dir("prism_vanilla");
+        fs::write(
+            inst.join("instance.cfg"),
+            "name=Vanilla Survival\nIntendedVersion=26.3\nlastLaunchTime=1735689600000\n",
+        )
+        .unwrap();
+        fs::write(
+            inst.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"26.3"}]}"#,
+        )
+        .unwrap();
+        // Vanilla Prism instance has .minecraft WITHOUT a mods/ folder!
+        let dot_mc = inst.join(".minecraft");
+        fs::create_dir_all(dot_mc.join("saves").join("HomeWorld")).unwrap();
+        fs::write(dot_mc.join("saves").join("HomeWorld").join("level.dat"), b"world").unwrap();
+        fs::write(dot_mc.join("options.txt"), b"fov:0.4\n").unwrap();
+        fs::write(dot_mc.join("servers.dat"), b"nbt").unwrap();
+        fs::write(dot_mc.join("hotbar.nbt"), b"hotbar").unwrap();
+
+        let scan = scan_instance_directory(&inst).expect("scan should succeed");
+        assert_eq!(scan["name"], json!("Vanilla Survival"));
+        assert_eq!(scan["detectedVersion"], json!("26.3"));
+        assert_eq!(scan["detectedLoader"], json!("vanilla"));
+        assert_eq!(PathBuf::from(scan["effectiveGameDir"].as_str().unwrap()), dot_mc);
+        assert_eq!(scan["worldCount"], json!(1));
+        assert_eq!(scan["worldsCount"], json!(1));
+        assert_eq!(scan["hasOptions"], json!(true));
+        assert_eq!(scan["hasServers"], json!(true));
+        assert_eq!(scan["hasHotbar"], json!(true));
+        assert!(scan["lastPlayedMs"].as_i64().unwrap() >= 1_735_689_600_000);
+
+        let _ = fs::remove_dir_all(&inst);
+    }
+
+    #[test]
+    fn test_batch_import_single_profile_seeds_global_config_without_touching_launcher_opts() {
+        let base = make_temp_dir("batch_seed_global");
+        let ext = make_temp_dir("ext_single");
+        fs::create_dir_all(ext.join("mods")).unwrap();
+        fs::create_dir_all(ext.join("config")).unwrap();
+        fs::create_dir_all(ext.join("saves").join("MyWorld")).unwrap();
+        fs::create_dir_all(ext.join("resourcepacks")).unwrap();
+        fs::create_dir_all(ext.join("shaderpacks")).unwrap();
+        fs::write(ext.join("mods").join("sodium.jar"), b"jar").unwrap();
+        fs::write(ext.join("config").join("sodium-options.json"), b"{\"fps\":true}").unwrap();
+        fs::write(ext.join("config").join("selfnametag.json"), b"{\"old\":true}").unwrap();
+        fs::write(ext.join("options.txt"), b"fov:0.75\nguiScale:2\n").unwrap();
+        fs::write(ext.join("optionsof.txt"), b"ofFogType:1\n").unwrap();
+        fs::write(ext.join("optionsshaders.txt"), b"shaderPack=Complementary.zip\n").unwrap();
+        fs::write(ext.join("hotbar.nbt"), b"hotbar-bytes").unwrap();
+        fs::write(ext.join("servers.dat"), b"srv-bytes").unwrap();
+        fs::write(ext.join("saves").join("MyWorld").join("level.dat"), b"lvl").unwrap();
+        fs::write(ext.join("resourcepacks").join("rp.zip"), b"rp").unwrap();
+        fs::write(ext.join("shaderpacks").join("sh.zip"), b"sh").unwrap();
+
+        let mut cfg = crate::config::default_config();
+        cfg["ramMax"] = json!(8);
+        cfg["deepOptimizations"] = json!(true);
+        cfg["jvmArgs"] = json!("-XX:+UseZGC");
+
+        let res = import_external_profiles_batch_in_dir(
+            None,
+            &base,
+            &mut cfg,
+            &json!({
+                "applyGlobalRam": true,
+                "profiles": [{
+                    "name": "Prism Main",
+                    "source": "Prism Launcher",
+                    "sourceDir": ext.to_string_lossy(),
+                    "version": "26.3",
+                    "loader": "fabric"
+                }]
+            }),
+            false,
+        );
+
+        assert_eq!(res["success"], json!(true));
+        assert_eq!(res["importedCount"], json!(1));
+        assert_eq!(res["failedCount"], json!(0));
+        assert_eq!(res["seededGlobalConfig"], json!(true));
+
+        let pid = res["importedProfileIds"][0].as_str().unwrap();
+        let inst_dir = base.join("instances").join(pid);
+
+        // Global shared config & options were seeded cleanly (excluding selfnametag.json)
+        assert_eq!(fs::read_to_string(base.join("shared").join("options.txt")).unwrap(), "fov:0.75\nguiScale:2\n");
+        assert!(base.join("shared").join("config").join("sodium-options.json").is_file());
+        assert!(!base.join("shared").join("config").join("selfnametag.json").exists());
+        assert!(fs::symlink_metadata(inst_dir.join("config")).unwrap().file_type().is_symlink());
+        assert!(!inst_dir.join(crate::mods::ISOLATED_CONFIG_MARKER).exists());
+
+        // All extra assets copied
+        assert!(inst_dir.join("optionsof.txt").is_file());
+        assert!(inst_dir.join("optionsshaders.txt").is_file());
+        assert!(inst_dir.join("hotbar.nbt").is_file());
+        assert!(inst_dir.join("mods").join("sodium.jar").is_file());
+        assert!(inst_dir.join("resourcepacks").join("rp.zip").is_file());
+        assert!(inst_dir.join("shaderpacks").join("sh.zip").is_file());
+        assert!(base.join("saves").join("MyWorld").join("level.dat").is_file());
+
+        // Launcher optimization keys untouched & applyGlobalRam honored
+        assert_eq!(cfg["deepOptimizations"], json!(true));
+        assert_eq!(cfg["jvmArgs"], json!("-XX:+UseZGC"));
+        assert_eq!(cfg["profiles"][0]["ramMax"], json!(8));
+        assert_eq!(cfg["profiles"][0]["isolatedConfig"], json!(false));
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&ext);
+    }
+
+    #[test]
+    fn test_batch_import_multi_profile_and_existing_global_stays_isolated() {
+        // Case 1: 2 profiles imported on fresh base -> BOTH isolated, global shared/options.txt untouched
+        let base_multi = make_temp_dir("batch_multi_iso");
+        let ext1 = make_temp_dir("ext_m1");
+        let ext2 = make_temp_dir("ext_m2");
+        fs::create_dir_all(ext1.join("config")).unwrap();
+        fs::write(ext1.join("options.txt"), b"fov:0.1\n").unwrap();
+        fs::write(ext1.join("config").join("mod1.json"), b"1").unwrap();
+        fs::create_dir_all(ext2.join("config")).unwrap();
+        fs::write(ext2.join("options.txt"), b"fov:0.9\n").unwrap();
+        fs::write(ext2.join("config").join("mod2.json"), b"2").unwrap();
+
+        let mut cfg = crate::config::default_config();
+        let res = import_external_profiles_batch_in_dir(
+            None,
+            &base_multi,
+            &mut cfg,
+            &json!({
+                "applyGlobalRam": false,
+                "profiles": [
+                    { "name": "Ext 1", "sourceDir": ext1.to_string_lossy(), "version": "26.3", "loader": "fabric" },
+                    { "name": "Ext 2", "sourceDir": ext2.to_string_lossy(), "version": "26.4.1", "loader": "vanilla" }
+                ]
+            }),
+            false,
+        );
+        assert_eq!(res["importedCount"], json!(2));
+        assert_eq!(res["seededGlobalConfig"], json!(false));
+        assert!(!base_multi.join("shared").join("options.txt").exists());
+        assert!(!base_multi.join("shared").join("config").exists());
+
+        for pid_val in res["importedProfileIds"].as_array().unwrap() {
+            let pid = pid_val.as_str().unwrap();
+            let inst_dir = base_multi.join("instances").join(pid);
+            assert!(crate::mods::is_isolated_config_dir(&inst_dir));
+            assert!(!fs::symlink_metadata(inst_dir.join("config")).unwrap().file_type().is_symlink());
+            // Calling ensure_shared_config_link later MUST keep it isolated!
+            ensure_shared_config_link(&base_multi, &inst_dir).unwrap();
+            assert!(!fs::symlink_metadata(inst_dir.join("config")).unwrap().file_type().is_symlink());
+            assert!(!base_multi.join("shared").join("config").exists());
+        }
+
+        // Case 2: 1 profile imported when global config ALREADY exists -> global untouched, profile isolated
+        let base_existing = make_temp_dir("batch_existing_global");
+        fs::create_dir_all(base_existing.join("shared").join("config")).unwrap();
+        fs::write(base_existing.join("shared").join("options.txt"), b"fov:0.33\n").unwrap();
+        fs::write(base_existing.join("shared").join("config").join("existing.json"), b"keep").unwrap();
+
+        let mut cfg2 = crate::config::default_config();
+        let res2 = import_external_profiles_batch_in_dir(
+            None,
+            &base_existing,
+            &mut cfg2,
+            &json!({
+                "applyGlobalRam": true,
+                "profiles": [
+                    { "name": "Ext Single", "sourceDir": ext1.to_string_lossy(), "version": "26.3", "loader": "fabric" }
+                ]
+            }),
+            false,
+        );
+        assert_eq!(res2["importedCount"], json!(1));
+        assert_eq!(res2["seededGlobalConfig"], json!(false));
+        assert_eq!(
+            fs::read_to_string(base_existing.join("shared").join("options.txt")).unwrap(),
+            "fov:0.33\n"
+        );
+        assert!(!base_existing.join("shared").join("config").join("mod1.json").exists());
+        let pid2 = res2["importedProfileIds"][0].as_str().unwrap();
+        let inst2 = base_existing.join("instances").join(pid2);
+        assert!(crate::mods::is_isolated_config_dir(&inst2));
+        assert_eq!(fs::read_to_string(inst2.join("options.txt")).unwrap(), "fov:0.1\n");
+        assert!(inst2.join("config").join("mod1.json").is_file());
+
+        let _ = fs::remove_dir_all(&base_multi);
+        let _ = fs::remove_dir_all(&base_existing);
+        let _ = fs::remove_dir_all(&ext1);
+        let _ = fs::remove_dir_all(&ext2);
     }
 }
 

@@ -2769,6 +2769,8 @@
         });
     }
 
+    let activeMsAuthStatusCallback = null;
+
     // Microsoft Account Interactive Login
     if (window.api && window.api.onAuthStatus) {
         window.api.onAuthStatus((statusText) => {
@@ -2779,19 +2781,36 @@
             if (btnHeroLoginMicrosoft && btnHeroLoginMicrosoft.disabled) {
                 btnHeroLoginMicrosoft.innerHTML = loadingHtml;
             }
+            if (typeof activeMsAuthStatusCallback === 'function') {
+                try { activeMsAuthStatusCallback(statusText); } catch (_) { }
+            }
             appendLog(`[AUTH] ${statusText}`);
         });
     }
 
-    async function loginWithMicrosoft() {
-        const msButtons = [authMicrosoftBtn, btnHeroLoginMicrosoft].filter(Boolean);
-        if (msButtons.length === 0) return;
+    async function loginWithMicrosoft(options = {}) {
+        const opts = (options && typeof options === 'object' && !(options instanceof Event)) ? options : {};
+        const customBtn = opts.buttonEl || null;
+        const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : null;
+        const silentToast = Boolean(opts.silentToast);
+
+        const msButtons = Array.from(new Set([authMicrosoftBtn, btnHeroLoginMicrosoft, customBtn].filter(Boolean)));
+        if (msButtons.length === 0) return { success: false, error: 'Tlačítko přihlášení není dostupné.' };
+
         const savedHtml = msButtons.map(btn => [btn, btn.innerHTML]);
         const waitingHtml = '<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>Čekám na okno Microsoftu...</span>';
         msButtons.forEach(btn => {
             btn.disabled = true;
             btn.innerHTML = waitingHtml;
         });
+        if (onStatus) {
+            activeMsAuthStatusCallback = (statusText) => {
+                if (customBtn && customBtn.disabled) {
+                    customBtn.innerHTML = `<svg class="ui-icon-svg ui-icon-svg--xs ui-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="12"/></svg> <span>${escapeHtml(statusText)}</span>`;
+                }
+                onStatus(statusText);
+            };
+        }
         appendLog('[AUTH] Otevírám oficiální Microsoft přihlašovací okno...');
 
         try {
@@ -2800,15 +2819,26 @@
                 currentConfig.accountType = 'microsoft';
                 applyMicrosoftProfileToRenderer(res);
                 appendLog(`[AUTH] Microsoft účet přihlášen: ${res.profile.name}`);
-                showToast(`Microsoft účet přihlášen: ${res.profile.name}`, 'success');
-            } else {
-                appendLog(`[AUTH] Přihlášení k Microsoft účtu: ${res.error || 'Zrušeno'}`);
-                showToast(res.error || 'Přihlášení bylo zrušeno', 'error');
+                if (!silentToast) {
+                    showToast(`Microsoft účet přihlášen: ${res.profile.name}`, 'success');
+                }
+                return { success: true, profile: res.profile };
             }
+            const errMsg = (res && res.error) ? res.error : 'Přihlášení bylo zrušeno.';
+            appendLog(`[AUTH] Přihlášení k Microsoft účtu: ${errMsg}`);
+            if (!silentToast) {
+                showToast(errMsg, 'error');
+            }
+            return { success: false, error: errMsg };
         } catch (err) {
-            appendLog(`[AUTH] Chyba při přihlašování: ${err.message}`);
-            showToast(`Chyba: ${err.message}`, 'error');
+            const errMsg = err?.message || String(err);
+            appendLog(`[AUTH] Chyba při přihlašování: ${errMsg}`);
+            if (!silentToast) {
+                showToast(`Chyba: ${errMsg}`, 'error');
+            }
+            return { success: false, error: errMsg };
         } finally {
+            activeMsAuthStatusCallback = null;
             savedHtml.forEach(([btn, origHtml]) => {
                 btn.disabled = false;
                 btn.innerHTML = origHtml;
@@ -2816,7 +2846,8 @@
         }
     }
 
-    async function activateOfflineTestAccount(preferredNick = null) {
+    async function activateOfflineTestAccount(preferredNick = null, options = {}) {
+        const silentToast = Boolean(options && options.silentToast);
         let nick = String(preferredNick || '').trim();
         if (!nick) {
             const typedNick = (inputNick && currentConfig.authType !== 'microsoft') ? inputNick.value.trim() : '';
@@ -2840,10 +2871,12 @@
             });
             updateUserUI(finalNick, 'offline', currentConfig.customSkinPath);
             appendLog(`[AUTH] Aktivován offline testovací režim pro nick: ${finalNick}`);
-            showToast(`Aktivován offline testovací účet: ${finalNick}`, 'info');
+            if (!silentToast) {
+                showToast(`Aktivován offline testovací účet: ${finalNick}`, 'info');
+            }
             return true;
         }
-        if (res && res.error) {
+        if (res && res.error && !silentToast) {
             showToast(res.error, 'error');
         }
         return false;

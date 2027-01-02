@@ -587,6 +587,7 @@
                     if (typeof openImportProfileModal === 'function') openImportProfileModal();
                 });
             }
+            ensureVerzeDrawerOpen();
             return;
         }
 
@@ -895,15 +896,10 @@
                     if (e.target.closest('button, .profile-tool-btn, .spec-upgrade-hint')) return;
                     const pid = card.dataset.profileId;
                     if (isProfilesTab) {
-                        const drawerEl = document.getElementById('profileSideDrawer');
-                        if (drawerEl && drawerEl.classList.contains('is-open') && inspectedProfileId === pid) {
-                            closeProfileSideDrawer();
-                            return;
-                        }
                         if (!(isRunning && runningProfileId && pid !== runningProfileId)) {
                             selectActiveProfile(pid);
                         }
-                        openProfileSideDrawer(pid, card);
+                        openProfileSideDrawer(pid);
                         return;
                     }
                     if (isRunning && runningProfileId && pid !== runningProfileId) {
@@ -1078,25 +1074,43 @@
         if (list) attachProfileEvents(list, false);
         if (tabList) attachProfileEvents(tabList, true);
 
-        if (inspectedProfileId) {
-            const drawerEl = document.getElementById('profileSideDrawer');
-            if (drawerEl && drawerEl.classList.contains('is-open')) {
-                const stillExists = (currentConfig.profiles || []).some(x => x.id === inspectedProfileId);
-                if (stillExists) {
-                    populateProfileSideDrawer(inspectedProfileId);
-                } else {
-                    closeProfileSideDrawer();
-                }
-            }
-        }
+        ensureVerzeDrawerOpen();
     }
 
-    // ── Profile Inspector Side Drawer (Verze tab) ───────────────────────────
+    // ── Profile Inspector Side Card (Verze tab — always open) ───────────────
     let inspectedProfileId = null;
     let lastResolveProfileIcon = null;
     let profileDrawerEventsBound = false;
     let profileDrawerSwitchTimer = null;
     let profileDrawerSaveTimer = null;
+
+    function resolveInspectedProfileId() {
+        const profiles = Array.isArray(currentConfig?.profiles) ? currentConfig.profiles : [];
+        if (profiles.length === 0) return null;
+
+        // 1. Currently running profile (when isRunning)
+        if (isRunning) {
+            const runningId = runningProfileId || currentConfig?.activeProfileId;
+            if (runningId && profiles.some(p => p.id === runningId)) {
+                return runningId;
+            }
+        }
+
+        // 2. Current inspectedProfileId if it still exists
+        if (inspectedProfileId && profiles.some(p => p.id === inspectedProfileId)) {
+            return inspectedProfileId;
+        }
+
+        // 3. Active / selected profile in config
+        const activeCandidate = currentConfig?.activeProfileId || currentConfig?.selectedProfile;
+        if (activeCandidate && profiles.some(p => p.id === activeCandidate)) {
+            return activeCandidate;
+        }
+
+        // 4. First profile in the displayed/sorted list
+        const sorted = getSortedProfiles();
+        return (sorted[0] || profiles[0])?.id || null;
+    }
 
     function syncInspectedCardHighlight(profileId) {
         const tabList = document.getElementById('profilesTabCardsList');
@@ -1137,6 +1151,7 @@
         const saveState = document.getElementById('drawerSaveState');
         const btnLaunch = document.getElementById('btnDrawerLaunch');
         const btnUpgrade = document.getElementById('btnDrawerUpgrade');
+        const upgradeMeta = document.getElementById('drawerUpgradeMeta');
         const btnDelete = document.getElementById('btnDrawerDelete');
         const footer = btnDelete ? btnDelete.closest('.profile-drawer-footer') : null;
 
@@ -1150,7 +1165,7 @@
 
         if (coverImg) {
             coverImg.style.backgroundImage = pKeyart ? `url('${pKeyart}')` : 'none';
-            coverImg.style.opacity = pKeyart ? '1' : '0';
+            coverImg.style.opacity = pKeyart ? '' : '0';
         }
         if (iconEl) {
             if (p.iconUrl) {
@@ -1174,6 +1189,9 @@
             const globalMax = parseInt(document.getElementById('ramSlider')?.max || '16', 10);
             if (!Number.isNaN(globalMax) && globalMax >= 2) editRamSlider.max = String(globalMax);
             editRamSlider.value = String(pRam);
+            if (typeof updateSliderVisuals === 'function') {
+                updateSliderVisuals(editRamSlider, null, true);
+            }
         }
         if (editRamBadge) editRamBadge.textContent = `${pRam} GB`;
         if (editJvm && document.activeElement !== editJvm) {
@@ -1215,9 +1233,13 @@
             }
         }
 
+        const latestVer = String((typeof cachedSystemInfo === 'object' && cachedSystemInfo?.latestSupportedVersion) || '26.4.1').trim() || '26.4.1';
+        const canUpgrade = !isComingSoon && Boolean(pVerStr) && !pVerStr.startsWith(latestVer);
         if (btnUpgrade) {
-            const canUpgrade = !isComingSoon && pVerStr && !pVerStr.startsWith('26.4.1');
             btnUpgrade.style.display = canUpgrade ? 'flex' : 'none';
+            if (upgradeMeta) {
+                upgradeMeta.textContent = canUpgrade ? `v${pVerStr} → v${latestVer}` : '';
+            }
         }
         if (footer) {
             footer.style.display = profiles.length > 1 ? 'block' : 'none';
@@ -1225,54 +1247,100 @@
         return true;
     }
 
-    function openProfileSideDrawer(profileId) {
+    function openProfileSideDrawer(profileId, options = {}) {
         const drawer = document.getElementById('profileSideDrawer');
         const workspace = document.getElementById('profilesWorkspace');
         const content = document.getElementById('profileDrawerContent');
+        const coverImg = document.getElementById('profileDrawerCoverImg');
         if (!drawer || !profileId) return;
 
         bindProfileSideDrawerEvents();
 
+        const prevId = inspectedProfileId;
         const wasOpen = drawer.classList.contains('is-open');
-        const switchedProfile = wasOpen && inspectedProfileId && inspectedProfileId !== profileId;
+        const shouldAnimate = options.animate !== false && wasOpen && Boolean(prevId) && prevId !== profileId;
+
         inspectedProfileId = profileId;
         syncInspectedCardHighlight(profileId);
 
-        if (switchedProfile && content) {
-            if (profileDrawerSwitchTimer) clearTimeout(profileDrawerSwitchTimer);
-            content.classList.add('is-switching');
-            profileDrawerSwitchTimer = setTimeout(() => {
-                populateProfileSideDrawer(profileId);
-                content.classList.remove('is-switching');
-            }, 90);
-        } else {
-            populateProfileSideDrawer(profileId);
+        if (workspace) {
+            workspace.classList.remove('is-empty');
+            workspace.classList.add('is-drawer-open');
         }
-
         if (!wasOpen) {
             drawer.setAttribute('aria-hidden', 'false');
-            if (workspace) workspace.classList.add('is-drawer-open');
-            requestAnimationFrame(() => {
-                drawer.classList.add('is-open');
-            });
+            drawer.classList.add('is-open');
         }
-    }
 
-    function closeProfileSideDrawer() {
-        const drawer = document.getElementById('profileSideDrawer');
-        const workspace = document.getElementById('profilesWorkspace');
         if (profileDrawerSwitchTimer) {
             clearTimeout(profileDrawerSwitchTimer);
             profileDrawerSwitchTimer = null;
         }
-        inspectedProfileId = null;
-        syncInspectedCardHighlight(null);
-        if (workspace) workspace.classList.remove('is-drawer-open');
-        if (drawer) {
-            drawer.classList.remove('is-open');
-            drawer.setAttribute('aria-hidden', 'true');
+
+        if (shouldAnimate && content) {
+            content.classList.add('is-switching');
+            if (coverImg) coverImg.classList.add('is-fading');
+            profileDrawerSwitchTimer = setTimeout(() => {
+                profileDrawerSwitchTimer = null;
+                if (inspectedProfileId !== profileId) return;
+                populateProfileSideDrawer(profileId);
+                requestAnimationFrame(() => {
+                    content.classList.remove('is-switching');
+                    if (coverImg) coverImg.classList.remove('is-fading');
+                });
+            }, 90);
+        } else {
+            if (content) content.classList.remove('is-switching');
+            if (coverImg) coverImg.classList.remove('is-fading');
+            populateProfileSideDrawer(profileId);
         }
     }
+
+    function ensureVerzeDrawerOpen() {
+        const workspace = document.getElementById('profilesWorkspace');
+        const drawer = document.getElementById('profileSideDrawer');
+        const content = document.getElementById('profileDrawerContent');
+        const coverImg = document.getElementById('profileDrawerCoverImg');
+        const targetId = resolveInspectedProfileId();
+
+        if (!targetId) {
+            if (profileDrawerSwitchTimer) {
+                clearTimeout(profileDrawerSwitchTimer);
+                profileDrawerSwitchTimer = null;
+            }
+            inspectedProfileId = null;
+            syncInspectedCardHighlight(null);
+            if (content) content.classList.remove('is-switching');
+            if (coverImg) coverImg.classList.remove('is-fading');
+            if (workspace) {
+                workspace.classList.add('is-empty');
+                workspace.classList.remove('is-drawer-open');
+            }
+            if (drawer) {
+                drawer.classList.remove('is-open');
+                drawer.setAttribute('aria-hidden', 'true');
+            }
+            return;
+        }
+
+        const wasOpen = Boolean(drawer && drawer.classList.contains('is-open'));
+        const isSameProfile = wasOpen && inspectedProfileId === targetId;
+
+        if (isSameProfile) {
+            if (workspace) {
+                workspace.classList.remove('is-empty');
+                workspace.classList.add('is-drawer-open');
+            }
+            bindProfileSideDrawerEvents();
+            syncInspectedCardHighlight(targetId);
+            populateProfileSideDrawer(targetId);
+            return;
+        }
+
+        openProfileSideDrawer(targetId, { animate: false });
+    }
+
+    window.ensureVerzeDrawerOpen = ensureVerzeDrawerOpen;
 
     async function saveDrawerInlineUpdates() {
         const pid = inspectedProfileId;
@@ -1315,7 +1383,6 @@
         if (profileDrawerEventsBound) return;
         profileDrawerEventsBound = true;
 
-        const btnClose = document.getElementById('btnCloseProfileDrawer');
         const btnLaunch = document.getElementById('btnDrawerLaunch');
         const btnMods = document.getElementById('btnDrawerMods');
         const btnSettings = document.getElementById('btnDrawerSettings');
@@ -1328,8 +1395,6 @@
         const editRamSlider = document.getElementById('drawerEditRamSlider');
         const editRamBadge = document.getElementById('drawerEditRamBadge');
         const editJvm = document.getElementById('drawerEditJvmInput');
-
-        if (btnClose) btnClose.addEventListener('click', closeProfileSideDrawer);
 
         if (editName) {
             editName.addEventListener('change', saveDrawerInlineUpdates);
@@ -1400,7 +1465,6 @@
                 const pid = inspectedProfileId;
                 if (!pid) return;
                 if (typeof selectedModsProfileId !== 'undefined') selectedModsProfileId = pid;
-                closeProfileSideDrawer();
                 if (typeof switchTab === 'function') switchTab('mods');
                 if (typeof renderModsProfileDropdown === 'function') renderModsProfileDropdown();
                 if (typeof loadProfileMods === 'function') loadProfileMods(pid);
@@ -1476,9 +1540,10 @@
                     const res = await window.api.deleteProfile(pid);
                     if (res && res.success) {
                         showToast(`Profil "${pName}" byl odebrán a odinstalován.`, 'success');
-                        closeProfileSideDrawer();
+                        inspectedProfileId = null;
                         await loadConfiguration();
                         renderProfilesList();
+                        ensureVerzeDrawerOpen();
                     } else {
                         showToast(res?.error || 'Profil se nepodařilo odebrat.', 'error');
                     }
@@ -1882,14 +1947,18 @@
         const hasBeenPlayed = targetProf && (Boolean(targetProf.lastPlayed) || (typeof targetProf.playtimeSeconds === 'number' && targetProf.playtimeSeconds > 0));
         const hasExplicitLoader = targetProf && Boolean(targetProf.loader) && ['fabric', 'vanilla', 'forge', 'neoforge'].includes(targetProf.loader);
 
+        const suppressAutoOptMods = currentConfig?.autoInstallOptimizationMods === false
+            || currentConfig?.clientMode === 'basic';
+
         // Pokud pro tento profil ještě nebyla vybrána varianta (Vanilla vs Optimalizovaný), zeptáme se:
         // ALE NIKDY se neptáme, pokud:
         // 1. Hráč už profil dříve hrál (lastPlayed / playtime > 0)
         // 2. Verze hry je již stažena/nainstalována (isAlreadyInstalled)
         // 3. Profil má explicitně určený loader (např. záměrně vytvořený Fabric, Vanilla apod.)
+        // 4. Uživatel má vypnuté automatické optimalizační módy nebo zvolil základní režim klienta
         if (targetProf && !targetProf.optimizedChosen) {
-            if (hasBeenPlayed || isAlreadyInstalled || hasExplicitLoader) {
-                targetProf.optimizedChosen = targetProf.loader === 'fabric' ? 'optimized' : 'vanilla';
+            if (hasBeenPlayed || isAlreadyInstalled || hasExplicitLoader || suppressAutoOptMods) {
+                targetProf.optimizedChosen = (!suppressAutoOptMods && targetProf.loader === 'fabric') ? 'optimized' : 'vanilla';
                 try {
                     window.api.saveConfig({ profiles: currentConfig.profiles });
                 } catch (_) { }
@@ -1905,10 +1974,10 @@
         }
 
         // ── Automatická instalace FPS balíčku + Simple Voice Chat při prvním spuštění Fabric profilu ──
-        if (targetProf && targetProf.loader === 'fabric' && targetProf.optimizedChosen !== 'vanilla'
+        if (!suppressAutoOptMods && targetProf && targetProf.loader === 'fabric' && targetProf.optimizedChosen !== 'vanilla'
                 && !targetProf.defaultsApplied && !targetProf.modpackProjectId && !isRunning) {
             try {
-                const optStatus = await window.api.checkProfileOptimizationStatus(targetPid);
+                const optStatus = await window.api.checkOptimizationStatus(targetPid);
                 const wantVoicechat = currentConfig?.mods?.voicechat !== false;
                 const needsDefaults = !optStatus?.hasSodium
                     || !optStatus?.hasLithium
@@ -2281,7 +2350,7 @@
     }
 
     // ── Console Output ──────────────────────────────────────────────────────
-    const MAX_CONSOLE_LINES = 300;
+    const MAX_CONSOLE_LINES = 2000;
     const MAX_CONSOLE_LINE_CHARS = 1500;
     let consoleLogLines = [];
     let consoleFlushRaf = null;
@@ -2343,6 +2412,52 @@
         }
     }
 
+    function getActiveLogProfileId() {
+        return runningProfileId || launchingProfileId || currentConfig?.activeProfileId || null;
+    }
+
+    function fallbackCopyViaTextarea(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try {
+            ok = document.execCommand('copy');
+        } catch (_) {
+            ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+    }
+
+    async function copyTextReliably(text) {
+        const isWin = window.api && window.api.platform === 'win32';
+        if (isWin && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (_) { }
+        }
+        if (window.api && typeof window.api.copyToClipboard === 'function') {
+            try {
+                const ok = await window.api.copyToClipboard(text);
+                if (ok === true) return true;
+            } catch (_) { }
+        }
+        if (!isWin && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (_) { }
+        }
+        return fallbackCopyViaTextarea(text);
+    }
+
     async function getFullLogContent() {
         let content = '';
         if (consoleLogLines.length > 0) {
@@ -2352,12 +2467,15 @@
         }
         try {
             if (window.api && typeof window.api.getLatestGameLog === 'function') {
-                const diskLog = await window.api.getLatestGameLog();
+                const diskRes = await window.api.getLatestGameLog(getActiveLogProfileId());
+                const diskLog = typeof diskRes === 'string' ? diskRes : (diskRes?.log || '');
                 if (diskLog && diskLog.trim().length > 0) {
                     content += '=== MINECRAFT LATEST.LOG ===\n' + diskLog;
                 }
             }
-        } catch (_) { }
+        } catch (err) {
+            console.error('[GET LATEST LOG]', err);
+        }
         if (!content.trim()) {
             content = consoleOutput?.textContent || 'Žádné zaznamenané logy.';
         }
@@ -2368,10 +2486,10 @@
         btnCopyLog.addEventListener('click', async () => {
             try {
                 const logText = await getFullLogContent();
-                if (window.api && typeof window.api.copyToClipboard === 'function') {
-                    await window.api.copyToClipboard(logText);
-                } else if (navigator.clipboard) {
-                    await navigator.clipboard.writeText(logText);
+                const copied = await copyTextReliably(logText);
+                if (!copied) {
+                    showToast('Nepodařilo se zkopírovat log do schránky.', 'error');
+                    return;
                 }
                 temporaryButtonText(
                     btnCopyLog,
@@ -2388,12 +2506,13 @@
     if (btnOpenLogEditor) {
         btnOpenLogEditor.addEventListener('click', async () => {
             try {
-                showToast('Otevírám log v textovém editoru...', 'info');
                 if (window.api && typeof window.api.openLogInEditor === 'function') {
-                    const ok = await window.api.openLogInEditor();
-                    if (!ok) {
-                        showToast('Nepodařilo se otevít log v editoru.', 'error');
+                    const res = await window.api.openLogInEditor(getActiveLogProfileId());
+                    if (!res || res.success === false) {
+                        showToast(res?.error || 'Nepodařilo se otevřít log v editoru.', 'error');
+                        return;
                     }
+                    showToast('Otevírám latest.log v textovém editoru...', 'info');
                 }
             } catch (err) {
                 console.error('[OPEN LOG EDITOR]', err);
@@ -2406,15 +2525,21 @@
         btnDownloadLog.addEventListener('click', async () => {
             try {
                 const logText = await getFullLogContent();
+                const activePid = getActiveLogProfileId();
                 const downloadFn = (window.api && typeof window.api.downloadLogMog === 'function')
                     ? window.api.downloadLogMog
                     : (window.api ? window.api.downloadLogMyco : null);
                 if (downloadFn) {
-                    const res = await downloadFn(logText);
+                    const res = await downloadFn(logText, activePid);
                     if (res && res.success) {
                         showToast('Log byl úspěšně uložen do .mog (připraven pro Poznámkový blok i AI)!', 'success');
                         return;
-                    } else if (res && res.canceled) {
+                    }
+                    if (res && res.canceled) {
+                        return;
+                    }
+                    if (res && res.error) {
+                        showToast(res.error, 'error');
                         return;
                     }
                 }
@@ -2439,10 +2564,19 @@
     }
 
     if (btnOpenLogFolder) {
-        btnOpenLogFolder.addEventListener('click', () => {
+        btnOpenLogFolder.addEventListener('click', async () => {
             if (window.api && typeof window.api.openLogsFolder === 'function') {
-                window.api.openLogsFolder();
-                showToast('Otevírám složku s logy...', 'info');
+                try {
+                    const res = await window.api.openLogsFolder(getActiveLogProfileId());
+                    if (res && res.success === false) {
+                        showToast(res.error || 'Nepodařilo se otevřít složku s logy.', 'error');
+                        return;
+                    }
+                    showToast('Otevírám složku s logy...', 'info');
+                } catch (err) {
+                    console.error('[OPEN LOGS FOLDER]', err);
+                    showToast('Nepodařilo se otevřít složku s logy.', 'error');
+                }
             }
         });
     }
@@ -3257,62 +3391,6 @@
 
     // ──────────────────────────────────────────────────────────────
     // Launch Timeline (real phase durations per launch)
-    // ──────────────────────────────────────────────────────────────
-    function formatDurationShort(ms) {
-        const val = Math.max(0, Number(ms) || 0);
-        if (val < 1000) return `${Math.round(val)} ms`;
-        return `${(val / 1000).toFixed(1).replace('.', ',')} s`;
-    }
-
-    function escapeTimelineText(str) {
-        return String(str ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
-
-    function renderLaunchTimeline(snapshot) {
-        const bar = document.getElementById('launchTimelineBar');
-        const track = document.getElementById('launchTimelineTrack');
-        const legend = document.getElementById('launchTimelineLegend');
-        const totalEl = document.getElementById('launchTimelineTotal');
-        if (!bar || !track || !legend || !totalEl) return;
-
-        const phases = snapshot && Array.isArray(snapshot.phases) ? snapshot.phases : [];
-        if (phases.length === 0) {
-            bar.style.display = 'none';
-            return;
-        }
-        const totalMs = Math.max(1, Number(snapshot.totalMs) || phases.reduce((a, p) => a + (Number(p.durationMs) || 0), 0));
-        const slowestId = snapshot.slowestId || null;
-
-        bar.style.display = '';
-        totalEl.textContent = snapshot.completed
-            ? `Celkem ${formatDurationShort(totalMs)}`
-            : `Zatím ${formatDurationShort(totalMs)}...`;
-
-        track.innerHTML = phases.map((p) => {
-            const pct = Math.max(2, ((Number(p.durationMs) || 0) / totalMs) * 100);
-            const cls = p.id === slowestId ? 'launch-timeline-seg launch-timeline-seg--slowest' : 'launch-timeline-seg';
-            return `<div class="${cls}" style="width: ${pct.toFixed(2)}%;" title="${escapeTimelineText(p.label)}: ${formatDurationShort(p.durationMs)}"></div>`;
-        }).join('');
-
-        legend.innerHTML = phases.map((p) => {
-            const cls = p.id === slowestId ? 'launch-timeline-item launch-timeline-item--slowest' : 'launch-timeline-item';
-            return `<span class="${cls}"><span class="launch-timeline-swatch" aria-hidden="true"></span><span>${escapeTimelineText(p.label)}</span><strong>${formatDurationShort(p.durationMs)}</strong></span>`;
-        }).join('');
-    }
-
-    if (window.api && typeof window.api.onLaunchTimeline === 'function') {
-        window.api.onLaunchTimeline((snapshot) => renderLaunchTimeline(snapshot));
-    }
-    if (window.api && typeof window.api.getLastLaunchTimeline === 'function') {
-        window.api.getLastLaunchTimeline()
-            .then((snap) => renderLaunchTimeline(snap))
-            .catch(() => {});
-    }
-
     // ──────────────────────────────────────────────────────────────
     // Automatic Mod Bisect (binary search for culprit mod)
     // ──────────────────────────────────────────────────────────────

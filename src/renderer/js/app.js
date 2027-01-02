@@ -27,6 +27,76 @@
         return normalized.startsWith('file://') ? normalized : `file://${stripped}`;
     }
 
+    // ── Global UI Corner Style Controller (SMPClient / Custom / Minecraft) ──
+    const UI_CORNER_STYLE_STORAGE_KEY = 'smpclient_ui_corner_style';
+    const UI_CUSTOM_RADIUS_STORAGE_KEY = 'smpclient_ui_custom_radius';
+    let cornerStyleIndicatorRaf = null;
+
+    function normalizeUiCornerStyle(style) {
+        const raw = String(style || '').trim().toLowerCase();
+        if (raw === 'custom' || raw === 'minecraft' || raw === 'smpclient') {
+            return raw;
+        }
+        return 'smpclient';
+    }
+
+    function normalizeUiCustomRadius(radius) {
+        if (radius === null || radius === undefined || radius === '') return 12;
+        const parsed = Number(radius);
+        if (!Number.isFinite(parsed)) return 12;
+        return Math.max(0, Math.min(24, Math.round(parsed)));
+    }
+
+    function applyUiCornerStyle(style, customRadius) {
+        const normalizedStyle = normalizeUiCornerStyle(style);
+        let fallbackRadius = customRadius;
+        if (fallbackRadius === undefined || fallbackRadius === null || fallbackRadius === '') {
+            let cfgRadius;
+            try { cfgRadius = currentConfig?.uiCustomRadius; } catch (_) { cfgRadius = undefined; }
+            if (cfgRadius !== undefined && cfgRadius !== null && cfgRadius !== '') {
+                fallbackRadius = cfgRadius;
+            } else {
+                try { fallbackRadius = localStorage.getItem(UI_CUSTOM_RADIUS_STORAGE_KEY); } catch (_) { fallbackRadius = 12; }
+            }
+        }
+        const normalizedRadius = normalizeUiCustomRadius(fallbackRadius);
+        const root = document.documentElement;
+        const prevStyle = root.dataset.cornerStyle || '';
+        const prevRadius = root.style.getPropertyValue('--custom-radius-base') || '';
+        const nextRadiusPx = `${normalizedRadius}px`;
+
+        root.dataset.cornerStyle = normalizedStyle;
+        root.style.setProperty('--custom-radius-base', nextRadiusPx);
+
+        try {
+            localStorage.setItem(UI_CORNER_STYLE_STORAGE_KEY, normalizedStyle);
+            localStorage.setItem(UI_CUSTOM_RADIUS_STORAGE_KEY, String(normalizedRadius));
+        } catch (_) { }
+
+        if (prevStyle !== normalizedStyle || prevRadius !== nextRadiusPx) {
+            if (cornerStyleIndicatorRaf) cancelAnimationFrame(cornerStyleIndicatorRaf);
+            cornerStyleIndicatorRaf = requestAnimationFrame(() => {
+                cornerStyleIndicatorRaf = null;
+                if (typeof updateAllSegmentedIndicators === 'function') {
+                    updateAllSegmentedIndicators();
+                }
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+                    syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+                    syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
+                    syncRadioSegIndicator('#serversFilterSeg', 'serversFilterIndicator');
+                }
+                if (typeof syncRamPresetIndicator === 'function') {
+                    syncRamPresetIndicator();
+                }
+            });
+        }
+
+        return { style: normalizedStyle, radius: normalizedRadius };
+    }
+
+    window.applyUiCornerStyle = applyUiCornerStyle;
+
     // ── Zákaz nechtěného výběru textu a přetahování prvků (Desktop UI chování) ──
     window.addEventListener('selectstart', (e) => {
         if (!e.target.closest('input, textarea, [contenteditable="true"], .selectable-text, .log-content, .crash-log-body, pre, code')) {
@@ -841,9 +911,6 @@
         });
 
         // Udržet vždy maximálně jeden aktivní WebGL kontext (prevence černých skinů na WebKitGTK/NVIDIA)
-        if (tabId !== 'profiles' && typeof closeProfileSideDrawer === 'function') {
-            closeProfileSideDrawer();
-        }
         if (tabId !== 'play') {
             cancelHeroReturn();
             if (typeof resetServerHoverState === 'function') {
@@ -886,6 +953,17 @@
             }, 40);
         } else if (tabId === 'profiles') {
             renderProfilesList();
+            if (typeof window.ensureVerzeDrawerOpen === 'function') {
+                window.ensureVerzeDrawerOpen();
+            }
+        } else if (tabId === 'settings') {
+            requestAnimationFrame(() => {
+                if (typeof syncRadioSegIndicator === 'function') {
+                    syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+                    syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
+                    syncRadioSegIndicator('#modernfixLazyBootGroup .perf-segmented-options', 'lazyBootIndicator');
+                }
+            });
         } else if (tabId === 'servers') {
             renderServersFullTab();
             if (typeof syncRadioSegIndicator === 'function') {
@@ -1136,9 +1214,11 @@
         const items = [];
         const sessionLabel = sysInfo.platform === 'windows'
             ? 'Windows'
-            : (sysInfo.hasWayland
-                ? 'Wayland'
-                : (sysInfo.sessionType === 'x11' ? 'X11' : (sysInfo.sessionType || 'Neznámá')));
+            : (sysInfo.isGamescope
+                ? 'Gamescope'
+                : (sysInfo.hasWayland
+                    ? 'Wayland'
+                    : (sysInfo.sessionType === 'x11' ? 'X11' : (sysInfo.sessionType || 'Neznámá'))));
         items.push(['Relace', sessionLabel]);
 
         if (sysInfo.hasNvidiaGpu) {
@@ -1152,8 +1232,30 @@
             items.push(['Ovladač', sysInfo.platform === 'windows' ? 'Intel Graphics' : 'Mesa / Intel']);
         }
 
+        if (sysInfo.osDistro) {
+            items.push(['OS', sysInfo.isImmutable ? `${sysInfo.osDistro} (Immutable)` : sysInfo.osDistro]);
+        }
         if (sysInfo.cpuCores) {
             items.push(['CPU', `${sysInfo.cpuCores} vláken`]);
+        }
+        if (sysInfo.platform !== 'windows' && sysInfo.cpuScheduler) {
+            items.push(['Scheduler', sysInfo.cpuScheduler]);
+        }
+        if (sysInfo.platform !== 'windows' && sysInfo.powerProfile) {
+            const profileMap = {
+                'low-power': 'Úsporný',
+                'quiet': 'Tichý',
+                'balanced': 'Vyvážený',
+                'balanced-performance': 'Vyvážený+',
+                'performance': 'Výkon'
+            };
+            items.push(['Napájení', profileMap[sysInfo.powerProfile] || sysInfo.powerProfile]);
+        }
+        if (sysInfo.platform !== 'windows' && (sysInfo.thpMode === 'always' || sysInfo.thpMode === 'madvise')) {
+            items.push(['THP', sysInfo.thpMode]);
+        }
+        if (sysInfo.platform === 'windows' && typeof sysInfo.winHagsEnabled === 'boolean') {
+            items.push(['HAGS', sysInfo.winHagsEnabled ? 'Aktivní' : 'Vypnuto']);
         }
         if (!sysInfo.hasVulkan) {
             items.push(['Vulkan', 'Nedostupný']);
@@ -1187,24 +1289,44 @@
         const currentPlatform = (window.api && window.api.platform) ? window.api.platform : 'linux';
         const isWindows = currentPlatform === 'win32' || info?.platform === 'windows';
 
-        // Render API Vulkan gate
+        // Render API Vulkan gate & automatic best-backend hint
         const hasVulkan = info ? !!info.hasVulkan : true;
         const radioBackendVulkan = document.getElementById('radioBackendVulkan');
         const labelBackendVulkan = document.getElementById('labelBackendVulkan');
         const graphicsBackendHint = document.getElementById('graphicsBackendHint');
+        const openglWarningBanner = document.getElementById('openglWarningBanner');
         if (radioBackendVulkan) radioBackendVulkan.disabled = !hasVulkan;
         if (labelBackendVulkan) {
             labelBackendVulkan.classList.toggle('is-unavailable', !hasVulkan);
             labelBackendVulkan.style.display = hasVulkan ? '' : 'none';
         }
+        const checkedBackend = document.querySelector('input[name="graphicsBackend"]:checked')?.value || 'default';
+        const isAutoBackend = checkedBackend === 'default' || checkedBackend === 'auto';
+        const isVulkanActive = (checkedBackend === 'vulkan' || isAutoBackend) && hasVulkan;
+        const isOpenGlOverVulkan = checkedBackend === 'opengl' && hasVulkan;
+
         if (graphicsBackendHint) {
-            graphicsBackendHint.textContent = hasVulkan ? 'Doporučeno: Vulkan' : 'Doporučeno: Výchozí';
-            graphicsBackendHint.classList.toggle('is-recommended', hasVulkan);
+            if (!hasVulkan) {
+                graphicsBackendHint.textContent = 'Automaticky: OpenGL (Vulkan není dostupný)';
+                graphicsBackendHint.classList.remove('is-recommended', 'is-warning');
+            } else if (isOpenGlOverVulkan) {
+                graphicsBackendHint.textContent = 'OpenGL není doporučeno (doporučen je Vulkan)';
+                graphicsBackendHint.classList.remove('is-recommended');
+                graphicsBackendHint.classList.add('is-warning');
+            } else if (isAutoBackend) {
+                graphicsBackendHint.textContent = 'Automaticky: Vulkan (doporučeno)';
+                graphicsBackendHint.classList.add('is-recommended');
+                graphicsBackendHint.classList.remove('is-warning');
+            } else {
+                graphicsBackendHint.textContent = 'Aktivní: Vulkan (doporučeno)';
+                graphicsBackendHint.classList.add('is-recommended');
+                graphicsBackendHint.classList.remove('is-warning');
+            }
+        }
+        if (openglWarningBanner) {
+            openglWarningBanner.style.display = isOpenGlOverVulkan ? 'flex' : 'none';
         }
         syncRadioSegIndicator('#renderApiSegControl', 'renderApiIndicator');
-
-        const checkedBackend = document.querySelector('input[name="graphicsBackend"]:checked')?.value || 'default';
-        const isVulkanActive = checkedBackend === 'vulkan' && hasVulkan;
 
         if (isWindows) {
             const hasDedicatedOrHybrid = info ? (!!info.isHybridGpu || !!info.isDedicatedGpu) : true;
@@ -1497,11 +1619,13 @@
             }
 
             // RAM
-            if (ramSlider && ramValueBadge && currentConfig.ramMax) {
+            if (ramSlider && ramValueBadge) {
+                const resolvedRam = Number(currentConfig.ramMax)
+                    || (Number(currentConfig.ram?.max) > 0 ? Math.round(Number(currentConfig.ram.max) / 1024) : 4);
                 if (ramSliderController) {
-                    ramSliderController.setValue(currentConfig.ramMax, true);
+                    ramSliderController.setValue(resolvedRam, true);
                 } else {
-                    ramSlider.value = currentConfig.ramMax;
+                    ramSlider.value = resolvedRam;
                     updateSliderVisuals(ramSlider, ramValueBadge);
                 }
             }
@@ -1629,6 +1753,9 @@
             const checkAutoUpdateMods = document.getElementById('checkAutoUpdateMods');
             if (checkAutoUpdateMods) checkAutoUpdateMods.checked = currentConfig.autoUpdateMods !== false;
 
+            const checkAutoInstallOptMods = document.getElementById('checkAutoInstallOptMods');
+            if (checkAutoInstallOptMods) checkAutoInstallOptMods.checked = currentConfig.autoInstallOptimizationMods !== false;
+
             const checkScreenshotClipboard = document.getElementById('checkScreenshotClipboard');
             if (checkScreenshotClipboard) checkScreenshotClipboard.checked = currentConfig.screenshotToClipboard !== false;
 
@@ -1646,6 +1773,26 @@
                 syncLoadingThemeCurrentLabel(loadingThemeVal);
             }
 
+            const appliedCorner = applyUiCornerStyle(currentConfig.uiCornerStyle, currentConfig.uiCustomRadius);
+            const cornerStyleRadio = document.querySelector(`input[name="uiCornerStyle"][value="${appliedCorner.style}"]`);
+            if (cornerStyleRadio) cornerStyleRadio.checked = true;
+            const customRadiusSlider = document.getElementById('uiCustomRadiusSlider');
+            const customRadiusValue = document.getElementById('uiCustomRadiusValue');
+            const customRadiusDrawer = document.getElementById('customRadiusDrawer');
+            if (customRadiusSlider) {
+                customRadiusSlider.value = String(appliedCorner.radius);
+                updateSliderVisuals(customRadiusSlider, null, false);
+            }
+            if (customRadiusValue) {
+                customRadiusValue.textContent = `${appliedCorner.radius} px`;
+            }
+            if (customRadiusDrawer) {
+                const isCustomCorner = appliedCorner.style === 'custom';
+                customRadiusDrawer.classList.toggle('is-open', isCustomCorner);
+                customRadiusDrawer.setAttribute('aria-hidden', isCustomCorner ? 'false' : 'true');
+            }
+            syncRadioSegIndicator('#cornerStyleSegControl', 'cornerStyleIndicator');
+
             const checkDeepOptimizations = document.getElementById('checkDeepOptimizations');
             if (checkDeepOptimizations) checkDeepOptimizations.checked = currentConfig.deepOptimizations === true;
 
@@ -1658,7 +1805,21 @@
             if (typeof syncSmpJreRuntimeHint === 'function') syncSmpJreRuntimeHint();
 
             const jvmArgsInput = document.getElementById('jvmArgsInput');
-            if (jvmArgsInput) jvmArgsInput.value = (currentConfig.customJvmArgs || '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
+            if (jvmArgsInput) {
+                const hasCustomJvm = typeof currentConfig.customJvmArgs === 'string';
+                const hasJvmArgs = typeof currentConfig.jvmArgs === 'string';
+                const rawJvm = hasCustomJvm
+                    ? (currentConfig.customJvmArgs || (hasJvmArgs ? currentConfig.jvmArgs : ''))
+                    : (hasJvmArgs
+                        ? currentConfig.jvmArgs
+                        : (currentConfig.clientMode === 'basic'
+                            ? ''
+                            : '-XX:+UseZGC -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC'));
+                jvmArgsInput.value = String(rawJvm || '').replace(/-XX:\+AlwaysPreTouch\s*/g, '').trim();
+                if (typeof syncJvmPresetHighlight === 'function') {
+                    syncJvmPresetHighlight();
+                }
+            }
 
             const customEnvVarsInput = document.getElementById('customEnvVarsInput');
             if (customEnvVarsInput) {
@@ -2622,17 +2783,12 @@
             return true;
         }
 
-        const profileDrawer = document.getElementById('profileSideDrawer');
-        if (profileDrawer && profileDrawer.classList.contains('is-open')) {
-            if (typeof closeProfileSideDrawer === 'function') closeProfileSideDrawer();
-            return true;
-        }
-
         return false;
     }
 
     function hasAnyActiveModal() {
         const ids = [
+            'onboardingOverlay',
             'confirmActionModal',
             'modalModDetails', 'modalProfileSeed', 'modalCrashAnalyzer', 'updateModal',
             'modalAddServer', 'wardenModal', 'modalFirstLaunchOptimizer', 'modalProfileSettings',

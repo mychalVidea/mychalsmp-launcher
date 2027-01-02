@@ -1,6 +1,6 @@
 [package]
 name = "mychalsmp-launcher"
-version = "1.12.40"
+version = "1.13.0"
 description = "MYCHAL SMP Official Launcher (SMPClient) — Pure Rust & Tauri v2"
 authors = ["mychalVidea"]
 license = "MIT"
@@ -51,7 +51,9 @@ open = "5.1"
 windows-sys = { version = "0.59", features = [
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
-  "Win32_Foundation"
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging"
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

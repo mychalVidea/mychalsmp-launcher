@@ -161,9 +161,10 @@
     deleteProfileMod: (profileId, filename) => invoke('delete_profile_mod', { profileId, filename }),
 
     // Profile Import, Upgrade & Management
-    discoverInstalledProfiles: () => invoke('discover_installed_profiles'),
+    discoverInstalledProfiles: (limit) => invoke('discover_installed_profiles', limit != null ? { limit } : {}),
     importProfileDialog: () => invoke('import_profile_dialog'),
     confirmImportProfile: (data) => invoke('confirm_import_profile', { data }),
+    importExternalProfilesBatch: (payload) => invoke('import_external_profiles_batch', { data: payload }),
     previewProfileUpgrade: (sourceProfileId, targetVersion, options) =>
       invoke('preview_profile_upgrade', { sourceProfileId, targetVersion, options: options ?? null }),
     upgradeProfile: (sourceProfileId, targetVersion, options) =>
@@ -181,6 +182,7 @@
     onUpgradeProgress: (callback) => on('upgrade-progress', callback),
 
     // Profile & Performance Optimization
+    applyOnboardingSetup: (mode) => invoke('apply_onboarding_setup', { mode }),
     applyProfileOptimization: (profileId) => invoke('apply_profile_optimization', { profileId }),
     checkOptimizationStatus: (profileId) => invoke('check_optimization_status', { profileId }),
     onOptimizationProgress: (callback) => on('optimization-progress', callback),
@@ -190,7 +192,6 @@
     modBisectStart: (profileId) => invoke('mod_bisect_start', { profileId: profileId ?? null }),
     modBisectReport: (profileId, crashed) => invoke('mod_bisect_report', { profileId: profileId ?? null, crashed: !!crashed }),
     modBisectCancel: (profileId) => invoke('mod_bisect_cancel', { profileId: profileId ?? null }),
-    getLastLaunchTimeline: () => invoke('get_last_launch_timeline'),
 
     // Keybinds Management
     getKeybinds: (profileId) => invoke('get_keybinds', { profileId: profileId ?? null }),
@@ -220,7 +221,6 @@
     onServersUpdated: (callback) => on('servers-updated', callback),
     onGameStarted: (callback) => on('game-started', callback),
     onGameWindowReady: (callback) => on('game-window-ready', callback),
-    onLaunchTimeline: (callback) => on('launch-timeline', callback),
     onGameStopping: (callback) => on('game-stopping', callback),
     onGameStopped: (callback) => on('game-stopped', callback),
     onOpenModrinthFromGame: (callback) => on('open-modrinth-from-game', callback),
@@ -269,11 +269,11 @@
     openGameDir: () => send('open_game_dir'),
     openUrl: (url) => send('open_url', { url }),
     copyToClipboard: (text) => invoke('copy_to_clipboard', { text }),
-    getLatestGameLog: () => invoke('get_latest_game_log'),
-    openLogInEditor: () => invoke('open_log_in_editor'),
-    openLogsFolder: () => send('open_logs_folder'),
-    downloadLogMog: (customText) => invoke('download_log_mog', { customText: customText ?? null }),
-    downloadLogMyco: (customText) => invoke('download_log_myco', { customText: customText ?? null }),
+    getLatestGameLog: (profileId) => invoke('get_latest_game_log', { profileId: profileId ?? null }),
+    openLogInEditor: (profileId) => invoke('open_log_in_editor', { profileId: profileId ?? null }),
+    openLogsFolder: (profileId) => invoke('open_logs_folder', { profileId: profileId ?? null }),
+    downloadLogMog: (customText, profileId) => invoke('download_log_mog', { customText: customText ?? null, profileId: profileId ?? null }),
+    downloadLogMyco: (customText, profileId) => invoke('download_log_myco', { customText: customText ?? null, profileId: profileId ?? null }),
     onAuthStatus: (callback) => on('auth-status', (data) => callback(typeof data === 'string' ? data : (data?.message || JSON.stringify(data)))),
 
     // Screenshots Gallery
